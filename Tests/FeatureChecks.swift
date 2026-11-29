@@ -227,10 +227,12 @@ func runFeatureChecks(notes: NotesApp, fixture: URL) throws {
          "Delete cleans descendant order")
 
   // Every published action has a menu entry and settings row, and modifier encodings agree.
-  expect(notes.noteActions.count == 39 && notes.shortcutMenuItems.count == 39, "All 39 actions registered")
+  expect(notes.noteActions.count == 40 && notes.shortcutMenuItems.count == 40, "All 40 actions registered, including reading focus")
+  expect(notes.shortcutMenuItems["readingFocus"] != nil, "Reading focus action registered in menu")
   let settings = NotesSettingsController(app: notes)
   settings.refresh()
-  expect(settings.actionLabels.count == 39, "All 39 actions configurable")
+  expect(settings.actionLabels.count == 40, "All 40 actions configurable")
+  expect(settings.actionLabels["readingFocus"] != nil, "Reading focus shortcut configurable")
   settings.theme.selectItem(at: 2)
   settings.changeTheme()
   expect(notes.defaults.string(forKey: "appearance") == "dark" && NSApp.appearance?.name == .darkAqua,
