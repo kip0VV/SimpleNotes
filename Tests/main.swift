@@ -1,4 +1,6 @@
 import Cocoa
+// Preserve progress in CI logs even if a later precondition terminates the process.
+setbuf(stdout, nil)
 // Keep assertion diagnostics available when Launch Services starts the test bundle.
 freopen(Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("test-stderr.txt").path, "w", stderr)
 

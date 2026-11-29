@@ -70,7 +70,9 @@ func runLiveRuntimeChecks(fixture: URL) throws {
   try reset("# Версия 0\n\nнайти слово\n\n$$x^2$$")
   notes.mode.selectedSegment = 1
   notes.renderMarkdown()
-  check(wait({ notes.previewReady }), "Real WebKit document loaded")
+  // didFinish sets previewReady before the initial asynchronous render/paint
+  // completes. Install the DOM identity marker only after that render finishes.
+  check(wait({ notes.previewReady && notes.lastPreviewPayload != nil && notes.previewStatus.isHidden }), "Real WebKit document rendered and painted")
   _ = js("document.getElementById('body').firstElementChild.auditIdentity = 42")
   notes.renderMarkdown()
   check(js("document.getElementById('body').firstElementChild.auditIdentity === 42") as? Bool == true, "Unchanged render preserves DOM and avoids re-parsing the note")

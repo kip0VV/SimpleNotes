@@ -13,8 +13,8 @@ jobs:
     name: Export and Markdown regression tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
         with:
           node-version: '22'
       - name: Test export, security boundaries, reproducibility and search
@@ -29,7 +29,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Build native macOS application
         run: ./scripts/build.sh --native
       - name: Test note history, metadata and PDF export
@@ -50,7 +50,7 @@ jobs:
           done
       - name: Upload native diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: native-test-diagnostics
           path: |
