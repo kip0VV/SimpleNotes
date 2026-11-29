@@ -106,6 +106,9 @@ func runFullWindowRuntimeChecks(fixture: URL) throws {
   // Real JS change event -> WKScriptMessageHandler -> native edit -> atomic disk save.
   _ = js("document.querySelector('#body input').click()")
   wait { (try? String(contentsOf: file, encoding: .utf8))?.contains("- [x] Реальная задача") == true }
+  // The background writer publishes the file before its main-queue completion
+  // clears dirty. Wait for both observable parts of the asynchronous save.
+  wait { !notes.saveInProgress && !notes.dirty }
   precondition(!notes.dirty && notes.editor.string.contains("- [x] Реальная задача"))
   notes.editor.undo(nil)
   precondition(notes.dirty && notes.editor.string.contains("- [ ] Реальная задача"))
