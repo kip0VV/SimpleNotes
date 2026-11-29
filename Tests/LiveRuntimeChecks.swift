@@ -74,8 +74,9 @@ func runLiveRuntimeChecks(fixture: URL) throws {
   // completes. Install the DOM identity marker only after that render finishes.
   check(wait({ notes.previewReady && notes.lastPreviewPayload != nil && notes.previewStatus.isHidden }), "Real WebKit document rendered and painted")
   _ = js("document.getElementById('body').firstElementChild.auditIdentity = 42")
-  notes.renderMarkdown()
-  check(js("document.getElementById('body').firstElementChild.auditIdentity === 42") as? Bool == true, "Unchanged render preserves DOM and avoids re-parsing the note")
+  let cachedPayload = notes.lastPreviewPayload
+  for _ in 0..<20 { notes.renderMarkdown() }
+  check(notes.lastPreviewPayload == cachedPayload && js("document.getElementById('body').firstElementChild.auditIdentity === 42") as? Bool == true, "Twenty unchanged renders preserve cache key and DOM without re-parsing the note")
   notes.setNoteFindExpanded(true, animated: false)
   notes.noteFindField.stringValue = "найти слово"
   notes.updateNoteFind(reset: true)

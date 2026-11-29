@@ -131,7 +131,9 @@ extension NotesApp {
         "background": editorBackgroundHex,
         "foreground": editorForegroundHex,
       ]
-      let styleData = try JSONSerialization.data(withJSONObject: styleValues)
+      // Dictionary iteration order is not stable between constructions. The JSON
+      // participates in the cache key, so identical styles need identical bytes.
+      let styleData = try JSONSerialization.data(withJSONObject: styleValues, options: [.sortedKeys])
       let styleJSON = String(decoding: styleData, as: UTF8.self).replacingOccurrences(of: "<", with: "\\u003c")
       let contentKey = styleJSON + json + theme + (currentURL?.path ?? "draft")
       guard contentKey != lastPreviewPayload else { return }
