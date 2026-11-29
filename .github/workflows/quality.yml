@@ -1,0 +1,59 @@
+name: Quality CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    name: Export and Markdown regression tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test export, security boundaries, reproducibility and search
+        run: node --test Tests/export-notes.test.cjs
+      - name: Test application math rendering
+        run: node Tests/markdown-math.cjs
+      - name: Test application color formatting
+        run: node Tests/note-colors.cjs
+
+  macos:
+    name: Native application build and regression tests
+    runs-on: macos-14
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build native macOS application
+        run: ./scripts/build.sh --native
+      - name: Test note history, metadata and PDF export
+        run: ./scripts/test-note-features.sh
+      - name: Test reading focus
+        run: ./scripts/test-reading-focus.sh
+      - name: Test application regression suite
+        run: ./scripts/test.sh
+      - name: Show native test diagnostics
+        if: always()
+        run: |
+          for file in build/test-stderr.txt build/test-result.txt; do
+            if [ -f "$file" ]; then
+              echo "::group::$file"
+              cat "$file"
+              echo "::endgroup::"
+            fi
+          done
+      - name: Upload native diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-test-diagnostics
+          path: |
+            build/test-stderr.txt
+            build/test-result.txt
+          if-no-files-found: warn

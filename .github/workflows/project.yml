@@ -1,0 +1,39 @@
+name: Project CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  catalog:
+    name: Publish downloadable demo notes catalog
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Export open demo library using the project CLI
+        run: |
+          mkdir -p build
+          node scripts/export-notes.cjs examples/notes build/catalog
+      - name: Validate generated artifact against source files
+        run: node scripts/verify-catalog.cjs examples/notes build/catalog
+      - name: Record source revision and result in run summary
+        run: |
+          echo "## SimpleNotes HTML catalog" >> "$GITHUB_STEP_SUMMARY"
+          echo "Source commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo 'Download **simplenotes-demo-catalog**, unzip it and open **index.html**. See **manifest.json** for source paths and SHA-256 checksums.' >> "$GITHUB_STEP_SUMMARY"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat build/catalog/manifest.json >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simplenotes-demo-catalog
+          path: build/catalog/
+          if-no-files-found: error
+          retention-days: 90

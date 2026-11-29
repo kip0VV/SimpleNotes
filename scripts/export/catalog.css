@@ -1,0 +1,10 @@
+:root { color-scheme: light dark; font: 17px/1.6 system-ui, sans-serif; }
+body { max-width: 960px; margin: auto; padding: 24px; overflow-wrap: anywhere; }
+input { box-sizing: border-box; display: block; width: 100%; padding: 12px; font: inherit; }
+article { border-top: 1px solid #888; padding: 24px 0; scroll-margin-top: 20px; }
+.path { color: #777; font-size: .9em; }
+pre { padding: 16px; background: #8882; overflow-x: auto; white-space: pre-wrap; }
+table { border-collapse: collapse; } th, td { border: 1px solid #888; padding: 6px 12px; }
+blockquote { border-left: 3px solid #888; margin-left: 0; padding-left: 16px; }
+[hidden] { display: none !important; }
+@media print { header input, header label, #count { display: none; } article[hidden] { display: block !important; } }
