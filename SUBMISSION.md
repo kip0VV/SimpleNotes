@@ -23,7 +23,15 @@ SimpleNotes — существующее нативное приложение �
 
 ## Конкретные успешные запуски
 
-Ссылки будут зафиксированы после первого выполнения workflows на GitHub.
+Контрольные запуски для версии кода [`90530c1`](https://github.com/kip0VV/SimpleNotes/commit/90530c1):
+
+| Процесс | Запуск и результат |
+| --- | --- |
+| Quality CI | [Журналы двух jobs и их статусы](https://github.com/kip0VV/SimpleNotes/actions/runs/46224224496) |
+| Project CI | [Экспорт, проверка manifest и загрузка результата](https://github.com/kip0VV/SimpleNotes/actions/runs/46224224530) |
+| Проверяемый результат Project CI | [Скачать simplenotes-demo-catalog](https://github.com/kip0VV/SimpleNotes/actions/runs/46224224530/artifacts/15294359897) — ZIP с `index.html`, `manifest.json`, CSS/JS и лицензиями |
+
+Последующие коммиты документации автоматически проверяются этими же workflows; актуальные запуски видны по ссылкам в разделе «Проверка преподавателем». Код экспорта также проверен на скачанном артефакте [запуска 46224069657](https://github.com/kip0VV/SimpleNotes/actions/runs/46224069657): независимая проверка прошла, содержимое совпало с локальной сборкой побайтно.
 
 ## Реакция на замечания проверок
 
