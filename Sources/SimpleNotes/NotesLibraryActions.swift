@@ -8,8 +8,8 @@ struct LibraryExpansionGesture {
 }
 
 extension NotesApp {
-  @objc func showNotesLibrary() { presentNotesLibrary(fullScreen: false) }
-  func presentNotesLibrary(fullScreen: Bool) {
+  @objc func showNotesLibrary() { presentNotesLibrary() }
+  func presentNotesLibrary() {
     hoverTimer?.invalidate()
     if libraryController == nil { libraryController = NotesLibraryController(app: self) }
     libraryController?.reload(nodes: allNotes, root: root)
@@ -17,8 +17,5 @@ extension NotesApp {
     libraryController?.window?.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
     refreshTree()
-    if fullScreen, let libraryWindow = libraryController?.window, !libraryWindow.styleMask.contains(.fullScreen) {
-      libraryWindow.toggleFullScreen(nil)
-    }
   }
 }

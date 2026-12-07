@@ -76,7 +76,8 @@ final class NotesLibraryController: NSWindowController, NSSplitViewDelegate, NSW
       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     window.title = "Библиотека заметок"
     window.minSize = NSSize(width: 940, height: 560)
-    window.collectionBehavior.insert(.fullScreenPrimary)
+    // Stay in the editor’s Space, including when the editor is full screen.
+    window.collectionBehavior.insert(.fullScreenAuxiliary)
     window.isReleasedWhenClosed = false
     window.titlebarAppearsTransparent = true
     super.init(window: window)

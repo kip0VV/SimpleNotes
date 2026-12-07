@@ -551,7 +551,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
 
   func configureResizing(outer: NSView, main: NSView) {
     sideHandle.translatesAutoresizingMaskIntoConstraints = false
-    sideHandle.toolTip = "Потяни для изменения ширины. Продолжи тянуть влево и отпусти — библиотека на весь экран."
+    sideHandle.toolTip = "Потяни для изменения ширины. Продолжи тянуть влево и отпусти — библиотека в отдельном окне."
     outer.addSubview(sideHandle)
     NSLayoutConstraint.activate([
       sideHandle.centerXAnchor.constraint(equalTo: sidebarView.leadingAnchor),
@@ -570,7 +570,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       guard let self = self else { return }
       let maximumWidth = max(210, outer.bounds.width - 520)
       self.sidebarResizeArmed = LibraryExpansionGesture.isArmed(requestedWidth: initialWidth - delta, maximumWidth: maximumWidth)
-      self.groupingStatus.stringValue = self.sidebarResizeArmed ? "Отпусти — на весь экран" : previousGroupingStatus
+      self.groupingStatus.stringValue = self.sidebarResizeArmed ? "Отпусти — открыть библиотеку" : previousGroupingStatus
       let width = min(max(210, initialWidth - delta), maximumWidth)
       self.savedSidebarWidth = width
       self.sidebarWidth.constant = width
@@ -584,7 +584,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       let expand = self.sidebarResizeArmed
       self.sidebarResizeArmed = false
       self.sidebarResizeActive = false
-      if self.groupingStatus.stringValue == "Отпусти — на весь экран" { self.groupingStatus.stringValue = previousGroupingStatus }
+      if self.groupingStatus.stringValue == "Отпусти — открыть библиотеку" { self.groupingStatus.stringValue = previousGroupingStatus }
       self.manualRevealUntil = Date().addingTimeInterval(2)
       if expand {
         let restoredWidth = min(max(210, initialWidth), max(210, outer.bounds.width - 520))
@@ -594,7 +594,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         self.outline.tableColumns.first?.width = max(80, restoredWidth - 38)
         self.defaults.set(Double(restoredWidth), forKey: "sidebarWidth")
         outer.layoutSubtreeIfNeeded()
-        DispatchQueue.main.async { self.presentNotesLibrary(fullScreen: true) }
+        DispatchQueue.main.async { self.presentNotesLibrary() }
       }
     }
     headerHandle.vertical = false

@@ -34,7 +34,7 @@ extension NotesApp {
       NoteAction(id: "recent", title: "Недавние заметки", group: "Навигация"),
       NoteAction(id: "refresh", title: "Обновить список заметок", group: "Навигация", key: "r"),
       NoteAction(id: "folder", title: "Открыть папку темы в Finder", group: "Навигация"),
-      NoteAction(id: "notesLibrary", title: "Библиотека заметок", group: "Навигация"),
+      NoteAction(id: "notesLibrary", title: "Открыть все заметки", group: "Навигация", key: "l", modifiers: [.command, .shift]),
       NoteAction(id: "library", title: "Открыть всю библиотеку в Finder", group: "Навигация"),
       NoteAction(id: "zoomIn", title: "Увеличить масштаб", group: "Масштаб", key: "="),
       NoteAction(id: "zoomOut", title: "Уменьшить масштаб", group: "Масштаб", key: "-"),
