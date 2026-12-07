@@ -40,11 +40,13 @@ extension NotesApp {
     let formattingItem = NSMenuItem(title: "Форматирование", action: nil, keyEquivalent: "")
     formattingItem.submenu = formatting
     quickMore.menu?.addItem(formattingItem)
+    configureCalendarButton(quickCalendarButton)
+    quickCalendarButton.controlSize = .small
     quickStatus.font = .systemFont(ofSize: 11)
     quickStatus.textColor = .secondaryLabelColor
     quickStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     quickStatus.lineBreakMode = .byTruncatingTail
-    quickChrome = [quickTopics, expandButton, quickMore, quickStatus]
+    quickChrome = [quickTopics, expandButton, quickMore, quickStatus, quickCalendarButton]
     for control in quickChrome {
       control.translatesAutoresizingMaskIntoConstraints = false
       control.isHidden = true
@@ -53,7 +55,7 @@ extension NotesApp {
   }
 
   @objc func quickFormatAction(_ sender: NSMenuItem) {
-    let control = NSButton()
+    let control = ModernButton()
     control.tag = sender.tag
     formatText(control)
   }
@@ -148,6 +150,7 @@ extension NotesApp {
     sideHandle.isHidden = true
     mainTrailing.constant = 0
     quickChrome.forEach { $0.isHidden = false }
+    refreshCalendarControls()
     editorScroll.isHidden = false
     editorScroll.borderType = .noBorder
     editor.textContainerInset = NSSize(width: 16, height: 14)
@@ -171,7 +174,7 @@ extension NotesApp {
     regularHiddenViews.forEach { $0.isHidden = false }
     NSLayoutConstraint.activate(regularConstraints)
     titleHeight.isActive = true
-    editorScroll.borderType = .bezelBorder
+    editorScroll.borderType = .noBorder
     editor.textContainerInset = NSSize(width: 12, height: 12)
     window.minSize = NSSize(width: 850, height: 500)
     window.title = "SimpleNotes"
@@ -179,6 +182,7 @@ extension NotesApp {
     window.setFrameAutosaveName("NotesWindowLayout")
     setMenuVisible(!defaults.bool(forKey: "sidebarHidden"))
     changeMode()
+    refreshCalendarControls()
     window.makeFirstResponder(editor)
   }
 }

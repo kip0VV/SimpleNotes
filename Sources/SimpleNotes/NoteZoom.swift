@@ -9,8 +9,8 @@ extension NotesApp {
     let icon = NSImageView(
       image: NSImage(
         systemSymbolName: "magnifyingglass", accessibilityDescription: "Масштаб заметки")!)
-    let minus = NSButton(title: "−", target: self, action: #selector(zoomOut))
-    let plus = NSButton(title: "+", target: self, action: #selector(zoomIn))
+    let minus = ModernButton(title: "−", target: self, action: #selector(zoomOut))
+    let plus = ModernButton(title: "+", target: self, action: #selector(zoomIn))
     minus.toolTip = "Уменьшить текст заметки"
     plus.toolTip = "Увеличить текст заметки"
     minus.setAccessibilityLabel("Уменьшить масштаб")

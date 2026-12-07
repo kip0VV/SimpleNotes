@@ -1,0 +1,30 @@
+[
+  {
+    "path": "LICENSE",
+    "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+  },
+  {
+    "path": "MeaningEncoder.mlmodelc/analytics/coremldata.bin",
+    "sha256": "b7ee60871bee9d2b537d89c611aa3a72abe0e7c0a61b1bcb8b72d65494f856bb"
+  },
+  {
+    "path": "MeaningEncoder.mlmodelc/coremldata.bin",
+    "sha256": "f90c6a5ce40f4e4ce3a398a1e1803fdfcb93b5327cf392ca3e8f03af266d7cb5"
+  },
+  {
+    "path": "MeaningEncoder.mlmodelc/metadata.json",
+    "sha256": "45f1e8bdd2a2d06905d49fe795ec7483e3bdf1dd1fbdb4690b68ce9bac434bb3"
+  },
+  {
+    "path": "MeaningEncoder.mlmodelc/model.mil",
+    "sha256": "dfc8d89f5d527fc59547bbf826a1025b1b5c49ff4de02c50271269a44b000d2f"
+  },
+  {
+    "path": "MeaningEncoder.mlmodelc/weights/weight.bin",
+    "sha256": "637f2edfef153ac5e56ef5bd447daa47c59307d42744542c3d83f9591ad1fc93"
+  },
+  {
+    "path": "tokenizer.json",
+    "sha256": "2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e4729076b8"
+  }
+]

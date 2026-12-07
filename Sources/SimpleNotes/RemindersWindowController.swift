@@ -11,9 +11,9 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   let sort = NSPopUpButton()
   let table = NSTableView()
   let count = NSTextField(labelWithString: "")
-  let openButton = NSButton(title: "Открыть заметку", target: nil, action: nil)
-  let editButton = NSButton(title: "Изменить…", target: nil, action: nil)
-  let cancelButton = NSButton(title: "Отменить напоминание", target: nil, action: nil)
+  let openButton = ModernButton(title: "Открыть заметку", target: nil, action: nil)
+  let editButton = ModernButton(title: "Изменить…", target: nil, action: nil)
+  let cancelButton = ModernButton(title: "Отменить напоминание", target: nil, action: nil)
   private(set) var reminders: [ActiveReminder] = []
   private(set) var displayed: [ActiveReminder] = []
   private var searchWork: DispatchWorkItem?
@@ -216,7 +216,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
 
   @objc func openSelected() {
     guard let reminder = selectedReminder else { return }
-    let button = NSButton()
+    let button = ModernButton()
     button.identifier = NSUserInterfaceItemIdentifier(reminder.path)
     app.openListedReminder(button)
     if app.currentURL?.path == app.root.appendingPathComponent(reminder.path).path { app.showWindow() }

@@ -5,7 +5,7 @@ final class PreviewStatusView: NSView {
   let spinner = NSProgressIndicator()
   let message = NSTextField(labelWithString: "Загружаем заметку…")
   let detail = NSTextField(wrappingLabelWithString: "Подготавливаем текст и формулы")
-  let retry = NSButton(title: "Повторить", target: nil, action: nil)
+  let retry = ModernButton(title: "Повторить", target: nil, action: nil)
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)

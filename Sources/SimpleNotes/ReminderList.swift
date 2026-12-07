@@ -124,7 +124,7 @@ extension NotesApp {
     for reminder in reminders.prefix(capacity) {
       let url = root.appendingPathComponent(reminder.path)
       let name = url.deletingPathExtension().lastPathComponent
-      let button = NSButton(title: "", target: self, action: #selector(openListedReminder(_:)))
+      let button = ModernButton(title: "", target: self, action: #selector(openListedReminder(_:)))
       button.isBordered = false
       button.alignment = .left
       button.cell?.wraps = true

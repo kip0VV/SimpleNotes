@@ -1,11 +1,15 @@
 import Cocoa
 import UniformTypeIdentifiers
 
-final class NotesSettingsController: NSWindowController {
+final class NotesSettingsController: NSWindowController, NSWindowDelegate {
   unowned let app: NotesApp
+  let calendarIntegration = NSButton(checkboxWithTitle: "Разрешить интеграцию с Календарём", target: nil, action: nil)
+  let calendarStatus = NSTextField(wrappingLabelWithString: "")
+  var calendarAccessRequest: UUID?
+  var calendarAccessError = ""
   let theme = NSPopUpButton()
   let pdfNotes = NSPopUpButton()
-  let pdfExport = NSButton(title: "Экспортировать PDF…", target: nil, action: nil)
+  let pdfExport = ModernButton(title: "Экспортировать PDF…", target: nil, action: nil)
   let pdfStatus = NSTextField(wrappingLabelWithString: "")
   let pdfExporter = NotePDFExporter()
   var pdfSelection = PDFNoteSelection(notes: [], preferred: nil)
@@ -31,6 +35,7 @@ final class NotesSettingsController: NSWindowController {
     window.title = "Настройки SimpleNotes"
     window.isReleasedWhenClosed = false
     super.init(window: window)
+    window.delegate = self
     window.center()
     let tabs = NSTabView()
     tabs.translatesAutoresizingMaskIntoConstraints = false
@@ -82,7 +87,7 @@ final class NotesSettingsController: NSWindowController {
       stack.addArrangedSubview(row)
     }
     func button(_ title: String, _ action: Selector) -> NSButton {
-      NSButton(title: title, target: self, action: action)
+      ModernButton(title: title, target: self, action: action)
     }
     func divider() {
       let line = NSBox()
@@ -91,7 +96,7 @@ final class NotesSettingsController: NSWindowController {
       line.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
     heading("Оформление")
-    theme.addItems(withTitles: ["Системная", "Светлая", "Тёмная", "Графит · мягкий голубой", "Матовый оранжевый"])
+    theme.addItems(withTitles: ["Системная", "Светлая", "Тёмная", "Графит · зелёный акцент", "Матовый оранжевый"])
     theme.target = self
     theme.action = #selector(changeTheme)
     row(NSTextField(labelWithString: "Тема приложения"), theme)
@@ -133,6 +138,26 @@ final class NotesSettingsController: NSWindowController {
       control.target = self
       control.action = #selector(toggle(_:))
     }
+    let calendarTab = tab("Календарь")
+    let calendarHeading = NSTextField(labelWithString: "Заметки в календаре")
+    calendarHeading.font = .systemFont(ofSize: 18, weight: .semibold)
+    calendarTab.addArrangedSubview(calendarHeading)
+    let calendarHint = NSTextField(wrappingLabelWithString:
+      "Включи интеграцию и разреши доступ macOS. После этого кнопка «В календарь» появится в обычном окне, быстрой записи и библиотеке. Доступ позволяет создавать и обновлять связанные события.")
+    calendarTab.addArrangedSubview(calendarHint)
+    calendarHint.widthAnchor.constraint(equalTo: calendarTab.widthAnchor).isActive = true
+    calendarIntegration.target = self
+    calendarIntegration.action = #selector(toggleCalendarIntegration)
+    calendarTab.addArrangedSubview(calendarIntegration)
+    calendarStatus.textColor = .secondaryLabelColor
+    calendarTab.addArrangedSubview(calendarStatus)
+    calendarStatus.widthAnchor.constraint(equalTo: calendarTab.widthAnchor).isActive = true
+    calendarTab.addArrangedSubview(button("Разрешения календаря в macOS…", #selector(openCalendarPermissions)))
+    let calendarDetails = NSTextField(wrappingLabelWithString:
+      "В событии будут название и читаемый текст заметки, выбранные дата и время, ссылка обратно в SimpleNotes. Изменения сохранённой заметки обновляют то же событие. Выключение интеграции скрывает кнопки и останавливает обновление; уже созданные события сохраняются. Удалить событие можно через кнопку «В календаре».")
+    calendarDetails.textColor = .secondaryLabelColor
+    calendarTab.addArrangedSubview(calendarDetails)
+    calendarDetails.widthAnchor.constraint(equalTo: calendarTab.widthAnchor).isActive = true
     let export = tab("Экспорт PDF")
     let exportHeading = NSTextField(labelWithString: "Экспорт в PDF")
     exportHeading.font = .boldSystemFont(ofSize: 14)
@@ -213,9 +238,67 @@ final class NotesSettingsController: NSWindowController {
       (app.defaults.string(forKey: "quickNoteLabel") ?? "Не назначено")
     folder.stringValue = app.root.path
     refreshPDFNotes()
+    refreshCalendarSettings()
     for action in app.noteActions {
       actionLabels[action.id]?.stringValue = app.bindingLabel(action)
     }
+  }
+
+  func windowDidBecomeKey(_ notification: Notification) { app.refreshCalendarControls() }
+
+  func refreshCalendarSettings() {
+    if app.calendarBackend.authorization == .authorized { calendarAccessError = "" }
+    calendarIntegration.isEnabled = calendarAccessRequest == nil
+    calendarIntegration.state = (app.calendarIntegrationAvailable || calendarAccessRequest != nil) ? .on : .off
+    if calendarAccessRequest != nil {
+      calendarStatus.stringValue = "Подтверди доступ в системном запросе macOS…"
+    } else if !calendarAccessError.isEmpty {
+      calendarStatus.stringValue = calendarAccessError
+    } else {
+      switch app.calendarBackend.authorization {
+      case .authorized:
+        calendarStatus.stringValue = app.calendarIntegrationAvailable
+          ? "Доступ предоставлен. Кнопки «В календарь» доступны."
+          : "Доступ macOS предоставлен. Включи интеграцию, чтобы показать кнопки."
+      case .notDetermined:
+        calendarStatus.stringValue = "Интеграция выключена. При включении macOS запросит разрешение."
+      case .limited:
+        calendarStatus.stringValue = "Нужен полный доступ к календарям для обновления связанных событий. Включи интеграцию, чтобы запросить его."
+      case .denied:
+        calendarStatus.stringValue = "Доступ к календарю запрещён. Разреши его в системных настройках macOS, затем включи интеграцию."
+      }
+    }
+  }
+  @objc func toggleCalendarIntegration() {
+    calendarAccessError = ""
+    guard calendarIntegration.state == .on else {
+      calendarAccessRequest = nil
+      app.defaults.set(false, forKey: "calendarIntegrationEnabled")
+      app.refreshCalendarControls()
+      return
+    }
+    if app.calendarBackend.authorization == .authorized {
+      app.defaults.set(true, forKey: "calendarIntegrationEnabled")
+      app.refreshCalendarControls()
+      return
+    }
+    let request = UUID()
+    calendarAccessRequest = request
+    app.defaults.set(false, forKey: "calendarIntegrationEnabled")
+    refreshCalendarSettings()
+    app.calendarBackend.requestAccess { [weak self] allowed, error in
+      guard let self = self, self.calendarAccessRequest == request else { return }
+      self.calendarAccessRequest = nil
+      let enabled = allowed && self.app.calendarBackend.authorization == .authorized
+      self.app.defaults.set(enabled, forKey: "calendarIntegrationEnabled")
+      if !enabled {
+        self.calendarAccessError = error?.localizedDescription ?? "Разрешение не предоставлено. Кнопки календаря скрыты; доступ можно изменить в системных настройках macOS."
+      }
+      self.app.refreshCalendarControls()
+    }
+  }
+  @objc func openCalendarPermissions() {
+    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")!)
   }
 
   func refreshPDFNotes() {

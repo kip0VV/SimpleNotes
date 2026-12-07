@@ -2,14 +2,14 @@ import Cocoa
 
 // Two matte palettes: graphite/blue and warm charcoal/orange.
 enum GraphitePalette {
-  static var canvas: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#211C18" : "#171B22")! }
-  static var surface: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#29221D" : "#1D232C")! }
-  static var sidebar: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#1B1714" : "#14191F")! }
-  static var line: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#514032" : "#303C49")! }
-  static var text: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#EEE2D6" : "#DFE7EF")! }
-  static var muted: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#B5A18E" : "#93A5B6")! }
-  static var accent: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#DCA16C" : "#9BCBE7")! }
-  static var selection: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#62442D" : "#2C4355")! }
+  static var canvas: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#211C18" : "#191C1A")! }
+  static var surface: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#29221D" : "#202421")! }
+  static var sidebar: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#1B1714" : "#161A17")! }
+  static var line: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#514032" : "#303A33")! }
+  static var text: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#EEE2D6" : "#E4E9E5")! }
+  static var muted: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#B5A18E" : "#929E96")! }
+  static var accent: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#DCA16C" : "#4DB77B")! }
+  static var selection: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#62442D" : "#253D2E")! }
 }
 
 final class GraphiteRowView: NSTableRowView {
@@ -31,8 +31,8 @@ final class GraphiteRowView: NSTableRowView {
 extension NotesApp {
   var isGraphite: Bool { defaults.string(forKey: "appearance") == "graphite" }
   var isCustomTheme: Bool { isGraphite || defaults.string(forKey: "appearance") == "matteOrange" }
-  var editorBackgroundHex: String { editorStyle?.background ?? (isCustomTheme ? (isGraphite ? "#171B22" : "#211C18") : "") }
-  var editorForegroundHex: String { editorStyle?.foreground ?? (isCustomTheme ? (isGraphite ? "#DFE7EF" : "#EEE2D6") : "") }
+  var editorBackgroundHex: String { editorStyle?.background ?? ModernPalette.canvasHex }
+  var editorForegroundHex: String { editorStyle?.foreground ?? ModernPalette.textHex }
 
   func applyGraphiteChrome() {
     guard let window = window else { return }
@@ -78,6 +78,6 @@ extension NotesApp {
   }
 
   func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
-    GraphiteRowView()
+    ModernRowView()
   }
 }

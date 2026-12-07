@@ -8,7 +8,7 @@ extension NotesApp {
       ("link", "Ссылка · ⌘K", 8),
     ]
     var controls: [NSView] = items.map { symbol, title, tag in
-      let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: title)!,
+      let button = ModernButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: title)!,
         target: self, action: #selector(formatText(_:)))
       button.bezelStyle = .texturedRounded
       button.tag = tag

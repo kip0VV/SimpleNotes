@@ -34,6 +34,7 @@ extension NotesApp {
       NoteAction(id: "recent", title: "Недавние заметки", group: "Навигация"),
       NoteAction(id: "refresh", title: "Обновить список заметок", group: "Навигация", key: "r"),
       NoteAction(id: "folder", title: "Открыть папку темы в Finder", group: "Навигация"),
+      NoteAction(id: "notesLibrary", title: "Библиотека заметок", group: "Навигация"),
       NoteAction(id: "library", title: "Открыть всю библиотеку в Finder", group: "Навигация"),
       NoteAction(id: "zoomIn", title: "Увеличить масштаб", group: "Масштаб", key: "="),
       NoteAction(id: "zoomOut", title: "Уменьшить масштаб", group: "Масштаб", key: "-"),
@@ -154,7 +155,8 @@ extension NotesApp {
     }
     if let action = noteActions.first(where: { $0.id == "save" }) {
       let label = actionBinding(action).0.isEmpty ? "" : "  " + bindingLabel(action)
-      saveNoteButton?.title = "Сохранить заметку" + label
+      saveNoteButton?.title = "Сохранить"
+      saveNoteButton?.toolTip = "Сохранить заметку" + label
     }
     if let action = noteActions.first(where: { $0.id == "new" }) {
       newNoteButton.toolTip =
@@ -271,7 +273,7 @@ extension NotesApp {
       leaveReadingFocus()
     }
     if let tag = action.formatTag {
-      let control = NSButton()
+      let control = ModernButton()
       control.tag = tag
       formatText(control)
       return
@@ -305,6 +307,7 @@ extension NotesApp {
     case "recent": recentButton.performClick(nil)
     case "refresh": refreshLibrary()
     case "folder": openFolder()
+    case "notesLibrary": showNotesLibrary()
     case "library": openAllNotes()
     case "zoomIn": zoomIn()
     case "zoomOut": zoomOut()

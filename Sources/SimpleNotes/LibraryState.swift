@@ -2,7 +2,7 @@ import Cocoa
 
 extension NotesApp {
   static let libraryKeys = ["draftTitle", "draftBody", "draftPath", "draftBaseline", "draftDate",
-    "draftDirty", "recentNotes", "treeOrder", "itemColors", "collapsedFolders", "selectedTopic", "reminders"]
+    "draftDirty", "recentNotes", "treeOrder", "itemColors", "collapsedFolders", "selectedTopic", "reminders", "groupingExclusions", "calendarLinks", "libraryCollapsedFolders"]
 
   func storeLibraryState(at directory: URL) {
     let state = Dictionary(uniqueKeysWithValues: Self.libraryKeys.compactMap { key in

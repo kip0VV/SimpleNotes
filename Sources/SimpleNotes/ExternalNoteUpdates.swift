@@ -77,6 +77,7 @@ extension NotesApp {
   }
 
   func windowDidBecomeKey(_ notification: Notification) {
+    refreshCalendarControls()
     refreshOpenNoteFromDisk(force: true)
   }
 

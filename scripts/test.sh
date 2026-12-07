@@ -16,5 +16,5 @@ while IFS= read -r -d '' source_file; do
 done < <(find "$project_root/Sources" -name '*.swift' ! -name main.swift -print0)
 xcrun swiftc -swift-version 5 "${source_files[@]}" "$project_root"/Tests/*.swift \
   -framework Cocoa -framework WebKit -framework QuartzCore -framework Carbon \
-  -framework UserNotifications -o "$project_root/build/SimpleNotesTests.app/Contents/MacOS/SimpleNotesTests"
+  -framework UserNotifications -framework CoreML -framework EventKit -o "$project_root/build/SimpleNotesTests.app/Contents/MacOS/SimpleNotesTests"
 "$test_app/Contents/MacOS/SimpleNotesTests"

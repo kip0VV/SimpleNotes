@@ -36,6 +36,7 @@ final class ResizeHandle: NSView {
   var vertical = true
   var beginResize: (() -> Void)?
   var resize: ((CGFloat) -> Void)?
+  var endResize: ((CGFloat) -> Void)?
   override func resetCursorRects() {
     addCursorRect(bounds, cursor: vertical ? .resizeLeftRight : .resizeUpDown)
   }
@@ -57,7 +58,11 @@ final class ResizeHandle: NSView {
     let start = event.locationInWindow
     beginResize?()
     while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-      if next.type == .leftMouseUp { break }
+      if next.type == .leftMouseUp {
+        let current = next.locationInWindow
+        endResize?(vertical ? current.x - start.x : current.y - start.y)
+        break
+      }
       let current = next.locationInWindow
       resize?(vertical ? current.x - start.x : current.y - start.y)
     }

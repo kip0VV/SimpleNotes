@@ -6,7 +6,7 @@ final class NoteHistoryController: NSWindowController, NSTableViewDataSource, NS
   let restoreVersion: (NoteVersion) throws -> Void
   let table = NSTableView()
   let diff = NSTextView()
-  let restore = NSButton(title: "Восстановить", target: nil, action: nil)
+  let restore = ModernButton(title: "Восстановить", target: nil, action: nil)
   let caption = NSTextField(labelWithString: "")
   let formatter = DateFormatter()
 
@@ -45,7 +45,7 @@ final class NoteHistoryController: NSWindowController, NSTableViewDataSource, NS
     caption.lineBreakMode = .byTruncatingTail
     self.restore.target = self
     self.restore.action = #selector(restoreSelected)
-    let close = NSButton(title: "Закрыть", target: self, action: #selector(closeHistory))
+    let close = ModernButton(title: "Закрыть", target: self, action: #selector(closeHistory))
     for item in [list, preview, caption, self.restore, close] {
       item.translatesAutoresizingMaskIntoConstraints = false
       content.addSubview(item)

@@ -43,6 +43,7 @@ extension NotesApp {
     readingFocus.enter(preview: previewContainer, button: readingFocusButton, in: host)
     updateReadingFocusButton()
     updateReadingFocusStyle()
+    refreshCalendarControls()
     window.makeFirstResponder((preview as NSView?) ?? readingFocusButton)
   }
 
@@ -52,6 +53,7 @@ extension NotesApp {
     mode.selectedSegment = readingFocusPreviousMode
     updateReadingFocusButton()
     updateReadingFocusStyle()
+    refreshCalendarControls()
     changeMode()
     windowDidResize(Notification(name: NSWindow.didResizeNotification, object: window))
     window.makeFirstResponder(mode.selectedSegment == 0 ? editor : ((preview as NSView?) ?? readingFocusButton))
