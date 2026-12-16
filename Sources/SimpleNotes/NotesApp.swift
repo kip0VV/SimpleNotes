@@ -58,6 +58,13 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   var historyController: NoteHistoryController?
   var libraryController: NotesLibraryController?
   let libraryButton = ModernButton()
+  let dateBoardButton = ModernButton(title: "Полотно дат", target: nil, action: nil)
+  var notesActionsMenu: NSMenu?
+  var floatingWorkspace: FloatingWorkspace?
+  var workspaceFormattingBar: NSView?
+  var workspaceFormattingHeight: NSLayoutConstraint?
+  var workspaceQuietViews: [NSView] = []
+  var workspaceSidebarHeading: NSTextField?
   var sidebarResizeArmed = false
   var sidebarResizeActive = false
   var calendarBackend: NoteCalendarBackend = SystemNoteCalendar()
@@ -73,6 +80,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   let reminderScroll = NSScrollView()
   let reminderHeading = NSTextField(labelWithString: "Напоминания")
   let allRemindersButton = ModernButton(title: "Все…", target: nil, action: nil)
+  var dateBoardController: DateBoardController?
   var remindersController: RemindersWindowController?
   let reminderResizeHandle = ResizeHandle()
   var reminderPanel: NSView?
@@ -88,6 +96,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   let groupingStatus = NSTextField(labelWithString: "")
   let refreshButton = ModernButton(title: "Обновить список", target: nil, action: nil)
   var manualRefreshStarted: Date?
+  var workspaceFindBar: NSView?
   let noteFindToggle = ModernButton()
   var noteFindClip: NSView?
   var noteFindContents: NSView?
@@ -291,7 +300,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     titleField.delegate = self
     titleField.stringValue = defaults.string(forKey: "draftTitle") ?? ""
     let noteFindBar = makeNoteFindBar()
+    workspaceFindBar = noteFindBar
     let formatting = makeFormattingBar()
+    workspaceFormattingBar = formatting
     let scroll = NSScrollView()
     editorScroll = scroll
     mode.selectedSegment = 0
@@ -322,10 +333,16 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     history.setAccessibilityLabel("История заметки")
     history.toolTip = "История заметки"
     configureReadingFocusButton()
+    dateBoardButton.target = self
+    dateBoardButton.action = #selector(showDateBoard)
+    dateBoardButton.image = NSImage(systemSymbolName: "calendar", accessibilityDescription: nil)
+    dateBoardButton.imagePosition = .imageLeading
+    dateBoardButton.role = .secondary
+    dateBoardButton.toolTip = "Открыть полотно дат · ⇧⌘D"
     let zoomControls = makeZoomControls()
     for item in [
       heading, menuToggle, row, titleField, mode, calendarButton, noteFindBar, newNoteButton, scroll, previewContainer, status,
-      recentButton, save, history, headerHandle, topicHandle, formatting, zoomControls, readingFocusButton,
+      recentButton, save, history, dateBoardButton, headerHandle, topicHandle, formatting, zoomControls, readingFocusButton,
     ] {
       item.translatesAutoresizingMaskIntoConstraints = false
       view.addSubview(item)
@@ -341,6 +358,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     recentMenu.delegate = self
     recentButton.menu = recentMenu
     rebuildRecentMenu()
+    workspaceFormattingHeight = formatting.heightAnchor.constraint(equalToConstant: 28)
     NSLayoutConstraint.activate([
       menuToggle.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
       menuToggle.centerYAnchor.constraint(equalTo: heading.centerYAnchor),
@@ -366,7 +384,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       formatting.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
       formatting.trailingAnchor.constraint(lessThanOrEqualTo: scroll.trailingAnchor),
       formatting.topAnchor.constraint(equalTo: headerHandle.bottomAnchor, constant: 4),
-      formatting.heightAnchor.constraint(equalToConstant: 28),
+      workspaceFormattingHeight!,
       scroll.topAnchor.constraint(equalTo: formatting.bottomAnchor, constant: 6),
       scroll.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -14),
       newNoteButton.trailingAnchor.constraint(equalTo: menuToggle.leadingAnchor, constant: -12),
@@ -394,7 +412,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       status.trailingAnchor.constraint(lessThanOrEqualTo: calendarButton.leadingAnchor, constant: -12),
       zoomControls.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
       zoomControls.centerYAnchor.constraint(equalTo: save.centerYAnchor),
-      zoomControls.trailingAnchor.constraint(lessThanOrEqualTo: history.leadingAnchor, constant: -12),
+      zoomControls.trailingAnchor.constraint(lessThanOrEqualTo: dateBoardButton.leadingAnchor, constant: -8),
+      dateBoardButton.trailingAnchor.constraint(equalTo: history.leadingAnchor, constant: -8),
+      dateBoardButton.centerYAnchor.constraint(equalTo: save.centerYAnchor),
       history.trailingAnchor.constraint(equalTo: save.leadingAnchor, constant: -12),
       history.centerYAnchor.constraint(equalTo: save.centerYAnchor),
       save.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
@@ -402,6 +422,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       readingFocusButton.trailingAnchor.constraint(equalTo: scroll.trailingAnchor, constant: -8),
       readingFocusButton.bottomAnchor.constraint(equalTo: scroll.bottomAnchor, constant: -8),
     ])
+    workspaceQuietViews = [newNoteButton, menuToggle, history, zoomControls, recentButton, dateBoardButton, headerHandle, topicHandle]
     regularConstraints = view.constraints
     configureQuickChrome(in: view)
     quickConstraints = [
@@ -424,7 +445,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       quickCalendarButton.centerYAnchor.constraint(equalTo: quickStatus.centerYAnchor),
     ]
     regularHiddenViews = [heading, menuToggle, row, titleField, mode, calendarButton, noteFindBar, newNoteButton, previewContainer,
-      status, recentButton, save, history, headerHandle, topicHandle, formatting, zoomControls, readingFocusButton]
+      status, recentButton, save, history, dateBoardButton, headerHandle, topicHandle, formatting, zoomControls, readingFocusButton]
     headerLabels = [mode, menuToggle, newNoteButton]
     let headerViews: [NSView] = [heading, menuToggle, row, titleField, mode, noteFindBar, newNoteButton]
     scaledConstraints = view.constraints.filter { constraint in
@@ -461,6 +482,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     prepareQuickNoteService()
     startExternalNoteUpdates()
     startupComplete = true
+    floatingWorkspace = FloatingWorkspace.install(app: self)
+    floatingWorkspace?.layout()
     refreshCalendarControls()
     if let link = pendingCalendarNoteURL {
       pendingCalendarNoteURL = nil
@@ -519,6 +542,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       return
     }
     guard root != oldRoot else { return }
+    dateBoardController?.close()
     storeLibraryState(at: oldRoot)
     restoreLibraryState(at: root)
     noteBodyCache.removeAll()
@@ -725,8 +749,10 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     guard !sidebarResizeActive else { return }
     guard !quickMode, !readingFocus.isActive, !menuTracking, Date() >= suppressHoverUntil else { return }
     if menuVisible && Date() < manualRevealUntil { return }
-    let inRevealZone = point.x >= outer.bounds.width - 24
-    let outsideHoldZone = point.x < outer.bounds.width - sidebarWidth.constant - 80
+    let floatingFrame = floatingWorkspace?.sidebar.frame
+    let inRevealZone = floatingFrame != nil ? point.x <= 24 : point.x >= outer.bounds.width - 24
+    let outsideHoldZone = floatingFrame.map { !$0.insetBy(dx: -80, dy: -24).contains(point) }
+      ?? (point.x < outer.bounds.width - sidebarWidth.constant - 80)
     let editingSearch =
       window.firstResponder === searchField.currentEditor() && searchField.currentEditor() != nil
     let desired: Bool? =
@@ -746,17 +772,17 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       [weak self] _ in
       self?.pendingVisibility = nil
       self?.hoverTimer = nil
-      guard NSEvent.pressedMouseButtons == 0 else { return }
+      guard self?.menuTracking == false, NSEvent.pressedMouseButtons == 0 else { return }
       self?.setMenuVisible(desired, animated: true)
     }
   }
   func setMenuVisible(_ visible: Bool, animated: Bool = false) {
+    if let workspace = floatingWorkspace, !quickMode, !readingFocus.isActive { workspace.setSidebarVisible(visible); return }
     guard !quickMode, !readingFocus.isActive else { return }
     hoverTimer?.invalidate()
     hoverTimer = nil
     pendingVisibility = nil
     animationGeneration += 1
-    let generation = animationGeneration
     menuVisible = visible
     sidebarView.isHidden = false
     sideHandle.isHidden = !visible
@@ -767,18 +793,18 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     menuToggle.imagePosition = .imageOnly
     menuToggle.setAccessibilityLabel(visible ? "Скрыть меню" : "Показать меню")
     defaults.set(!visible, forKey: "sidebarHidden")
+    // Resize WebKit-backed content synchronously: implicit layout animation can
+    // expose its unpainted surface while opening the notes sidebar.
     NSAnimationContext.runAnimationGroup { context in
-      context.duration = animated ? 0.26 : 0
-      context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-      context.allowsImplicitAnimation = true
-      mainTrailing.animator().constant = visible ? -width : 0
-      sidebarTrailing.animator().constant = visible ? 0 : width
+      context.duration = 0
+      context.allowsImplicitAnimation = false
+      mainTrailing.constant = visible ? -width : 0
+      sidebarTrailing.constant = visible ? 0 : width
       window.contentView?.layoutSubtreeIfNeeded()
-    } completionHandler: { [weak self] in
-      guard let self = self, self.animationGeneration == generation else { return }
-      self.sidebarView.isHidden = !visible
     }
+    sidebarView.isHidden = !visible
   }
+
   @objc func toggleMenu() {
     if !menuVisible { manualRevealUntil = Date().addingTimeInterval(2) }
     setMenuVisible(!menuVisible, animated: true)
@@ -816,12 +842,15 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     applyEditorStyle()
     updateReadingFocusButton()
     applyModernChrome()
+    floatingWorkspace?.applyStyle()
   }
   func windowDidResize(_ notification: Notification) {
+    floatingWorkspace?.layout()
     guard !quickMode, !readingFocus.isActive, sidebarWidth != nil, headerHeight != nil else { return }
     setMenuVisible(menuVisible)
     applyHeaderScale(CGFloat(defaults.object(forKey: "headerScale") as? Double ?? 1))
     renderSidebarReminders()
+    floatingWorkspace?.applyCompactChrome()
   }
 
   func buildMenu() {
@@ -1158,6 +1187,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
 
   func buildSidebar(_ sidebar: NSView) {
     let label = NSTextField(labelWithString: "Заметки")
+    workspaceSidebarHeading = label
     label.font = .systemFont(ofSize: 16, weight: .semibold)
     libraryButton.image = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: "Библиотека заметок")
     libraryButton.imagePosition = .imageOnly
@@ -1166,6 +1196,10 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     libraryButton.target = self
     libraryButton.action = #selector(showNotesLibrary)
     libraryButton.toolTip = "Открыть большое окно библиотеки: папки, список и предпросмотр. Двойное нажатие по заметке — редактор."
+    let boardShortcut = ModernButton(title: "Полотно дат", target: self, action: #selector(showDateBoard))
+    boardShortcut.role = .secondary
+    boardShortcut.image = NSImage(systemSymbolName: "calendar", accessibilityDescription: nil)
+    boardShortcut.imagePosition = .imageLeading
     let newButton = ModernButton(title: "Новая заметка", target: self, action: #selector(newNote))
     newButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
     newButton.imagePosition = .imageLeading
@@ -1222,7 +1256,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     outline.toolTip =
       "Потяни между строками для перестановки. Option + перетаскивание — перенос в папку. Правая кнопка или два пальца — действия и флаг «Не группировать»."
     scroll.documentView = outline
-    for item in [label, libraryButton, newButton, groupingButton, groupingStatus, searchField, searchStatus, scroll, reminders, refresh, settingsButton] {
+    for item in [label, libraryButton, boardShortcut, newButton, groupingButton, groupingStatus, searchField, searchStatus, scroll, reminders, refresh, settingsButton] {
       item.translatesAutoresizingMaskIntoConstraints = false
       sidebar.addSubview(item)
     }
@@ -1234,7 +1268,10 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       libraryButton.centerYAnchor.constraint(equalTo: label.centerYAnchor),
       libraryButton.widthAnchor.constraint(equalToConstant: 24),
       libraryButton.heightAnchor.constraint(equalToConstant: 24),
-      newButton.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 16),
+      boardShortcut.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 12),
+      boardShortcut.leadingAnchor.constraint(equalTo: label.leadingAnchor),
+      boardShortcut.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -14),
+      newButton.topAnchor.constraint(equalTo: boardShortcut.bottomAnchor, constant: 6),
       newButton.leadingAnchor.constraint(equalTo: label.leadingAnchor),
       newButton.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -14),
       groupingButton.topAnchor.constraint(equalTo: newButton.bottomAnchor, constant: 6),
@@ -1272,6 +1309,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     refreshButton.title = "Обновление…"
     refreshButton.toolTip = "Читаю папки и заметки с диска…"
     refreshButton.isEnabled = false
+    floatingWorkspace?.refreshControls()
     refreshTopics(select: selectedTopicPath)
     refreshTree()
   }
@@ -1296,6 +1334,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         self.refreshButton.title = "Повторить обновление"
         self.refreshButton.toolTip = "Не удалось обновить список. Нажми, чтобы повторить."
       }
+      self.floatingWorkspace?.refreshControls()
     }
   }
 
@@ -1738,6 +1777,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     rebuildRecentMenu()
   }
   func recordRecent(_ url: URL) {
+    floatingWorkspace?.noteTabs?.record(url)
     let key = relativePath(url)
     var history = defaults.stringArray(forKey: "recentNotes") ?? []
     history.removeAll { $0 == key }
@@ -1825,6 +1865,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   }
   func menuDidClose(_ menu: NSMenu) { menuTracking = false }
   func menuNeedsUpdate(_ menu: NSMenu) {
+    if menu === notesActionsMenu { return }
     if menu === recentButton.menu {
       rebuildRecentMenu()
       return
@@ -2286,6 +2327,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     updateNoteFind(reset: true)
     noteDate = hasHeader ? lines[1] : ""
     currentURL = url
+    floatingWorkspace?.recordActiveNote()
     loadedContent = content
     refreshTopics(
       select: String(url.deletingLastPathComponent().path.dropFirst(root.path.count + 1)))
@@ -2333,6 +2375,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     previewContainer.isHidden = !isPreview
     if isPreview { renderMarkdown() }
     updateNoteFind(reset: true)
+    floatingWorkspace?.refreshControls()
   }
   func showError(_ message: String) {
     let alert = NSAlert()

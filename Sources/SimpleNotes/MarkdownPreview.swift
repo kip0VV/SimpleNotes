@@ -41,6 +41,7 @@ extension NotesApp {
       let webView = WKWebView(frame: .zero, configuration: configuration)
       webView.translatesAutoresizingMaskIntoConstraints = false
       webView.setValue(false, forKey: "drawsBackground")
+      webView.underPageBackgroundColor = editor.backgroundColor
       webView.navigationDelegate = self
       webView.allowedTouchTypes = [.indirect]
       previewContainer.addSubview(webView, positioned: .below,

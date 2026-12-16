@@ -34,6 +34,8 @@ extension NotesApp {
       NoteAction(id: "recent", title: "Недавние заметки", group: "Навигация"),
       NoteAction(id: "refresh", title: "Обновить список заметок", group: "Навигация", key: "r"),
       NoteAction(id: "folder", title: "Открыть папку темы в Finder", group: "Навигация"),
+      NoteAction(id: "dateBoard", title: "Полотно дат", group: "Навигация", key: "d", modifiers: [.command, .shift]),
+      NoteAction(id: "noteToDateBoard", title: "Заметку на полотно дат…", group: "Навигация"),
       NoteAction(id: "notesLibrary", title: "Открыть все заметки", group: "Навигация", key: "l", modifiers: [.command, .shift]),
       NoteAction(id: "library", title: "Открыть всю библиотеку в Finder", group: "Навигация"),
       NoteAction(id: "zoomIn", title: "Увеличить масштаб", group: "Масштаб", key: "="),
@@ -80,6 +82,8 @@ extension NotesApp {
   func installActionShortcuts(in menu: NSMenu) {
     let parent = NSMenuItem()
     let actions = NSMenu(title: "Заметки")
+    notesActionsMenu = actions
+    actions.delegate = self
     var group = ""
     for action in noteActions {
       if !group.isEmpty && action.group != group { actions.addItem(.separator()) }
@@ -307,6 +311,8 @@ extension NotesApp {
     case "recent": recentButton.performClick(nil)
     case "refresh": refreshLibrary()
     case "folder": openFolder()
+    case "dateBoard": showDateBoard()
+    case "noteToDateBoard": addCurrentNoteToDateBoard()
     case "notesLibrary": showNotesLibrary()
     case "library": openAllNotes()
     case "zoomIn": zoomIn()

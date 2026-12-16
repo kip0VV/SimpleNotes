@@ -26,7 +26,7 @@ func runColorFormattingChecks(notes: NotesApp) {
   precondition(notes.editor.backgroundColor == EditorStyle.color("#211C18"))
   notes.defaults.set("graphite", forKey: "appearance")
   notes.applyTheme()
-  precondition(notes.isGraphite && notes.editor.backgroundColor == EditorStyle.color("#171B22"))
+  precondition(notes.isGraphite && notes.editor.backgroundColor == GraphitePalette.canvas)
   notes.defaults.removeObject(forKey: "appearance")
   notes.applyTheme()
   print("Color formatting and both matte themes passed")

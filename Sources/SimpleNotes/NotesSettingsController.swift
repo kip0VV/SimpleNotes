@@ -3,10 +3,12 @@ import UniformTypeIdentifiers
 
 final class NotesSettingsController: NSWindowController, NSWindowDelegate {
   unowned let app: NotesApp
+  let widgetEnabled = NSButton(checkboxWithTitle: "Показывать полотно в виджете macOS", target: nil, action: nil)
   let calendarIntegration = NSButton(checkboxWithTitle: "Разрешить интеграцию с Календарём", target: nil, action: nil)
   let calendarStatus = NSTextField(wrappingLabelWithString: "")
   var calendarAccessRequest: UUID?
   var calendarAccessError = ""
+  var workspaceTabs: NSTabView?
   let theme = NSPopUpButton()
   let pdfNotes = NSPopUpButton()
   let pdfExport = ModernButton(title: "Экспортировать PDF…", target: nil, action: nil)
@@ -38,8 +40,12 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate {
     window.delegate = self
     window.center()
     let tabs = NSTabView()
+    workspaceTabs = tabs
     tabs.translatesAutoresizingMaskIntoConstraints = false
     let contentView = NSView()
+    contentView.wantsLayer = true
+    contentView.layer?.backgroundColor = ModernPalette.surface.cgColor
+    window.backgroundColor = ModernPalette.surface
     window.contentView = contentView
     contentView.addSubview(tabs)
     NSLayoutConstraint.activate([
@@ -96,7 +102,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate {
       line.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
     heading("Оформление")
-    theme.addItems(withTitles: ["Системная", "Светлая", "Тёмная", "Графит · зелёный акцент", "Матовый оранжевый"])
+    theme.addItems(withTitles: ["Системная", "Светлая", "Тёмная", "Графит · лавандовый акцент", "Матовый оранжевый"])
     theme.target = self
     theme.action = #selector(changeTheme)
     row(NSTextField(labelWithString: "Тема приложения"), theme)
@@ -158,6 +164,14 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate {
     calendarDetails.textColor = .secondaryLabelColor
     calendarTab.addArrangedSubview(calendarDetails)
     calendarDetails.widthAnchor.constraint(equalTo: calendarTab.widthAnchor).isActive = true
+    let widget = tab("Виджет")
+    widgetEnabled.target = self; widgetEnabled.action = #selector(toggleWidget)
+    widget.addArrangedSubview(widgetEnabled)
+    let widgetHint = NSTextField(wrappingLabelWithString: WidgetBoardBridge.available
+      ? "После включения добавь «Полотно дат» через системное «Изменить виджеты». Размер карточек на полотне задаёт их приоритет."
+      : "Подготовлен настоящий модуль WidgetKit. Он пока не установлен: для сборки расширения и App Group нужен Xcode. Закреплённое окно полотна остаётся отдельной возможностью и не заменяет системный виджет.")
+    widgetHint.textColor = .secondaryLabelColor; widget.addArrangedSubview(widgetHint)
+    widgetHint.widthAnchor.constraint(equalTo: widget.widthAnchor).isActive = true
     let export = tab("Экспорт PDF")
     let exportHeading = NSTextField(labelWithString: "Экспорт в PDF")
     exportHeading.font = .boldSystemFont(ofSize: 14)
@@ -219,11 +233,23 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate {
     }
     let reset = button("Вернуть стандартные сочетания приложения", #selector(resetActionShortcuts))
     keyboard.addArrangedSubview(reset)
+    if let workspace = app.floatingWorkspace {
+      let panels = tab("Панели")
+      let controls = workspace.makeSettings()
+      panels.addArrangedSubview(controls)
+      controls.widthAnchor.constraint(equalTo: panels.widthAnchor).isActive = true
+    }
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+  @objc private func toggleWidget() {
+    app.defaults.set(widgetEnabled.state == .on, forKey: "widgetEnabled")
+    if let cards = try? DateBoardStore(defaults: app.defaults).load(app.root) { WidgetBoardBridge.publish(cards) }
+  }
   func refresh() {
+    widgetEnabled.isEnabled = WidgetBoardBridge.available
+    widgetEnabled.state = app.defaults.bool(forKey: "widgetEnabled") ? .on : .off
     theme.selectItem(
       at: ["system", "light", "dark", "graphite", "matteOrange"].firstIndex(
         of: app.defaults.string(forKey: "appearance") ?? "system") ?? 0)
@@ -239,6 +265,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate {
     folder.stringValue = app.root.path
     refreshPDFNotes()
     refreshCalendarSettings()
+    app.floatingWorkspace?.refreshControls()
     for action in app.noteActions {
       actionLabels[action.id]?.stringValue = app.bindingLabel(action)
     }

@@ -3,18 +3,18 @@ import Cocoa
 /// Original AppKit implementation inspired by Notesnook's quiet, flat workspace.
 /// No third-party code, artwork, fonts or brand assets are embedded.
 enum ModernPalette {
-  static var dark: Bool { NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
+  static var dark: Bool { (NSApp.appearance ?? NSApp.effectiveAppearance).bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
   static var canvas: NSColor { dark ? GraphitePalette.canvas : color("#FFFFFF") }
-  static var surface: NSColor { dark ? GraphitePalette.surface : color("#F8F9F8") }
-  static var sidebar: NSColor { dark ? GraphitePalette.sidebar : color("#F1F4F2") }
-  static var line: NSColor { dark ? color("#303532") : color("#E3E8E4") }
-  static var text: NSColor { dark ? color("#E4E9E5") : color("#202823") }
-  static var muted: NSColor { dark ? color("#929E96") : color("#6B786F") }
-  static var accent: NSColor { UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? GraphitePalette.accent : color("#39A96B") }
+  static var surface: NSColor { dark ? GraphitePalette.surface : color("#F7F8FA") }
+  static var sidebar: NSColor { dark ? GraphitePalette.sidebar : color("#F0F1F4") }
+  static var line: NSColor { dark ? color("#35353A") : color("#E3E5EA") }
+  static var text: NSColor { dark ? color("#EEEEF0") : color("#242630") }
+  static var muted: NSColor { dark ? color("#A0A0AA") : color("#727580") }
+  static var accent: NSColor { UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? GraphitePalette.accent : color(dark ? "#9A85E8" : "#497FE0") }
   static var selection: NSColor { accent.withAlphaComponent(dark ? 0.19 : 0.12) }
   static var hover: NSColor { dark ? NSColor.white.withAlphaComponent(0.055) : NSColor.black.withAlphaComponent(0.04) }
-  static var canvasHex: String { dark ? (UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#211C18" : "#191C1A") : "#FFFFFF" }
-  static var textHex: String { dark ? "#E4E9E5" : "#202823" }
+  static var canvasHex: String { dark ? (UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#211C18" : "#1C1C1F") : "#FFFFFF" }
+  static var textHex: String { dark ? "#EEEEF0" : "#242630" }
   static func color(_ hex: String) -> NSColor { EditorStyle.color(hex)! }
 }
 
@@ -109,6 +109,9 @@ extension NotesApp {
       editor.textColor = ModernPalette.text
       editor.insertionPointColor = ModernPalette.accent
     }
+    previewContainer.wantsLayer = true
+    previewContainer.layer?.backgroundColor = editor.backgroundColor.cgColor
+    preview?.underPageBackgroundColor = editor.backgroundColor
     searchField.focusRingType = .none
     searchField.bezelStyle = .roundedBezel
     searchField.backgroundColor = ModernPalette.surface

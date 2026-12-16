@@ -86,6 +86,7 @@ extension NotesApp {
     let parent = clip.superview!
     parent.layoutSubtreeIfNeeded()
     noteFindExpanded = expanded
+    floatingWorkspace?.applyCompactChrome()
     noteFindToggle.setAccessibilityLabel(expanded ? "Закрыть поиск в заметке" : "Открыть поиск в заметке")
     noteFindToggle.toolTip = expanded ? "Закрыть поиск · Escape" : "Поиск в заметке · ⌘F"
     if expanded { contents.isHidden = false }

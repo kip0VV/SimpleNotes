@@ -85,7 +85,43 @@ final class HoverContent: NSView {
 final class DropGuide: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
+/// Show our subtle row outline instead of AppKit's bright contextual highlight.
+private func showQuietContextMenu(_ menu: NSMenu, event: NSEvent, table: NSTableView, row: Int) {
+  let marker = DropGuide(frame: row >= 0 ? table.rect(ofRow: row).insetBy(dx: 5, dy: 3) : .zero)
+  marker.wantsLayer = true
+  marker.layer?.cornerRadius = 7
+  marker.layer?.borderWidth = 0.5
+  marker.layer?.borderColor = ModernPalette.muted.withAlphaComponent(0.12).cgColor
+  if row >= 0 { table.addSubview(marker) }
+  defer { marker.removeFromSuperview() }
+  NSMenu.popUpContextMenu(menu, with: event, for: table)
+}
+
+final class QuietContextTable: NSTableView {
+  private var contextRow: Int?
+  override var clickedRow: Int { contextRow ?? super.clickedRow }
+  override func rightMouseDown(with event: NSEvent) { _ = menu(for: event) }
+  override func menu(for event: NSEvent) -> NSMenu? {
+    guard let menu = menu else { return nil }
+    contextRow = row(at: convert(event.locationInWindow, from: nil))
+    defer { contextRow = nil }
+    showQuietContextMenu(menu, event: event, table: self, row: clickedRow)
+    return nil
+  }
+}
+
 final class SnapOutline: NSOutlineView {
+  private var contextRow: Int?
+  override var clickedRow: Int { contextRow ?? super.clickedRow }
+  override func rightMouseDown(with event: NSEvent) { _ = menu(for: event) }
+  override func menu(for event: NSEvent) -> NSMenu? {
+    guard let menu = menu else { return nil }
+    contextRow = row(at: convert(event.locationInWindow, from: nil))
+    defer { contextRow = nil }
+    showQuietContextMenu(menu, event: event, table: self, row: clickedRow)
+    return nil
+  }
+
   let guide = DropGuide()
   func showGuide(at y: CGFloat, indent: CGFloat) {
     if guide.superview == nil {

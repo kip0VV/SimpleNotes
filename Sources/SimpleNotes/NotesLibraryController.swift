@@ -45,7 +45,7 @@ final class NotesLibraryController: NSWindowController, NSSplitViewDelegate, NSW
   unowned let app: NotesApp
   let split = NSSplitView()
   let foldersView = NSOutlineView()
-  let notesView = NSTableView()
+  let notesView = QuietContextTable()
   let search = NSSearchField()
   let sort = NSPopUpButton()
   let countLabel = NSTextField(labelWithString: "")
@@ -108,7 +108,9 @@ final class NotesLibraryController: NSWindowController, NSSplitViewDelegate, NSW
     sort.selectItem(at: min(1, max(0, app.defaults.integer(forKey: "librarySort"))))
     countLabel.font = .systemFont(ofSize: 12)
     countLabel.textColor = .secondaryLabelColor
-    let toolbar = NSStackView(views: [newButton, groupButton, refresh, countLabel, NSView(), sort, search])
+    let boardButton = ModernButton(title: "Полотно дат", target: app, action: #selector(NotesApp.showDateBoard))
+    boardButton.toolTip = "Открыть отдельное маленькое окно с датами и заметками"
+    let toolbar = NSStackView(views: [newButton, groupButton, boardButton, refresh, countLabel, NSView(), sort, search])
     toolbar.spacing = 12
     toolbar.translatesAutoresizingMaskIntoConstraints = false
     search.widthAnchor.constraint(equalToConstant: 260).isActive = true
@@ -222,6 +224,8 @@ final class NotesLibraryController: NSWindowController, NSSplitViewDelegate, NSW
     scroll.documentView = previewText
     textScroll = scroll
     previewPane.addSubview(scroll)
+    renderedPreview.setValue(false, forKey: "drawsBackground")
+    renderedPreview.underPageBackgroundColor = ModernPalette.canvas
     renderedPreview.translatesAutoresizingMaskIntoConstraints = false
     renderedPreview.navigationDelegate = self
     previewPane.addSubview(renderedPreview)
@@ -484,6 +488,7 @@ final class NotesLibraryController: NSWindowController, NSSplitViewDelegate, NSW
     }
   }
   func applyModernStyle() {
+    renderedPreview.underPageBackgroundColor = ModernPalette.canvas
     window?.backgroundColor = ModernPalette.surface
     window?.titleVisibility = .visible
     window?.contentView?.wantsLayer = true
@@ -520,7 +525,7 @@ final class NotesLibraryController: NSWindowController, NSSplitViewDelegate, NSW
       body{margin:0;padding:12px 24px 32px;font:15px -apple-system,sans-serif;line-height:1.75}
       #title:empty{display:none}h1{font-size:25px}h2{font-size:21px}h3{font-size:18px}
       pre{background:rgba(127,140,130,.09);border:1px solid rgba(127,140,130,.13);border-radius:8px}
-      th,td{border-color:rgba(127,140,130,.23)}a{color:#39a96b}
+      th,td{border-color:rgba(127,140,130,.23)}a{color:#6e9eff}
       </style></head>
       """)
     renderedPreview.isHidden = false

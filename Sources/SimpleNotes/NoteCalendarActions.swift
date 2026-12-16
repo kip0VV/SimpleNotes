@@ -136,6 +136,9 @@ extension NotesApp {
   func remapCalendarLinks(from source: URL, to target: URL) {
     guard source != target else { return }
     let old = relativePath(source), new = relativePath(target)
+    do { try DateBoardStore(defaults: defaults).remap(from: old, to: new, library: root) }
+    catch { status.stringValue = "Полотно дат: " + error.localizedDescription }
+    dateBoardController?.reloadLibrary()
     var links = calendarLinks
     for key in Array(links.keys) where key == old || key.hasPrefix(old + "/") {
       let updated = new + key.dropFirst(old.count)

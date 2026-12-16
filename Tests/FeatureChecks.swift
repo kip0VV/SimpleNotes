@@ -3,7 +3,9 @@ import Cocoa
 import WebKit
 
 private func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
-  precondition(condition(), message)
+  let result = condition()
+  if !result { print("FAIL feature check: " + message) }
+  precondition(result, message)
 }
 
 private func waitForIndex(_ notes: NotesApp) {
@@ -227,11 +229,12 @@ func runFeatureChecks(notes: NotesApp, fixture: URL) throws {
          "Delete cleans descendant order")
 
   // Every published action has a menu entry and settings row, and modifier encodings agree.
-  expect(notes.noteActions.count == 40 && notes.shortcutMenuItems.count == 40, "All 40 actions registered, including reading focus")
+  let originalActions: Set<String> = ["new", "normalWindow", "save", "topic", "search", "noteFind", "noteFindNext", "noteFindPrevious", "sidebar", "preview", "readingFocus", "editor", "recent", "refresh", "folder", "dateBoard", "noteToDateBoard", "notesLibrary", "library", "zoomIn", "zoomOut", "zoomReset", "bold", "italic", "heading1", "heading2", "heading3", "bullets", "numbers", "tasks", "quote", "code", "link", "actions", "rename", "duplicate", "trash", "reminder", "cancelReminder", "notifications", "dates", "autoHide", "theme"]
+  expect(originalActions.isSubset(of: Set(notes.noteActions.map(\.id))) && notes.shortcutMenuItems.count == notes.noteActions.count, "All original actions remain registered with the new workspace")
   expect(notes.shortcutMenuItems["readingFocus"] != nil, "Reading focus action registered in menu")
   let settings = NotesSettingsController(app: notes)
   settings.refresh()
-  expect(settings.actionLabels.count == 40, "All 40 actions configurable")
+  expect(settings.actionLabels.count == notes.noteActions.count && originalActions.isSubset(of: Set(settings.actionLabels.keys)), "All original and new actions configurable")
   expect(settings.actionLabels["readingFocus"] != nil, "Reading focus shortcut configurable")
   settings.theme.selectItem(at: 2)
   settings.changeTheme()

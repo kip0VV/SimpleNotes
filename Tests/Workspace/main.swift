@@ -1,0 +1,197 @@
+import Cocoa
+setbuf(stdout, nil)
+let application = NSApplication.shared
+let domain = "io.github.kip0vv.SimpleNotes.workspace-tests"
+precondition(Bundle.main.bundleIdentifier == domain)
+let defaults = UserDefaults.standard
+let manager = FileManager.default
+let temporary = manager.temporaryDirectory.appendingPathComponent("Workspace-" + UUID().uuidString)
+let fixture = temporary.appendingPathComponent("Мои заметки")
+try manager.createDirectory(at: fixture, withIntermediateDirectories: true)
+defaults.removePersistentDomain(forName: domain)
+defer { defaults.removePersistentDomain(forName: domain); try? manager.removeItem(at: temporary) }
+var checks = 0
+func check(_ value: @autoclosure () -> Bool, _ message: String, line: UInt = #line) {
+ guard value() else { print("FAIL \(line): \(message)"); exit(1) }; checks += 1
+}
+func spin(_ duration: TimeInterval = 0.15) { RunLoop.current.run(until: Date().addingTimeInterval(duration)) }
+let note = fixture.appendingPathComponent("Идея небольшого календаря.md")
+try "# Идея небольшого календаря\n\nВсе важные даты перед глазами.\n\n## Как это работает\n\nЗаписать мысль и выбрать дату.\n\n- [x] Выбрать дату\n- [ ] Связать с заметкой".write(to: note, atomically: true, encoding: .utf8)
+let notes = NotesApp()
+notes.defaults.set(fixture.path, forKey: "notesDirectory")
+notes.defaults.set("dark", forKey: "appearance")
+notes.pendingRegularWindow = true
+notes.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+spin(0.3)
+notes.window.setContentSize(NSSize(width: 1280, height: 850)); spin()
+notes.openNote(note); spin()
+guard let ws = notes.floatingWorkspace else { fatalError("No native workspace") }
+check(notes.editorScroll.superview === ws.main.body, "Original editor hosted intact")
+check(notes.sidebarView === ws.sidebar.body, "Original sidebar hosted intact")
+check(ws.main.superview === notes.window.contentView && ws.sidebar.superview === notes.window.contentView, "Both native panels in workspace")
+check(notes.topics.superview?.isHidden == true, "Folder selector omitted from calm regular editor")
+check(notes.editorScroll.frame.maxY >= notes.titleField.frame.minY - 24, "Title and body have a compact separator gap")
+check(notes.mode.isHidden && notes.workspaceFormattingBar?.isHidden == true, "Compact mode hides redundant persistent tools")
+check(NSApp.mainMenu?.items.contains(where: { $0.submenu === ws.viewMenu }) == true, "Native View menu installed")
+check(ws.viewMenu.items.filter { $0.representedObject as? String != nil }.count >= 9, "Every panel has a menu action")
+let settings = NotesSettingsController(app: notes); notes.settingsController = settings; settings.refresh()
+let tabs = settings.workspaceTabs!.tabViewItems.compactMap { $0.identifier as? String }
+for tab in ["Основные", "Календарь", "Экспорт PDF", "Горячие клавиши", "Панели"] { check(tabs.contains(tab), "Settings preserved: " + tab) }
+check(settings.theme.numberOfItems == 5 && settings.pdfExport.target != nil && settings.calendarIntegration.target != nil, "Existing settings controls retain actions")
+check(settings.actionLabels.count == notes.noteActions.count, "All configurable shortcuts preserved")
+let before = ws.frames["sidebar"]!
+ws.move("sidebar", dx: 36, dy: 0); ws.finishGesture()
+check(ws.frames["sidebar"]!.x != before.x, "Native panel moves")
+ws.resize("sidebar", dx: 25, dy: -45); ws.finishGesture()
+check(ws.frames["sidebar"]!.width == before.width + 25, "Native panel resizes")
+let persisted = try JSONDecoder().decode([String: WorkspacePanelFrame].self, from: notes.defaults.data(forKey: "floatingWorkspaceLayout")!)
+check(persisted["sidebar"] == ws.frames["sidebar"], "Panel layout saved")
+ws.setVisible("lock", true)
+let lockedFrame = ws.frames["sidebar"]!
+ws.move("sidebar", dx: 100, dy: 20); ws.finishGesture()
+check(ws.frames["sidebar"] == lockedFrame, "Layout lock enforced")
+ws.setVisible("lock", false)
+let resizeSaved = ws.frames["sidebar"]!
+ws.resize("sidebar", dx: -25, dy: 0, edges: .left); ws.finishGesture()
+check(ws.frames["sidebar"]!.width == resizeSaved.width + 25 && ws.frames["sidebar"]!.x == resizeSaved.x - 25, "Left edge resizes while opposite edge stays fixed")
+let restoreSize = ws.frames["sidebar"]!
+ws.resize("sidebar", dx: -1000, dy: 0)
+check(ws.sidebar.alphaValue < 1, "Strong shrink previews panel collapse")
+ws.resize("sidebar", dx: 0, dy: 0); ws.finishGesture()
+check(!ws.sidebar.isHidden && ws.sidebar.alphaValue == 1, "Returning drag cancels collapse")
+ws.resize("sidebar", dx: -1000, dy: 0); ws.finishGesture()
+check(ws.sidebar.isHidden && notes.defaults.bool(forKey: "sidebarHidden"), "Strong shrink hides and persists sidebar")
+ws.setVisible("sidebar", true)
+check(ws.frames["sidebar"] == restoreSize && !ws.sidebar.isHidden, "Hidden panel returns at its normal saved size")
+let nativePanel = ws.sidebar
+let edgePoint = nativePanel.convert(NSPoint(x: 2, y: nativePanel.bounds.height / 2), to: nil)
+func mouse(_ kind: NSEvent.EventType, _ point: NSPoint) -> NSEvent {
+  NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [], timestamp: 0,
+    windowNumber: notes.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+}
+let edgeWidth = ws.frames["sidebar"]!.width
+check(nativePanel.hitTest(nativePanel.convert(NSPoint(x: 2, y: nativePanel.bounds.height / 2), to: nativePanel.superview)) === nativePanel, "Border captures native hit testing")
+nativePanel.mouseDown(with: mouse(.leftMouseDown, edgePoint))
+nativePanel.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: edgePoint.x - 16, y: edgePoint.y)))
+nativePanel.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: edgePoint.x - 16, y: edgePoint.y)))
+check(ws.frames["sidebar"]!.width == edgeWidth + 16, "Native down-drag-up resizes without blocking event loop")
+for (x, y) in [(CGFloat(10), CGFloat(10)), (nativePanel.bounds.width - 10, CGFloat(10)),
+  (CGFloat(10), nativePanel.bounds.height - 10), (nativePanel.bounds.width - 10, nativePanel.bounds.height - 10)] {
+  let local = NSPoint(x: x, y: y)
+  check(nativePanel.hitTest(nativePanel.convert(local, to: nativePanel.superview)) === nativePanel, "Rounded corner has a reachable diagonal target")
+}
+let diagonalStart = nativePanel.convert(NSPoint(x: nativePanel.bounds.width - 10, y: 10), to: nil)
+let diagonalFrame = ws.frames["sidebar"]!
+nativePanel.mouseDown(with: mouse(.leftMouseDown, diagonalStart))
+nativePanel.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: diagonalStart.x + 30, y: diagonalStart.y + 40)))
+nativePanel.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: diagonalStart.x + 30, y: diagonalStart.y + 40)))
+check(ws.frames["sidebar"]!.width == diagonalFrame.width + 30 && ws.frames["sidebar"]!.height == diagonalFrame.height - 40, "Diagonal corner changes width and height in one gesture")
+let sourceBeforeCollapse = notes.editor.string
+ws.resize("editor", dx: 0, dy: -2000); ws.finishGesture()
+check(ws.main.isHidden && notes.editor.string == sourceBeforeCollapse, "Collapsing editor preserves note source")
+ws.setVisible("editor", true)
+check(!ws.main.isHidden, "Collapsed editor returns through View")
+notes.focusNoteFind(); spin()
+check(notes.workspaceFindBar?.isHidden == false && notes.workspaceFindBar!.frame.minX == 24, "Expanded search aligns to panel padding")
+notes.setNoteFindExpanded(false, animated: false); spin()
+check(notes.workspaceFindBar?.isHidden == true && notes.readingFocusButton.isHidden && notes.libraryButton.isHidden, "No loose search or expand buttons in compact layout")
+
+ws.setVisible("sidebar", false); check(ws.sidebar.isHidden, "Sidebar hidden through View")
+ws.setVisible("sidebar", true); check(!ws.sidebar.isHidden, "Sidebar restored")
+ws.setVisible("fullTools", true)
+check(!notes.mode.isHidden && notes.workspaceFormattingBar?.isHidden == false, "Full original editor toolbar available")
+ws.setVisible("fullTools", false)
+let originalText = notes.editor.string
+ws.toggleReading(); spin()
+check(notes.mode.selectedSegment == 1 && !notes.previewContainer.isHidden, "Quiet Reading opens existing Markdown renderer")
+ws.toggleReading(); spin()
+check(notes.mode.selectedSegment == 0 && notes.editor.string == originalText, "Reading round trip preserves source")
+notes.toggleReadingFocus(); spin()
+check(notes.readingFocus.isActive, "Existing full-window render retained")
+notes.leaveReadingFocus(); spin()
+check(notes.previewContainer.superview === ws.main.body && !ws.main.isHidden, "Full-window exit restores floating editor")
+ws.setVisible("info", true); ws.setVisible("outline", true); spin()
+check(ws.isVisible("info") && ws.isVisible("outline"), "Inspectors open inside workspace")
+check(ws.toolsPanel.superview === notes.window.contentView && ws.toolsTabs.numberOfTabViewItems == 2, "Tool windows share internal tabs")
+notes.window.makeKeyAndOrderFront(nil); notes.openNote(note); spin()
+check(ws.isVisible("info") && ws.isVisible("outline"), "Selecting a note keeps internal tools open")
+check(ws.outline!.stack.arrangedSubviews.contains { $0 is NSButton }, "Outline derived from actual note")
+check(ws.outline!.stack.superview?.isFlipped == true, "Short outline content starts at top of scroll area")
+ws.setVisible("format", true); spin()
+check(notes.window.contentView?.subviews.last === ws.toolsPanel, "Internal tools stay above either sidebar layout")
+ws.activatePanel(containing: notes.editor)
+check(notes.window.contentView?.subviews.last === ws.main, "Clicking editor raises it over library and tools")
+ws.activatePanel(containing: notes.sidebarView)
+check(notes.window.contentView?.subviews.last === ws.sidebar, "Clicking library raises it over editor")
+ws.activatePanel(containing: ws.toolsTabs)
+check(notes.window.contentView?.subviews.last === ws.toolsPanel, "Clicking tool content raises its panel")
+check(ws.refreshWheel?.superview === ws.sidebar.body, "Refresh wheel lives beside footer status")
+let emptyPoint = NSPoint(x: ws.toolsPanel.bounds.midX, y: 30)
+check(ws.toolsPanel.hitTest(ws.toolsPanel.convert(emptyPoint, to: ws.toolsPanel.superview)) != nil, "Empty inspector surface blocks clicks to editor underneath")
+let outside = NSPoint(x: -2, y: ws.toolsPanel.bounds.midY)
+check(ws.toolsPanel.hitTest(ws.toolsPanel.convert(outside, to: ws.toolsPanel.superview)) == nil, "Inspector does not capture outside its frame")
+check(ws.isVisible("format") && ws.toolsTabs.numberOfTabViewItems == 3 && ws.formattingWindow == nil, "Formatting is a tab inside app, not an external window")
+ws.setVisible("info", false); ws.setVisible("info", true)
+check(ws.toolItems["info"]?.view is NSScrollView, "Reopened inspector retains content")
+let titleBefore = notes.titleField.stringValue
+notes.titleField.stringValue = String(repeating: "Очень длинное название заметки ", count: 8)
+ws.refreshControls(); notes.window.contentView?.layoutSubtreeIfNeeded()
+check(notes.titleHeight.constant > 70 && notes.titleField.cell?.isScrollable == false, "Long title wraps and pushes divider down")
+notes.titleField.stringValue = titleBefore; ws.refreshControls()
+check(ws.noteTabs.urls.count >= 1, "Opened note recorded as a browser tab")
+let geometry = notes.editorScroll.frame
+notes.editor.string = "[слово]{text-blue}"
+notes.editor.setSelectedRange(NSRange(location: 3, length: 0)); ws.updateContextFormatting()
+check(!ws.contextFormat.isHidden && notes.editorScroll.frame == geometry, "Caret in formatted word reveals fixed controls without moving text")
+notes.editor.string = "# Заголовок"; notes.editor.setSelectedRange(NSRange(location: 4, length: 0)); ws.updateContextFormatting()
+check(ws.contextFormat.heading.indexOfSelectedItem == 1, "Heading level appears at caret")
+notes.editor.string = originalText; notes.editor.setSelectedRange(NSRange(location: 0, length: 0))
+notes.showPDFSettings()
+check(notes.settingsController?.workspaceTabs?.selectedTabViewItem?.identifier as? String == "Экспорт PDF", "PDF action opens export tab directly")
+check(notes.settingsController?.pdfSelection.selectedURL == notes.currentURL, "PDF export selects the current note")
+notes.settingsController?.close()
+check(notes.refreshButton.isHidden && ws.libraryActionsMenu?.items.contains(where: { $0.title == "Обновить список" }) == false, "No duplicate refresh button or menu command")
+let wordRange = (notes.editor.string as NSString).range(of: "мысль")
+notes.editor.setSelectedRange(wordRange)
+let bold = ModernButton(); bold.tag = 1; notes.formatText(bold)
+check(notes.editor.string.contains("**мысль**"), "Formatting changes real Markdown")
+check(notes.saveCurrent(preservingExistingFile: true), "Existing safe writer saves")
+let saved = try String(contentsOf: note, encoding: .utf8)
+check(saved.contains("**мысль**") && saved.contains("- [x]"), "Markdown and tasks preserved on disk")
+notes.openQuickNote(); spin()
+check(!notes.quickTopics.isHidden, "Quick window retains folder selector")
+check(notes.quickMode && ws.main.header.isHidden && ws.main.contentTop.constant == 0, "Existing quick mode fits compact window")
+notes.editor.string = "Быстрая мысль из нативного окна"; notes.dirty = true
+notes.flushQuickSave(); spin()
+let quickURL = notes.currentURL
+check(quickURL != nil && manager.fileExists(atPath: quickURL!.path), "Quick mode still writes a real note")
+notes.expandQuickNote(); spin()
+check(!notes.quickMode && !ws.main.header.isHidden && notes.currentURL == quickURL, "Expand returns same saved quick note")
+notes.openNote(note); ws.preset("calm"); spin()
+func snapshot(_ view: NSView, _ name: String) throws {
+ guard let directory = ProcessInfo.processInfo.environment["WORKSPACE_SNAPSHOTS"] else { return }
+ view.layoutSubtreeIfNeeded(); view.displayIfNeeded()
+ guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { fatalError("bitmap") }
+ view.cacheDisplay(in: view.bounds, to: rep)
+ try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: directory).appendingPathComponent(name))
+}
+notes.window.setContentSize(NSSize(width: 1450, height: 900)); spin()
+ws.preset("calm"); spin()
+try snapshot(notes.window.contentView!, "Нативное приложение — рабочее пространство.png")
+ws.toggleReading(); spin(0.8)
+try snapshot(notes.window.contentView!, "Нативное приложение — чтение.png")
+ws.toggleReading()
+ws.setVisible("info", true); ws.setVisible("outline", true); ws.setVisible("format", true); spin()
+try snapshot(notes.window.contentView!, "Нативное приложение — вкладки инструментов.png")
+ws.preset("calm")
+notes.titleField.stringValue = "Очень длинное название заметки полностью видно: оно переносится на несколько строк и двигает разделитель вниз"
+ws.refreshControls(); spin()
+try snapshot(notes.window.contentView!, "Нативное приложение — длинное название.png")
+notes.titleField.stringValue = "Цвет рядом с курсором"
+notes.editor.string = "[Это слово уже оформлено]{text-purple}\n\nПоставь курсор внутрь оформленного слова. Панель появится внизу редактора и не сдвинет текст."
+notes.editor.setSelectedRange(NSRange(location: 5, length: 0)); ws.refreshControls(); spin()
+try snapshot(notes.window.contentView!, "Нативное приложение — цвет у курсора.png")
+settings.showWindow(nil); settings.workspaceTabs?.selectTabViewItem(withIdentifier: "Панели"); spin()
+try snapshot(settings.window!.contentView!, "Нативное приложение — настройки панелей.png")
+ws.info?.close(); ws.outline?.close(); ws.formattingWindow?.close(); settings.close(); notes.window.orderOut(nil)
+print("PASS: \(checks) native workspace integration checks, original settings, renderer, quick entry and Markdown safe writes")

@@ -40,7 +40,7 @@ func runColorRenderChecks() {
   precondition(js("document.querySelectorAll('#body input[type=checkbox]').length") as? Int == 1)
   precondition(js("document.querySelectorAll('#body li .note-color, #body blockquote .note-color, #body td .note-color').length") as? Int == 4)
   let webView = notes.preview
-  for (theme, color) in [("matteOrange", "rgb(33, 28, 24)"), ("graphite", "rgb(23, 27, 34)"), ("matteOrange", "rgb(33, 28, 24)")] {
+  for (theme, color) in [("matteOrange", "rgb(33, 28, 24)"), ("graphite", "rgb(28, 28, 31)"), ("matteOrange", "rgb(33, 28, 24)")] {
     notes.defaults.set(theme, forKey: "appearance")
     notes.applyTheme()
     precondition(notes.preview === webView, "Theme change keeps existing document")

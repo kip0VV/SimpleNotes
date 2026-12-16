@@ -27,6 +27,9 @@ extension NotesApp {
     quickMore.addItem(withTitle: "Настройки…")
     quickMore.lastItem?.target = self
     quickMore.lastItem?.action = #selector(showSettings)
+    quickMore.addItem(withTitle: "Полотно дат")
+    quickMore.lastItem?.target = self
+    quickMore.lastItem?.action = #selector(showDateBoard)
     quickMore.bezelStyle = .inline
     quickMore.setAccessibilityLabel("Действия быстрой записи")
     let formatting = NSMenu(title: "Форматирование")
@@ -161,6 +164,7 @@ extension NotesApp {
     main.layoutSubtreeIfNeeded()
     showWindow()
     window.makeFirstResponder(editor)
+    floatingWorkspace?.layout()
   }
 
   @objc func expandQuickNote() {
@@ -178,6 +182,7 @@ extension NotesApp {
     editor.textContainerInset = NSSize(width: 12, height: 12)
     window.minSize = NSSize(width: 850, height: 500)
     window.title = "SimpleNotes"
+    floatingWorkspace?.layout()
     window.setFrame(regularFrame, display: true)
     window.setFrameAutosaveName("NotesWindowLayout")
     setMenuVisible(!defaults.bool(forKey: "sidebarHidden"))

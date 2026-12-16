@@ -1,0 +1,189 @@
+import Cocoa
+
+final class WorkspaceNoteTabs: NSView {
+  unowned let app: NotesApp
+  private(set) var urls: [URL] = []
+  private let stack = NSStackView()
+  private let scroll = NSScrollView()
+  init(app: NotesApp) {
+    self.app = app; super.init(frame: .zero)
+    scroll.drawsBackground = false; scroll.hasHorizontalScroller = false
+    stack.orientation = .horizontal; stack.spacing = 6
+    scroll.documentView = stack; addSubview(scroll)
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  override func layout() { super.layout(); scroll.frame = bounds }
+  func record(_ url: URL?) {
+    guard let url = url else { return }
+    urls.removeAll { !FileManager.default.fileExists(atPath: $0.path) }
+    if !urls.contains(url) { urls.append(url) }
+    rebuild()
+  }
+  private func rebuild() {
+    stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
+    for (index, url) in urls.enumerated() {
+      let button = ModernButton(title: url.deletingPathExtension().lastPathComponent, target: self, action: #selector(select(_:)))
+      button.role = url == app.currentURL ? .secondary : .plain
+      button.tag = index; button.toolTip = url.path
+      button.lineBreakMode = .byTruncatingTail
+      button.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
+      let close = ModernButton(title: "×", target: self, action: #selector(closeTab(_:)))
+      close.role = .plain; close.tag = index; close.toolTip = "Закрыть вкладку"
+      let group = NSStackView(views: [button, close]); group.spacing = 1
+      stack.addArrangedSubview(group)
+    }
+    stack.frame.size = stack.fittingSize
+    needsLayout = true
+  }
+  @objc private func select(_ sender: NSButton) {
+    guard urls.indices.contains(sender.tag) else { return }
+    app.openNote(urls[sender.tag]); rebuild()
+  }
+  @objc private func closeTab(_ sender: NSButton) {
+    guard urls.indices.contains(sender.tag) else { return }
+    let url = urls[sender.tag]
+    if url == app.currentURL, urls.count > 1 {
+      let next = urls[sender.tag == 0 ? 1 : sender.tag - 1]
+      app.openNote(next)
+      guard app.currentURL == next else { return }
+    }
+    urls.removeAll { $0 == url }; rebuild(); app.floatingWorkspace?.refreshControls()
+  }
+}
+
+/// A fixed overlay: selection controls never change text or panel geometry.
+final class ContextFormatBar: NSView {
+  unowned let app: NotesApp
+  let mode = NSSegmentedControl(labels: ["Слово", "Фон"], trackingMode: .selectOne, target: nil, action: nil)
+  let heading = NSPopUpButton()
+  private var activeRange = NSRange(location: 0, length: 0)
+  private var forced = false
+  private let swatches = NSStackView()
+  init(app: NotesApp) {
+    self.app = app; super.init(frame: .zero)
+    wantsLayer = true; layer?.cornerRadius = 12; layer?.borderWidth = 0.5
+    mode.selectedSegment = 0
+    heading.addItems(withTitles: ["Текст", "H1", "H2", "H3", "H4", "H5", "H6"])
+    heading.target = self; heading.action = #selector(changeHeading)
+    heading.toolTip = "Чем больше # перед строкой, тем меньше заголовок."
+    let colors: [(String, String)] = [("orange", "#DC9A64"), ("blue", "#75ACDD"), ("green", "#91B98C"), ("yellow", "#D3BD66"), ("pink", "#D28EA8"), ("purple", "#A18AD8")]
+    for (index, color) in colors.enumerated() {
+      let button = NSButton(title: "●", target: self, action: #selector(apply(_:)))
+      button.tag = index; button.isBordered = false; button.font = .systemFont(ofSize: 20)
+      button.contentTintColor = EditorStyle.color(color.1); button.toolTip = color.0
+      button.widthAnchor.constraint(equalToConstant: 22).isActive = true
+      swatches.addArrangedSubview(button)
+    }
+    swatches.spacing = 0
+    let clear = ModernButton(title: "Сброс", target: self, action: #selector(clearColor)); clear.role = .plain
+    let close = ModernButton(title: "×", target: self, action: #selector(hideBar)); close.role = .plain
+    let row = NSStackView(views: [heading, mode, swatches, clear, close]); row.spacing = 7
+    row.translatesAutoresizingMaskIntoConstraints = false; addSubview(row)
+    NSLayoutConstraint.activate([row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+      row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), row.centerYAnchor.constraint(equalTo: centerYAnchor)])
+    isHidden = true
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  func reveal() { forced = true; update() }
+  @objc private func hideBar() { forced = false; isHidden = true }
+  func update() {
+    guard !app.quickMode, app.mode.selectedSegment == 0 else { isHidden = true; return }
+    let text = app.editor.string as NSString, selected = app.editor.selectedRange()
+    guard selected.location <= text.length else { isHidden = true; return }
+    activeRange = selected
+    let regex = try! NSRegularExpression(pattern: #"\[([^\]\n]+)\]\{([a-z-]+)\}"#)
+    let colored = regex.matches(in: text as String, range: NSRange(location: 0, length: text.length)).first {
+      selected.location >= $0.range(at: 1).location && NSMaxRange(selected) <= NSMaxRange($0.range(at: 1))
+    }
+    if let match = colored {
+      activeRange = selected.length == 0 ? match.range(at: 1) : selected
+      let style = text.substring(with: match.range(at: 2)); mode.selectedSegment = (style.hasPrefix("bg-") || ["definition", "important"].contains(style)) ? 1 : 0
+    }
+    let line = text.substring(with: text.lineRange(for: NSRange(location: selected.location, length: 0)))
+    let hashes = line.prefix { $0 == "#" }.count
+    heading.selectItem(at: min(6, hashes))
+    isHidden = !(forced || selected.length > 0 || colored != nil || (hashes > 0 && hashes <= 6))
+    layer?.backgroundColor = ModernPalette.surface.cgColor
+    layer?.borderColor = ModernPalette.line.cgColor
+  }
+  @objc private func apply(_ sender: NSButton) {
+    let colors = ["orange", "blue", "green", "yellow", "pink", "purple"]
+    guard activeRange.length > 0 else { app.status.stringValue = "Выдели слово для выбора цвета"; return }
+    app.applyNoteColor((mode.selectedSegment == 0 ? "text-" : "bg-") + colors[sender.tag], range: activeRange)
+    update()
+  }
+  @objc private func clearColor() { if activeRange.length > 0 { app.applyNoteColor("clear", range: activeRange) }; update() }
+  @objc private func changeHeading() {
+    let source = app.editor.string as NSString
+    let lineRange = source.lineRange(for: app.editor.selectedRange())
+    let line = source.substring(with: lineRange)
+    let body = line.replacingOccurrences(of: #"^#{1,6}\s+"#, with: "", options: .regularExpression)
+    let level = heading.indexOfSelectedItem
+    let prefix = level == 0 ? "" : String(repeating: "#", count: level) + " "
+    app.editor.insertText(prefix + body, replacementRange: lineRange)
+    app.window.makeFirstResponder(app.editor); update()
+  }
+}
+
+extension NotesApp {
+  func textViewDidChangeSelection(_ notification: Notification) {
+    floatingWorkspace?.updateContextFormatting()
+  }
+  @objc func showPDFSettings() {
+    showSettings()
+    guard let settings = settingsController else { return }
+    if let current = currentURL {
+      settings.pdfSelection = PDFNoteSelection(notes: settings.pdfSelection.notes, preferred: current)
+      settings.refreshPDFNotes()
+    } else {
+      settings.pdfSelection.selectedIndex = -1
+      settings.pdfNotes.select(nil)
+      settings.pdfExport.isEnabled = false
+      settings.pdfStatus.stringValue = "Сначала сохрани текущую заметку, затем экспортируй её в PDF."
+    }
+    settings.workspaceTabs?.selectTabViewItem(withIdentifier: "Экспорт PDF")
+  }
+}
+
+final class WorkspaceActionsPopover: NSPopover {
+  private var entries: [NSMenuItem] = []
+  init(menu: NSMenu) {
+    super.init()
+    behavior = .transient; animates = false
+    let controller = NSViewController(); let surface = NSView()
+    surface.wantsLayer = true; surface.layer?.cornerRadius = 20; surface.layer?.masksToBounds = true
+    surface.layer?.backgroundColor = ModernPalette.surface.cgColor
+    controller.view = surface
+    let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 3
+    stack.translatesAutoresizingMaskIntoConstraints = false; surface.addSubview(stack)
+    var items: [NSMenuItem] = []
+    for item in menu.items.dropFirst() {
+      if item.isSeparatorItem && (items.isEmpty || items.last!.isSeparatorItem) { continue }
+      items.append(item)
+    }
+    while items.last?.isSeparatorItem == true { items.removeLast() }
+    for item in items {
+      if item.isSeparatorItem {
+        let line = NSBox(); line.boxType = .separator; stack.addArrangedSubview(line)
+        line.widthAnchor.constraint(equalToConstant: 210).isActive = true
+      } else {
+        let button = ModernButton(title: item.title, target: self, action: #selector(invoke(_:)))
+        button.role = .plain; button.alignment = .left; button.tag = entries.count
+        button.heightAnchor.constraint(equalToConstant: 29).isActive = true
+        button.widthAnchor.constraint(equalToConstant: 210).isActive = true
+        entries.append(item); stack.addArrangedSubview(button)
+      }
+    }
+    NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 12),
+      stack.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -12),
+      stack.topAnchor.constraint(equalTo: surface.topAnchor, constant: 12),
+      stack.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -12)])
+    contentViewController = controller; contentSize = NSSize(width: 234, height: stack.fittingSize.height + 24)
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  @objc private func invoke(_ sender: NSButton) {
+    guard entries.indices.contains(sender.tag), let action = entries[sender.tag].action else { return }
+    let item = entries[sender.tag]; close()
+    NSApp.sendAction(action, to: item.target, from: item)
+  }
+}
