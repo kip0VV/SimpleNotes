@@ -33,8 +33,8 @@ func runReminderPanelChecks(notes: NotesApp) throws {
   notes.resizeReminderViewport(to: 12)
   precondition(notes.reminderSidebarHidden && notes.reminderPanel!.isHidden
     && notes.reminderPanelCollapsedHeight!.isActive && notes.reminderPanelTop!.isActive == false
-    && notes.reminderListHeight?.constant == 0 && settings.hideReminderPanel.state == .on,
-    "Dragging below collapse threshold hides panel and checks settings")
+    && notes.reminderListHeight?.constant == 0 && settings.hideReminderPanel.state == .off,
+    "Dragging below collapse threshold hides panel and turns off visibility")
   precondition(notes.notificationsEnabled == notifications && NSDictionary(dictionary: notes.reminderRecords) == records,
     "Hiding the panel preserves notification preferences and reminder records")
   let restored = NotesApp()
@@ -42,10 +42,10 @@ func runReminderPanelChecks(notes: NotesApp) throws {
     "Fresh application state reads saved visibility and height")
   settings.toggle(settings.hideReminderPanel)
   precondition(!notes.reminderSidebarHidden && !notes.reminderPanel!.isHidden
-    && notes.reminderListHeight?.constant == 336 && settings.hideReminderPanel.state == .off,
-    "Unchecking settings restores previous height")
+    && notes.reminderListHeight?.constant == 336 && settings.hideReminderPanel.state == .on,
+    "Enabling the panel restores previous height")
   settings.toggle(settings.hideReminderPanel)
-  precondition(notes.reminderSidebarHidden && settings.hideReminderPanel.state == .on,
+  precondition(notes.reminderSidebarHidden && settings.hideReminderPanel.state == .off,
     "Settings checkbox can hide panel without dragging")
   notes.toggleReminderSidebar()
   notes.window.setContentSize(NSSize(width: 1060, height: 500))

@@ -229,7 +229,8 @@ func runFeatureChecks(notes: NotesApp, fixture: URL) throws {
          "Delete cleans descendant order")
 
   // Every published action has a menu entry and settings row, and modifier encodings agree.
-  let originalActions: Set<String> = ["new", "normalWindow", "save", "topic", "search", "noteFind", "noteFindNext", "noteFindPrevious", "sidebar", "preview", "readingFocus", "editor", "recent", "refresh", "folder", "dateBoard", "noteToDateBoard", "notesLibrary", "library", "zoomIn", "zoomOut", "zoomReset", "bold", "italic", "heading1", "heading2", "heading3", "bullets", "numbers", "tasks", "quote", "code", "link", "actions", "rename", "duplicate", "trash", "reminder", "cancelReminder", "notifications", "dates", "autoHide", "theme"]
+  let originalActions: Set<String> = ["new", "normalWindow", "save", "topic", "search", "noteFind", "noteFindNext", "noteFindPrevious", "sidebar", "preview", "readingFocus", "editor", "recent", "folder", "dateBoard", "noteToDateBoard", "notesLibrary", "library", "zoomIn", "zoomOut", "zoomReset", "bold", "italic", "heading1", "heading2", "heading3", "bullets", "numbers", "tasks", "quote", "code", "link", "actions", "rename", "duplicate", "trash", "reminder", "cancelReminder", "notifications", "dates", "autoHide", "theme"]
+  expect(notes.shortcutMenuItems["refresh"] == nil, "Manual refresh has no keyboard shortcut")
   expect(originalActions.isSubset(of: Set(notes.noteActions.map(\.id))) && notes.shortcutMenuItems.count == notes.noteActions.count, "All original actions remain registered with the new workspace")
   expect(notes.shortcutMenuItems["readingFocus"] != nil, "Reading focus action registered in menu")
   let settings = NotesSettingsController(app: notes)
