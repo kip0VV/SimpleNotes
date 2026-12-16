@@ -17,7 +17,9 @@ PLIST
 cp "$project_root"/Resources/*.js "$project_root"/Resources/*.css "$test_app/Contents/Resources/"
 source_files=()
 while IFS= read -r -d '' source_file; do source_files+=("$source_file"); done < <(find "$project_root/Sources" -name '*.swift' ! -name main.swift -print0)
-xcrun swiftc -swift-version 5 "${source_files[@]}" "$project_root/Tests/Workspace/main.swift" \
+suite=Workspace
+if [[ "${1:-}" == "--panel-tabs" ]]; then suite=PanelTabs; shift; fi
+xcrun swiftc -swift-version 5 "${source_files[@]}" "$project_root/Tests/$suite/main.swift" \
   -framework Cocoa -framework WebKit -framework QuartzCore -framework Carbon -framework UserNotifications \
   -framework CoreML -framework EventKit -o "$test_app/Contents/MacOS/WorkspaceTests"
 "$test_app/Contents/MacOS/WorkspaceTests" "$@" 2>&1 | tee "$project_root/build/workspace-test-result.txt"

@@ -9,6 +9,7 @@ struct WorkspacePanelFrame: Codable, Equatable {
 
 /// The existing editor/sidebar are hosted intact. No second editor or file model.
 final class WorkspacePanelHeader: NSView {
+  var onDragLocation: ((NSPoint) -> Void)?
   var onMove: ((CGFloat, CGFloat) -> Void)?
   var onFinish: (() -> Void)?
   var onDoubleClick: (() -> Void)?
@@ -28,6 +29,7 @@ final class WorkspacePanelHeader: NSView {
   override func mouseDragged(with event: NSEvent) {
     guard !isLocked, let start = gestureStart else { return }
     onMove?(event.locationInWindow.x - start.x, start.y - event.locationInWindow.y)
+    onDragLocation?(event.locationInWindow)
   }
   override func mouseUp(with event: NSEvent) {
     guard gestureStart != nil else { return }
@@ -175,6 +177,7 @@ final class WorkspacePanelView: NSView {
   @objc private func closePanel() { onClose?() }
   let controls = NSStackView()
   let body: NSView
+  var bodyLeading: NSLayoutConstraint!
   var contentTop: NSLayoutConstraint!
   var layoutConstraints: [NSLayoutConstraint] = []
   init(body: NSView, title: String) {
@@ -200,6 +203,7 @@ final class WorkspacePanelView: NSView {
     line.spacing = 8; line.translatesAutoresizingMaskIntoConstraints = false
     header.addSubview(line)
     addSubview(header); addSubview(body); addSubview(grip)
+    bodyLeading = body.leadingAnchor.constraint(equalTo: leadingAnchor)
     contentTop = body.topAnchor.constraint(equalTo: topAnchor, constant: 42)
     NSLayoutConstraint.activate([
       header.topAnchor.constraint(equalTo: topAnchor), header.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -207,7 +211,7 @@ final class WorkspacePanelView: NSView {
       line.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 18),
       line.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -14),
       line.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-      body.leadingAnchor.constraint(equalTo: leadingAnchor), body.trailingAnchor.constraint(equalTo: trailingAnchor),
+      bodyLeading, body.trailingAnchor.constraint(equalTo: trailingAnchor),
       body.bottomAnchor.constraint(equalTo: bottomAnchor), contentTop,
       grip.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -5),
       grip.bottomAnchor.constraint(equalTo: bottomAnchor, constant: 5),
@@ -372,13 +376,228 @@ final class WorkspaceTextPanel: NSWindowController {
     guard let value = sender.identifier?.rawValue, let offset = Int(value), offset <= (app.editor.string as NSString).length else { return }
     if app.quickMode { app.expandQuickNote() }
     app.mode.selectedSegment = 0; app.changeMode(); app.showWindow()
+    app.floatingWorkspace?.selectPanel("editor")
     app.editor.setSelectedRange(NSRange(location: offset, length: 0))
     app.editor.scrollRangeToVisible(app.editor.selectedRange())
     app.window.makeFirstResponder(app.editor)
   }
 }
 
+private struct PanelGroup: Codable {
+  var members: [String]
+  var active: String
+  var originals: [String: WorkspacePanelFrame]
+}
+
+private final class PanelTabButton: NSButton {
+  var detach: ((NSPoint) -> Void)?
+  private var start: NSPoint?
+  override func mouseDown(with event: NSEvent) {
+    start = event.locationInWindow
+    highlight(true)
+  }
+  override func mouseDragged(with event: NSEvent) {
+    guard let start, let detach else { return }
+    if abs(event.locationInWindow.x - start.x) > 32 {
+      self.start = nil; highlight(false)
+      detach(event.locationInWindow)
+    }
+  }
+  override func mouseUp(with event: NSEvent) {
+    highlight(false)
+    guard start != nil else { return }
+    start = nil
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { performClick(nil) }
+  }
+}
+
+private final class PanelDropHint: NSTextField {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 final class FloatingWorkspace: NSObject, NSMenuDelegate {
+  private(set) lazy var windowTabs = WorkspaceWindowTabs(app: app)
+  private var group: PanelGroup?
+  private var joinTimer: Timer?
+  private var hoverTarget: String?
+  private var joinedDuringDrag = false
+  private var hint: PanelDropHint?
+  private let rail = NSStackView()
+  private var railConstraints: [NSLayoutConstraint] = []
+  private var panels: [(String, WorkspacePanelView)] {
+    [("editor", main), ("sidebar", sidebar), ("tools", toolsPanel)]
+  }
+  private func panel(_ id: String) -> WorkspacePanelView {
+    id == "sidebar" ? sidebar : id == "tools" ? toolsPanel : main
+  }
+  var groupedPanels: [String] { group?.members ?? [] }
+  var activePanel: String? { group?.active }
+  private func configureDrag(_ id: String) {
+    let header = panel(id).header
+    header.onDragLocation = { [weak self] point in self?.trackJoin(id, at: point) }
+    header.toolTip = "Удерживай над заголовком другой панели одну секунду, чтобы объединить"
+  }
+  @objc private func cancelPanelHover() { cancelJoin() }
+  private func cancelJoin() {
+    joinTimer?.invalidate(); joinTimer = nil
+    if let target = hoverTarget { panel(target).applyStyle() }
+    hoverTarget = nil
+    hint?.removeFromSuperview(); hint = nil
+    for (_, panel) in panels { panel.alphaValue = 1 }
+  }
+  private func destination(_ id: String, at point: NSPoint) -> String? {
+    guard !locked, !app.quickMode, !app.readingFocus.isActive else { return nil }
+    for case let view as WorkspacePanelView in host.subviews.reversed() {
+      guard view !== panel(id), !view.isHidden, view.bounds.contains(view.convert(point, from: nil)) else { continue }
+      guard view.header.bounds.contains(view.header.convert(point, from: nil)) else { return nil }
+      return panels.first { $0.1 === view }?.0
+    }
+    return nil
+  }
+  private func trackJoin(_ id: String, at point: NSPoint) {
+    guard !joinedDuringDrag else { return }
+    let target = destination(id, at: point)
+    guard target != hoverTarget else { return }
+    cancelJoin()
+    guard let target else { return }
+    hoverTarget = target
+    let receiver = panel(target)
+    receiver.layer?.borderColor = ModernPalette.accent.cgColor
+    panel(id).alphaValue = 0.74
+    let message = PanelDropHint(labelWithString: "Удерживай для объединения")
+    message.font = .systemFont(ofSize: 11, weight: .medium)
+    message.alignment = .center
+    message.textColor = ModernPalette.text
+    message.wantsLayer = true; message.layer?.cornerRadius = 9
+    message.layer?.backgroundColor = ModernPalette.selection.blended(withFraction: 0.74, of: ModernPalette.surface)?.cgColor
+    message.frame = NSRect(x: 12, y: panel(id).bounds.height - 74, width: 190, height: 26)
+    panel(id).addSubview(message); hint = message
+    let timer = Timer(timeInterval: 1, repeats: false) { [weak self] _ in
+      guard let self else { return }
+      defer { self.cancelJoin() }
+      guard self.hoverTarget == target, self.destination(id, at: point) == target,
+            self.dragStart[id] != nil, self.app.window.isVisible else { return }
+      self.joinedDuringDrag = true
+      self.combine(id, with: target)
+    }
+    joinTimer = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
+  private func combine(_ source: String, with target: String) {
+    guard let destination = frames[target], let original = dragStart[source] else { return }
+    var combined = group ?? PanelGroup(members: [], active: source, originals: [:])
+    for id in [target, source] where !combined.members.contains(id) {
+      combined.members.append(id)
+      combined.originals[id] = id == source ? original : frames[id]
+    }
+    combined.active = source
+    var shared = destination
+    shared.width = max(shared.width, combined.members.contains("editor") ? 600 : 460)
+    shared.height = max(360, shared.height)
+    shared.x = min(shared.x, max(16, host.bounds.width - shared.width - 16))
+    shared.y = min(shared.y, max(16, host.bounds.height - shared.height - 16))
+    for id in combined.members {
+      frames[id] = shared
+      maximized.removeValue(forKey: id)
+    }
+    group = combined
+    rebuildRail()
+    layout(); saveLayout()
+  }
+  private func rebuildRail() {
+    NSLayoutConstraint.deactivate(railConstraints); railConstraints.removeAll()
+    rail.removeFromSuperview()
+    rail.arrangedSubviews.forEach { rail.removeArrangedSubview($0); $0.removeFromSuperview() }
+    for (_, view) in panels { view.bodyLeading.constant = 0 }
+    guard let group, !app.quickMode else { return }
+    let active = panel(group.active)
+    active.bodyLeading.constant = 40
+    rail.orientation = .vertical; rail.spacing = 5
+    rail.translatesAutoresizingMaskIntoConstraints = false
+    rail.edgeInsets = NSEdgeInsets(top: 4, left: 3, bottom: 4, right: 3)
+    rail.wantsLayer = true; rail.layer?.cornerRadius = 13
+    rail.layer?.backgroundColor = ModernPalette.sidebar.cgColor
+    for id in group.members {
+      let title = id == "editor" ? "Заметка" : id == "sidebar" ? "Библиотека" : "Сведения и оглавление"
+      let symbol = id == "editor" ? "square.and.pencil" : id == "sidebar" ? "books.vertical" : "list.bullet.rectangle"
+      let tab = PanelTabButton()
+      tab.identifier = NSUserInterfaceItemIdentifier(id)
+      tab.target = self; tab.action = #selector(choosePanel(_:))
+      tab.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?.withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
+      tab.imagePosition = .imageOnly; tab.isBordered = false; tab.title = ""
+      tab.setAccessibilityLabel(title)
+      tab.toolTip = locked ? title : title + " · Потяни в сторону, чтобы отделить"
+      tab.wantsLayer = true; tab.layer?.cornerRadius = 9
+      tab.layer?.backgroundColor = id == group.active ? ModernPalette.selection.cgColor : NSColor.clear.cgColor
+      tab.contentTintColor = id == group.active ? ModernPalette.accent : ModernPalette.muted
+      if !locked {
+        tab.detach = { [weak self] point in self?.detachPanel(id, at: point) }
+        let menu = NSMenu()
+        let item = menu.addItem(withTitle: "Отделить панель", action: #selector(detachFromMenu(_:)), keyEquivalent: "")
+        item.target = self; item.representedObject = id; tab.menu = menu
+      }
+      rail.addArrangedSubview(tab)
+      NSLayoutConstraint.activate([tab.widthAnchor.constraint(equalToConstant: 28), tab.heightAnchor.constraint(equalToConstant: 30)])
+    }
+    active.addSubview(rail)
+    railConstraints = [rail.leadingAnchor.constraint(equalTo: active.leadingAnchor, constant: 4),
+                       rail.topAnchor.constraint(equalTo: active.topAnchor, constant: 46)]
+    NSLayoutConstraint.activate(railConstraints)
+  }
+  @objc private func choosePanel(_ button: NSButton) {
+    if let id = button.identifier?.rawValue { selectPanel(id) }
+  }
+  func selectPanel(_ id: String) {
+    guard !app.quickMode, group?.members.contains(id) == true, group?.active != id else { return }
+    group?.active = id
+    if id == "tools" { info?.refresh() }
+    activatePanel(containing: panel(id))
+    rebuildRail(); layout(); saveLayout()
+    if id == "editor" && app.mode.selectedSegment == 0 { app.window.makeFirstResponder(app.editor) }
+  }
+  @objc private func detachFromMenu(_ item: NSMenuItem) {
+    if let id = item.representedObject as? String { detachPanel(id, at: nil) }
+  }
+  func detachPanel(_ id: String, at point: NSPoint?) {
+    guard !locked, groupedPanels.contains(id) else { return }
+    removeMember(id)
+    if let point, var frame = frames[id] {
+      let position = host.convert(point, from: nil)
+      frame.x = max(16, min(position.x - 60, host.bounds.width - frame.width - 16))
+      frame.y = max(16, min(host.bounds.height - position.y - 20, host.bounds.height - frame.height - 16))
+      frames[id] = frame
+    }
+    activatePanel(containing: panel(id))
+    layout(); saveLayout()
+  }
+  private func removeMember(_ id: String) {
+    guard var old = group, old.members.contains(id) else { return }
+    maximized.removeValue(forKey: "group")
+    old.members.removeAll { $0 == id }
+    frames[id] = old.originals.removeValue(forKey: id) ?? frames[id]
+    if old.active == id { old.active = old.members[0] }
+    if old.members.count == 1 {
+      let last = old.members[0]
+      frames[last] = old.originals[last] ?? frames[last]
+      group = nil
+    } else { group = old }
+    panel(id).isHidden = false
+    panel(old.active).isHidden = false
+    rebuildRail()
+  }
+  private func restoreGroup() {
+    guard let data = app.defaults.data(forKey: "workspacePanelGroup"),
+          let saved = try? JSONDecoder().decode(PanelGroup.self, from: data),
+          saved.members.count >= 2, Set(saved.members).count == saved.members.count,
+          saved.members.contains(saved.active),
+          saved.members.allSatisfy({ frames[$0] != nil && saved.originals[$0] != nil }),
+          !saved.members.contains("sidebar") || app.menuVisible,
+          !saved.members.contains("editor") || !main.isHidden else { return }
+    group = saved
+    if saved.members.contains("tools") { showTool("info", visible: true) }
+    rebuildRail()
+  }
+
   unowned let app: NotesApp
   let host: NSView
   let main: WorkspacePanelView
@@ -486,6 +705,9 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     accessory.view = gear
     app.window.addTitlebarAccessoryViewController(accessory)
     workspace.installToolsPanel()
+    _ = workspace.windowTabs
+    NotificationCenter.default.addObserver(workspace, selector: #selector(cancelPanelHover), name: NSApplication.didResignActiveNotification, object: nil)
+    for (id, _) in workspace.panels { workspace.configureDrag(id) }
     workspace.configureControls()
     workspace.captureCompactConstraints()
     workspace.installNoteTabs()
@@ -515,7 +737,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     toolsPanel.header.onFinish = { [weak self] in self?.finishGesture() }
     toolsPanel.onEdgeResize = { [weak self] dx, dy, edges in self?.resize("tools", dx: dx, dy: dy, edges: edges) }
     toolsPanel.onEdgeFinish = { [weak self] in self?.finishGesture() }
-    toolsPanel.onClose = { [weak self] in self?.hideTools() }
+    toolsPanel.onClose = { [weak self] in self?.setVisible("info", false) }
   }
   @objc private func hideTools() { toolsPanel.isHidden = true; refreshControls() }
   private func rebuildToolSwitches() {
@@ -565,7 +787,11 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     app.titleField.maximumNumberOfLines = 0; app.titleField.lineBreakMode = .byWordWrapping
   }
   func updateContextFormatting() { contextFormat?.update() }
-  func recordActiveNote() { noteTabs?.record(app.currentURL); refreshControls() }
+  func recordActiveNote() {
+    noteTabs?.record(app.currentURL)
+    selectPanel("editor")
+    refreshControls()
+  }
   private func captureCompactConstraints() {
     folderRow = app.topics.superview
     let body = main.body
@@ -714,12 +940,12 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     ("fullTools", "Полная панель редактора")] }
   func isVisible(_ id: String) -> Bool {
     switch id {
-    case "sidebar": return app.menuVisible && !sidebar.isHidden
-    case "editor": return !main.isHidden
-    case "info": return !toolsPanel.isHidden && toolItems["info"] != nil
-    case "board": return app.dateBoardController?.window?.isVisible == true
-    case "reminders": return app.remindersController?.window?.isVisible == true
-    case "library": return app.libraryController?.window?.isVisible == true
+    case "sidebar": return app.menuVisible && (!sidebar.isHidden || groupedPanels.contains("sidebar"))
+    case "editor": return !main.isHidden || groupedPanels.contains("editor")
+    case "info": return (!toolsPanel.isHidden || groupedPanels.contains("tools")) && toolItems["info"] != nil
+    case "board": return app.dateBoardController?.window?.isVisible == true || windowTabs.contains(app.dateBoardController?.window)
+    case "reminders": return app.remindersController?.window?.isVisible == true || windowTabs.contains(app.remindersController?.window)
+    case "library": return app.libraryController?.window?.isVisible == true || windowTabs.contains(app.libraryController?.window)
     case "fullTools": return !compact
     case "lock": return locked
     case "readingFocus": return app.readingFocus.isActive
@@ -771,7 +997,10 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     actionsPopover = WorkspaceActionsPopover(menu: menu)
     actionsPopover?.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
   }
-  @objc private func toggleInspector() { setVisible("info", !isVisible("info")) }
+  @objc private func toggleInspector() {
+    if groupedPanels.contains("tools") { selectPanel("tools") }
+    else { setVisible("info", !isVisible("info")) }
+  }
   @objc func togglePanel(_ sender: NSMenuItem) {
     guard let id = sender.representedObject as? String else { return }
     setVisible(id, !isVisible(id))
@@ -779,6 +1008,12 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   func setVisible(_ id: String, _ visible: Bool) {
     if app.quickMode { app.expandQuickNote() }
     if app.readingFocus.isActive { app.leaveReadingFocus() }
+    let key = ["info", "outline"].contains(id) ? "tools" : id
+    if groupedPanels.contains(key) {
+      if visible { selectPanel(key); return }
+      removeMember(key)
+      layout(); saveLayout()
+    }
     switch id {
     case "sidebar": app.setMenuVisible(visible)
     case "tools": toolsPanel.isHidden = !visible
@@ -802,7 +1037,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 14
     let heading = NSTextField(labelWithString: "Панели и рабочее пространство")
     heading.font = .systemFont(ofSize: 18, weight: .semibold); stack.addArrangedSubview(heading)
-    let hint = NSTextField(wrappingLabelWithString: "Панели перемещаются за заголовок и меняют размер за края и углы. Для форматирования выделите текст.")
+    let hint = NSTextField(wrappingLabelWithString: "Для объединения удерживай заголовок над заголовком другой панели одну секунду. Чтобы отделить панель, потяни её значок в сторону.")
     hint.textColor = .secondaryLabelColor; stack.addArrangedSubview(hint)
     let presets = NSStackView(); presets.spacing = 8
     for (id, title) in [("calm", "Спокойно"), ("dates", "С датами"), ("reading", "Чтение")] {
@@ -831,6 +1066,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   func preset(_ id: String) {
     app.leaveReadingFocus()
     if app.quickMode { app.expandQuickNote() }
+    cancelJoin(); group = nil; maximized.removeAll(); rebuildRail()
     frames = defaultFrames(); app.defaults.set(false, forKey: "workspaceEditorHidden")
     main.isHidden = false
     app.setMenuVisible(id != "reading" && id != "dates")
@@ -859,10 +1095,14 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       }
     }
     main.isHidden = app.defaults.bool(forKey: "workspaceEditorHidden")
+    restoreGroup()
     layout(); applyCompactChrome()
   }
   func saveLayout() {
     guard !app.quickMode else { return }
+    if let group, let data = try? JSONEncoder().encode(group) {
+      app.defaults.set(data, forKey: "workspacePanelGroup")
+    } else { app.defaults.removeObject(forKey: "workspacePanelGroup") }
     if let data = try? JSONEncoder().encode(frames) { app.defaults.set(data, forKey: "floatingWorkspaceLayout") }
   }
   func layout() {
@@ -871,6 +1111,10 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     let quick = app.quickMode
     if quick && !isQuick { main.isHidden = false; toolsBeforeQuick = !toolsPanel.isHidden; toolsPanel.isHidden = true }
     if !quick && isQuick { main.isHidden = app.defaults.bool(forKey: "workspaceEditorHidden"); toolsPanel.isHidden = !toolsBeforeQuick }
+    if isQuick != quick {
+      cancelJoin(); rebuildRail()
+      windowTabs.quickModeChanged(quick)
+    }
     isQuick = quick
     if quick { restoreEditorLayout(activateLegacy: false) }
     main.header.isHidden = quick; main.grip.isHidden = quick
@@ -881,11 +1125,17 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       applyFrame(WorkspacePanelFrame(x: 0, y: 0, width: host.bounds.width, height: host.bounds.height), to: main)
       main.layer?.cornerRadius = 0
     } else {
-      for (id, panel) in [("editor", main), ("sidebar", sidebar), ("tools", toolsPanel!)] {
+      if let group, let shared = frames[group.active] {
+        for id in group.members {
+          frames[id] = shared
+          panel(id).isHidden = id != group.active
+        }
+      }
+      for (id, panel) in panels {
         guard var f = frames[id] else { continue }
-        let minW: CGFloat = id == "editor" ? 560 : id == "tools" ? 420 : 220
+        let minW: CGFloat = groupedPanels.contains(id) ? (groupedPanels.contains("editor") ? 600 : 460) : id == "editor" ? 560 : id == "tools" ? 420 : 220
         f.width = max(minW, min(f.width, max(minW, host.bounds.width - 32)))
-        let minH: CGFloat = id == "tools" ? 140 : 360
+        let minH: CGFloat = id == "tools" && !groupedPanels.contains(id) ? 140 : 360
         f.height = max(minH, min(f.height, max(minH, host.bounds.height - 32)))
         f.x = max(16, min(f.x, max(16, host.bounds.width - f.width - 16)))
         f.y = max(16, min(f.y, max(16, host.bounds.height - f.height - 16)))
@@ -903,9 +1153,12 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     c[0].constant = frame.x; c[1].constant = frame.y; c[2].constant = frame.width; c[3].constant = frame.height
   }
   func setSidebarVisible(_ visible: Bool) {
+    if !visible && groupedPanels.contains("sidebar") && !app.quickMode {
+      removeMember("sidebar"); layout(); saveLayout()
+    }
     app.menuVisible = visible
     app.defaults.set(!visible, forKey: "sidebarHidden")
-    sidebar.isHidden = !visible || app.quickMode
+    sidebar.isHidden = !visible || app.quickMode || (groupedPanels.contains("sidebar") && activePanel != "sidebar")
     app.sidebarView.isHidden = !visible || app.quickMode
     app.sideHandle.isHidden = true
     app.mainTrailing.constant = visible ? -(frames["sidebar"]?.width ?? 256) : 0
@@ -913,7 +1166,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     refreshControls()
   }
   func move(_ id: String, dx: CGFloat, dy: CGFloat) {
-    guard !locked, let original = frames[id] else { return }
+    guard !locked, !joinedDuringDrag, let original = frames[id] else { return }
     if dragStart[id] == nil { dragStart[id] = original }
     guard let start = dragStart[id] else { return }
     var f = start; f.x += dx; f.y += dy
@@ -925,16 +1178,16 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     frames[id] = f; layout()
   }
   func resize(_ id: String, dx: CGFloat, dy: CGFloat, edges: WorkspaceResizeEdges = [.right, .bottom]) {
-    guard !locked, let original = frames[id] else { return }
+    guard !locked, !joinedDuringDrag, let original = frames[id] else { return }
     if dragStart[id] == nil { dragStart[id] = original }
     guard let start = dragStart[id] else { return }
     var f = start
-    let minW: CGFloat = id == "editor" ? 560 : id == "tools" ? 420 : 220
+    let minW: CGFloat = groupedPanels.contains(id) ? (groupedPanels.contains("editor") ? 600 : 460) : id == "editor" ? 560 : id == "tools" ? 420 : 220
     let rawW = start.width + (edges.contains(.left) ? -dx : edges.contains(.right) ? dx : 0)
     let rawH = start.height + (edges.contains(.top) ? -dy : edges.contains(.bottom) ? dy : 0)
     let shouldCollapse = rawW < minW * 0.55 || rawH < 120
     if shouldCollapse { collapsePending.insert(id) } else { collapsePending.remove(id) }
-    f.width = max(minW, rawW); f.height = max(id == "tools" ? 140 : 360, rawH)
+    f.width = max(minW, rawW); f.height = max(id == "tools" && !groupedPanels.contains(id) ? 140 : 360, rawH)
     if edges.contains(.left) { f.x = start.x + start.width - f.width }
     if edges.contains(.top) { f.y = start.y + start.height - f.height }
     frames[id] = f; layout()
@@ -943,6 +1196,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     panel.toolTip = shouldCollapse ? "Отпусти, чтобы скрыть. Вернуть: меню Вид." : "Потяни край для изменения размера. Сильно уменьши, чтобы скрыть."
   }
   func finishGesture() {
+    cancelJoin(); joinedDuringDrag = false
     let collapsed = collapsePending
     for id in collapsed {
       if let original = dragStart[id] { frames[id] = original }
@@ -954,8 +1208,9 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   }
   func maximize(_ id: String) {
     guard !locked, let frame = frames[id] else { return }
-    if let previous = maximized.removeValue(forKey: id) { frames[id] = previous }
-    else { maximized[id] = frame; frames[id] = WorkspacePanelFrame(x: 16, y: 16, width: host.bounds.width - 32, height: host.bounds.height - 32) }
+    let key = groupedPanels.contains(id) ? "group" : id
+    if let previous = maximized.removeValue(forKey: key) { frames[id] = previous }
+    else { maximized[key] = frame; frames[id] = WorkspacePanelFrame(x: 16, y: 16, width: host.bounds.width - 32, height: host.bounds.height - 32) }
     layout(); saveLayout()
   }
   func applyStyle() {
@@ -963,6 +1218,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     host.wantsLayer = true; host.layer?.backgroundColor = background.cgColor
     app.window.backgroundColor = background
     main.applyStyle(); sidebar.applyStyle(); toolsPanel?.applyStyle()
+    if group != nil { rebuildRail() }
+    windowTabs.refreshStrip()
     for panel in [main, sidebar, toolsPanel!] {
       panel.header.isLocked = locked; panel.grip.isLocked = locked
       panel.grip.needsDisplay = true
@@ -1021,5 +1278,212 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     }
     main.header.isHidden = false
     applyStyle(); refreshControls()
+  }
+}
+/// A shared tab strip for document-sized windows. Each controller keeps ownership
+/// of its view hierarchy and responders; switching does not close any document.
+final class WorkspaceWindowTabs: NSObject {
+  unowned let app: NotesApp
+  private var members: [NSWindow] = []
+  private var originals: [ObjectIdentifier: NSRect] = [:]
+  private weak var active: NSWindow?
+  private weak var moving: NSWindow?
+  private weak var target: NSWindow?
+  private var original = NSRect.zero
+  private var started = 0.0
+  private var tracking: Timer?
+  private var changing = false
+  private var joined = false
+  private let strip = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+  private let guide = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+  private var candidates: [NSWindow] {
+    [app.window, app.dateBoardController?.window, app.libraryController?.window, app.remindersController?.window].compactMap { $0 }
+  }
+  func contains(_ window: NSWindow?) -> Bool {
+    guard let window else { return false }
+    return members.contains(window)
+  }
+  init(app: NotesApp) {
+    self.app = app
+    super.init()
+    for panel in [strip, guide] {
+      panel.isOpaque = false; panel.backgroundColor = .clear
+      panel.hasShadow = true; panel.isReleasedWhenClosed = false
+      panel.isExcludedFromWindowsMenu = true; panel.hidesOnDeactivate = false
+      panel.isMovable = false
+    }
+    guide.ignoresMouseEvents = true
+    let center = NotificationCenter.default
+    center.addObserver(self, selector: #selector(willMove(_:)), name: NSWindow.willMoveNotification, object: nil)
+    center.addObserver(self, selector: #selector(keyChanged(_:)), name: NSWindow.didBecomeKeyNotification, object: nil)
+    center.addObserver(self, selector: #selector(closing(_:)), name: NSWindow.willCloseNotification, object: nil)
+    center.addObserver(self, selector: #selector(resized(_:)), name: NSWindow.didResizeNotification, object: nil)
+    center.addObserver(self, selector: #selector(cancelTracking), name: NSApplication.didResignActiveNotification, object: nil)
+  }
+  deinit { tracking?.invalidate() }
+  private var enabled: Bool { !app.quickMode && !app.defaults.bool(forKey: "workspaceLocked") }
+  private func eligible(_ window: NSWindow) -> Bool {
+    candidates.contains(window) && window.isVisible && !window.isMiniaturized &&
+      window.attachedSheet == nil && !window.styleMask.contains(.fullScreen) && (window.tabbedWindows?.count ?? 1) <= 1
+  }
+  @objc private func willMove(_ notification: Notification) {
+    guard !changing, enabled, let source = notification.object as? NSWindow, source !== moving,
+          eligible(source), NSEvent.pressedMouseButtons & 1 != 0 else { return }
+    cancelTracking()
+    original = source.frame; moving = source
+    let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+      self?.track(point: NSEvent.mouseLocation, pressed: NSEvent.pressedMouseButtons & 1 != 0)
+    }
+    tracking = timer; RunLoop.main.add(timer, forMode: .common)
+  }
+  private func track(point: NSPoint, pressed: Bool) {
+    guard enabled, let source = moving, eligible(source) else { cancelTracking(); return }
+    if joined {
+      if !pressed, let target {
+        let before = original
+        cancelTracking()
+        combine(source, with: target, original: before)
+      }
+      return
+    }
+    guard pressed else { cancelTracking(); return }
+    let underneath = NSApp.orderedWindows.first { view in
+      view !== source && view !== guide && view !== strip && view.isVisible && view.frame.contains(point)
+    }
+    guard let window = underneath, eligible(window), window.frame.maxY - point.y <= 30,
+          members.isEmpty || contains(source) || contains(window) else {
+      clearGuide(); return
+    }
+    if target !== window {
+      clearGuide(); target = window; started = ProcessInfo.processInfo.systemUptime
+      showGuide("Удерживай для объединения", on: source)
+    } else if ProcessInfo.processInfo.systemUptime - started >= 1 {
+      joined = true
+      showGuide("Отпусти для объединения", on: source)
+    }
+  }
+  private func showGuide(_ text: String, on source: NSWindow) {
+    let label = NSTextField(labelWithString: text)
+    label.font = .systemFont(ofSize: 12, weight: .medium); label.textColor = .white
+    label.alignment = .center
+    let box = NSView(frame: NSRect(x: 0, y: 0, width: 210, height: 32))
+    box.wantsLayer = true; box.layer?.cornerRadius = 11; box.layer?.backgroundColor = ModernPalette.accent.cgColor
+    label.frame = NSRect(x: 4, y: 8, width: 202, height: 17); box.addSubview(label)
+    guide.contentView = box
+    guide.setFrame(NSRect(x: source.frame.midX - 105, y: source.frame.maxY - 72, width: 210, height: 32), display: true)
+    if guide.parent == nil { source.addChildWindow(guide, ordered: .above) }
+  }
+  private func clearGuide() {
+    target = nil; joined = false
+    guide.parent?.removeChildWindow(guide); guide.orderOut(nil)
+  }
+  @objc private func cancelTracking() {
+    tracking?.invalidate(); tracking = nil; moving = nil; clearGuide()
+  }
+
+  func combine(_ source: NSWindow, with destination: NSWindow, original: NSRect) {
+    guard enabled, source !== destination, eligible(source), eligible(destination),
+          members.isEmpty || contains(source) || contains(destination) else { return }
+    for window in [destination, source] where !contains(window) {
+      originals[ObjectIdentifier(window)] = window === source ? original : window.frame
+      members.append(window)
+    }
+    present(source, frame: destination.frame)
+  }
+  private func hideStrip() {
+    strip.parent?.removeChildWindow(strip)
+    strip.orderOut(nil)
+  }
+  private func present(_ window: NSWindow, frame: NSRect) {
+    guard !changing, contains(window), active?.attachedSheet == nil else { return }
+    changing = true; defer { changing = false }
+    hideStrip()
+    active = window
+    var rect = frame
+    rect.size.width = max(frame.width, members.map { $0.minSize.width }.max() ?? 0)
+    rect.size.height = max(frame.height, members.map { $0.minSize.height }.max() ?? 0)
+    rect.origin.y = frame.maxY - rect.height
+    if let screen = window.screen ?? NSScreen.main {
+      let area = screen.visibleFrame
+      rect.origin.x = max(area.minX + 35, min(rect.minX, area.maxX - rect.width))
+      rect.origin.y = max(area.minY, min(rect.minY, area.maxY - rect.height))
+    }
+    window.setFrame(rect, display: true)
+    window.makeKeyAndOrderFront(nil)
+    for other in members where other !== window { other.orderOut(nil) }
+    refreshStrip()
+  }
+  func quickModeChanged(_ quick: Bool) {
+    if quick { cancelTracking(); hideStrip() }
+    else if contains(app.window), let active, active !== app.window {
+      present(app.window, frame: active.frame)
+    } else { refreshStrip() }
+  }
+  func refreshStrip() {
+    hideStrip()
+    guard let active, !app.quickMode, active.isVisible, !active.styleMask.contains(.fullScreen) else { return }
+    let height = CGFloat(members.count * 36 + 8)
+    let content = NSView(frame: NSRect(x: 0, y: 0, width: 34, height: height))
+    content.wantsLayer = true; content.layer?.cornerRadius = 12
+    content.layer?.backgroundColor = ModernPalette.surface.cgColor
+    for (index, window) in members.enumerated() {
+      let symbol = window === app.window ? "square.and.pencil" : window === app.dateBoardController?.window ? "calendar" : window === app.libraryController?.window ? "books.vertical" : "bell"
+      let tab = PanelTabButton(frame: NSRect(x: 3, y: height - 37 - CGFloat(index * 36), width: 28, height: 30))
+      tab.tag = index; tab.title = ""; tab.imagePosition = .imageOnly; tab.isBordered = false
+      tab.image = NSImage(systemSymbolName: symbol, accessibilityDescription: window.title)
+      tab.toolTip = window.title
+      tab.wantsLayer = true; tab.layer?.cornerRadius = 9
+      tab.layer?.backgroundColor = window === active ? ModernPalette.selection.cgColor : NSColor.clear.cgColor
+      tab.contentTintColor = window === active ? ModernPalette.accent : ModernPalette.muted
+      tab.target = self; tab.action = #selector(selectWindow(_:))
+      if enabled {
+        tab.detach = { [weak self, weak window] _ in
+          guard let window else { return }
+          self?.separate(window, closing: false)
+        }
+        let menu = NSMenu()
+        let item = menu.addItem(withTitle: "Отделить окно", action: #selector(detachWindow(_:)), keyEquivalent: "")
+        item.tag = index; item.target = self; tab.menu = menu
+      }
+      content.addSubview(tab)
+    }
+    strip.contentView = content
+    strip.setFrame(NSRect(x: active.frame.minX - 33, y: active.frame.maxY - height - 34, width: 34, height: height), display: true)
+    active.addChildWindow(strip, ordered: .above)
+  }
+  @objc private func selectWindow(_ sender: NSButton) {
+    guard members.indices.contains(sender.tag), let active else { return }
+    present(members[sender.tag], frame: active.frame)
+  }
+  @objc private func detachWindow(_ sender: NSMenuItem) {
+    if members.indices.contains(sender.tag) { separate(members[sender.tag], closing: false) }
+  }
+  @objc private func keyChanged(_ notification: Notification) {
+    guard !changing, !app.quickMode, let window = notification.object as? NSWindow,
+          contains(window), window !== active, let active else { return }
+    present(window, frame: active.frame)
+  }
+  @objc private func resized(_ notification: Notification) {
+    guard !changing, let window = notification.object as? NSWindow, window === active, strip.parent === window else { return }
+    strip.setFrameOrigin(NSPoint(x: window.frame.minX - 33, y: window.frame.maxY - strip.frame.height - 34))
+  }
+  @objc private func closing(_ notification: Notification) {
+    guard let window = notification.object as? NSWindow, contains(window) else { return }
+    separate(window, closing: true)
+  }
+  func separate(_ window: NSWindow, closing: Bool) {
+    guard !changing, contains(window), let active else { return }
+    let frame = active.frame
+    hideStrip()
+    members.removeAll { $0 === window }
+    let next = active === window ? members[0] : active
+    if members.count == 1 {
+      members.removeAll()
+      self.active = nil
+      if let rect = originals.removeValue(forKey: ObjectIdentifier(next)) { next.setFrame(rect, display: true) }
+      next.makeKeyAndOrderFront(nil)
+    } else { present(next, frame: frame) }
+    if let rect = originals.removeValue(forKey: ObjectIdentifier(window)) { window.setFrame(rect, display: !closing) }
+    if !closing { window.makeKeyAndOrderFront(nil) }
   }
 }

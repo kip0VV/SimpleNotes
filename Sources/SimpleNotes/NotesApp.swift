@@ -746,7 +746,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     return ended ? alreadyHandled : swipe.recognized
   }
   func handleHover(_ point: NSPoint, in outer: NSView) {
-    guard !sidebarResizeActive else { return }
+    guard !sidebarResizeActive, floatingWorkspace?.groupedPanels.contains("sidebar") != true else { return }
     guard !quickMode, !readingFocus.isActive, !menuTracking, Date() >= suppressHoverUntil else { return }
     if menuVisible && Date() < manualRevealUntil { return }
     let floatingFrame = floatingWorkspace?.sidebar.frame
