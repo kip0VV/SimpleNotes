@@ -81,7 +81,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   let dates = NSButton(checkboxWithTitle: "Показывать дату заметки", target: nil, action: nil)
   let notifications = NSButton(
     checkboxWithTitle: "Уведомления о заметках", target: nil, action: nil)
-  let hideReminderPanel = NSButton(checkboxWithTitle: "Скрыть меню напоминаний", target: nil, action: nil)
+  let hideReminderPanel = NSButton(checkboxWithTitle: "Напоминания в библиотеке", target: nil, action: nil)
   let shortcut = NSTextField(labelWithString: "")
   var actionLabels: [String: NSTextField] = [:]
   let folder = NSTextField(wrappingLabelWithString: "")
@@ -151,7 +151,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       section.tag = tabs.numberOfTabViewItems
       section.role = .plain
       section.alignment = .left
-      let symbols = ["paintpalette", "bell", "folder", "calendar", "rectangle.grid.2x2", "doc", "keyboard", "macwindow"]
+      let symbols = ["gearshape", "calendar", "doc", "keyboard", "macwindow"]
       section.image = NSImage(systemSymbolName: symbols[section.tag], accessibilityDescription: nil)
       section.imagePosition = .imageLeading
       navigation.addArrangedSubview(section)
@@ -166,7 +166,14 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       }
       return stack
     }
-    var stack = tab("Оформление")
+    let stack = tab("Общие")
+    func section(_ title: String, in page: NSStackView) {
+      let label = NSTextField(labelWithString: title)
+      label.font = .systemFont(ofSize: 14, weight: .semibold)
+      if let previous = page.arrangedSubviews.last { page.setCustomSpacing(18, after: previous) }
+      page.addArrangedSubview(label)
+    }
+    section("Оформление", in: stack)
     func row(_ views: NSView...) {
       let row = NSStackView(views: views)
       row.spacing = 12
@@ -192,18 +199,14 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     let datesRow = preferenceRow(dates)
     stack.addArrangedSubview(datesRow)
     datesRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    stack = tab("Напоминания")
+    section("Напоминания", in: stack)
     let notificationsRow = preferenceRow(notifications)
     stack.addArrangedSubview(notificationsRow)
     notificationsRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     let hideReminderPanelRow = preferenceRow(hideReminderPanel)
     stack.addArrangedSubview(hideReminderPanelRow)
     hideReminderPanelRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    let remindersHint = NSTextField(wrappingLabelWithString: "Потяни верхнюю границу блока вверх, чтобы видеть больше записей. Уменьшение до минимума скрывает блок.")
-    remindersHint.textColor = .secondaryLabelColor
-    stack.addArrangedSubview(remindersHint)
-    remindersHint.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    stack = tab("Папка заметок")
+    section("Папка заметок", in: stack)
     folder.isSelectable = true
     folder.font = .systemFont(ofSize: 12)
     folder.textColor = .secondaryLabelColor
@@ -217,12 +220,12 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       control.target = self
       control.action = #selector(toggle(_:))
     }
-    let calendarTab = tab("Календарь")
+    let calendarTab = tab("Интеграции")
     let calendarHeading = NSTextField(labelWithString: "Заметки в календаре")
     calendarHeading.font = .systemFont(ofSize: 18, weight: .semibold)
     calendarTab.addArrangedSubview(calendarHeading)
     let calendarHint = NSTextField(wrappingLabelWithString:
-      "Включи интеграцию и разреши доступ macOS. После этого кнопка «В календарь» появится в обычном окне, быстрой записи и библиотеке. Доступ позволяет создавать и обновлять связанные события.")
+      "Разреши доступ к Календарю macOS, чтобы создавать события из заметок.")
     calendarTab.addArrangedSubview(calendarHint)
     calendarHint.widthAnchor.constraint(equalTo: calendarTab.widthAnchor).isActive = true
     calendarIntegration.target = self
@@ -233,11 +236,12 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     calendarStatus.widthAnchor.constraint(equalTo: calendarTab.widthAnchor).isActive = true
     calendarTab.addArrangedSubview(button("Разрешения календаря в macOS…", #selector(openCalendarPermissions)))
     let calendarDetails = NSTextField(wrappingLabelWithString:
-      "В событии будут название и читаемый текст заметки, выбранные дата и время, ссылка обратно в SimpleNotes. Изменения сохранённой заметки обновляют то же событие. Выключение интеграции скрывает кнопки и останавливает обновление; уже созданные события сохраняются. Удалить событие можно через кнопку «В календаре».")
+      "Событие содержит текст и ссылку на заметку. После отключения уже созданные события сохранятся и перестанут обновляться.")
     calendarDetails.textColor = .secondaryLabelColor
     calendarTab.addArrangedSubview(calendarDetails)
     calendarDetails.widthAnchor.constraint(equalTo: calendarTab.widthAnchor).isActive = true
-    let widget = tab("Виджет")
+    let widget = calendarTab
+    section("Виджет macOS", in: widget)
     widgetEnabled.target = self; widgetEnabled.action = #selector(toggleWidget)
     widget.addArrangedSubview(widgetEnabled)
     let widgetHint = NSTextField(wrappingLabelWithString: WidgetBoardBridge.available
@@ -332,7 +336,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     window?.contentView?.layer?.backgroundColor = ModernPalette.surface.cgColor
     dates.state = app.showDates ? .on : .off
     notifications.state = app.notificationsEnabled ? .on : .off
-    hideReminderPanel.state = app.reminderSidebarHidden ? .on : .off
+    hideReminderPanel.state = app.reminderSidebarHidden ? .off : .on
     for control in switches {
       control.state = preferences[control.tag].state
       control.isEnabled = preferences[control.tag].isEnabled

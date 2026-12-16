@@ -37,7 +37,7 @@ check(ws.viewMenu.items.filter { $0.representedObject as? String != nil }.count 
 let settings = NotesSettingsController(app: notes); notes.settingsController = settings; settings.refresh()
 let tabs = settings.workspaceTabs!.tabViewItems.compactMap { $0.identifier as? String }
 check(!tabs.contains("Боковое меню"), "Legacy sidebar settings removed")
-for tab in ["Оформление", "Напоминания", "Папка заметок", "Календарь", "Экспорт PDF", "Горячие клавиши", "Панели"] { check(tabs.contains(tab), "Settings preserved: " + tab) }
+for tab in ["Общие", "Интеграции", "Экспорт PDF", "Горячие клавиши", "Панели"] { check(tabs.contains(tab), "Settings preserved: " + tab) }
 check(settings.theme.numberOfItems == 5 && settings.pdfExport.target != nil && settings.calendarIntegration.target != nil, "Existing settings controls retain actions")
 check(settings.actionLabels.count == notes.noteActions.count, "All configurable shortcuts preserved")
 let before = ws.frames["sidebar"]!

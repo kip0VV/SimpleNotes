@@ -617,9 +617,16 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     let libraryActionButton = ModernButton(title: "Действия", target: self, action: #selector(libraryActions(_:)))
     libraryActionButton.role = .plain; libraryActionsMenu = sideMore.menu
     sidebar.controls.addArrangedSubview(libraryActionButton)
-    let library = ModernButton(title: "Все заметки", target: app, action: #selector(NotesApp.showNotesLibrary))
+    app.settingsButton.isHidden = true
+    let library = NSButton(title: "Все", target: app, action: #selector(NotesApp.showNotesLibrary))
+    library.isBordered = false
+    library.font = .systemFont(ofSize: 11, weight: .regular)
+    library.contentTintColor = .secondaryLabelColor
+    library.setAccessibilityLabel("Все заметки")
+    library.heightAnchor.constraint(equalToConstant: 26).isActive = true
+    library.widthAnchor.constraint(equalToConstant: 56).isActive = true
     library.controlSize = .small
-    library.image = NSImage(systemSymbolName: "rectangle.split.3x1", accessibilityDescription: nil)
+    library.image = NSImage(systemSymbolName: "rectangle.split.3x1", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
     library.imagePosition = .imageLeading
     library.toolTip = "Открыть библиотеку, недавние заметки и задачи"
     library.translatesAutoresizingMaskIntoConstraints = false
