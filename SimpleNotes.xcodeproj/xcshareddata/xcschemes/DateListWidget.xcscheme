@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Scheme LastUpgradeVersion="2630" version="1.7" wasCreatedForAppExtension="YES">
+  <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
+    <BuildActionEntries>
+      <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+        <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="FF700E0204CA58FE8CBBF19A" BuildableName="SimpleNotesDateBoard.appex" BlueprintName="SimpleNotesDateBoard" ReferencedContainer="container:SimpleNotes.xcodeproj"/>
+      </BuildActionEntry>
+      <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+        <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="7D1043473D55BFA90E8530D3" BuildableName="SimpleNotes.app" BlueprintName="SimpleNotes" ReferencedContainer="container:SimpleNotes.xcodeproj"/>
+      </BuildActionEntry>
+    </BuildActionEntries>
+  </BuildAction>
+  <LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" launchAutomaticallySubstyle="2">
+    <BuildableProductRunnable runnableDebuggingMode="0">
+      <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="FF700E0204CA58FE8CBBF19A" BuildableName="SimpleNotesDateBoard.appex" BlueprintName="SimpleNotesDateBoard" ReferencedContainer="container:SimpleNotes.xcodeproj"/>
+    </BuildableProductRunnable>
+    <EnvironmentVariables>
+      <EnvironmentVariable key="_XCWidgetKind" value="SimpleNotesDateBoard" isEnabled="YES"/>
+      <EnvironmentVariable key="_XCWidgetFamily" value="medium" isEnabled="YES"/>
+    </EnvironmentVariables>
+  </LaunchAction>
+  <AnalyzeAction buildConfiguration="Debug"/>
+  <ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="YES"/>
+</Scheme>

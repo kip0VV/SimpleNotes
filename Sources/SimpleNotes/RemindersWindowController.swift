@@ -1,7 +1,7 @@
 import Cocoa
 
 final class RemindersWindowController: NSWindowController, NSTableViewDataSource,
-  NSTableViewDelegate, NSSearchFieldDelegate, NSMenuDelegate
+  NSTableViewDelegate, NSSearchFieldDelegate, NSMenuDelegate, NSWindowDelegate
 {
   unowned let app: NotesApp
   let search = NSSearchField()
@@ -12,88 +12,198 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   let table = NSTableView()
   let count = NSTextField(labelWithString: "")
   let openButton = ModernButton(title: "Открыть заметку", target: nil, action: nil)
-  let editButton = ModernButton(title: "Изменить…", target: nil, action: nil)
+  let editButton = ModernButton(title: "Изменить время", target: nil, action: nil)
   let cancelButton = ModernButton(title: "Отменить напоминание", target: nil, action: nil)
   private(set) var reminders: [ActiveReminder] = []
   private(set) var displayed: [ActiveReminder] = []
   private var searchWork: DispatchWorkItem?
   private let formatter = DateFormatter()
+  private let day = DateFormatter()
+  private let navigation = NSStackView()
+  private let details = NSStackView()
+  private let empty = NSTextField(labelWithString: "")
+  private let notificationState = NSTextField(labelWithString: "")
+  private let subject = NSTextField(wrappingLabelWithString: "")
+  private let preview = NSTextField(wrappingLabelWithString: "")
+  private let when = NSTextField(labelWithString: "")
+  private let repeatLabel = NSTextField(labelWithString: "")
+  private let location = NSTextField(labelWithString: "")
+  private let folders = NSPopUpButton(frame: .zero, pullsDown: true)
+  private var filterButtons: [ModernButton] = []
+  private var folderScope: String?
+  private var detailsClosed = false
+  private var reloading = false
+  private var noteIndex: [String: NoteNode] = [:]
+
+  private func label(_ title: String, _ size: CGFloat, bold: Bool = false) -> NSTextField {
+    let text = NSTextField(labelWithString: title)
+    text.font = .systemFont(ofSize: size, weight: bold ? .semibold : .regular)
+    text.textColor = bold ? ModernPalette.text : ModernPalette.muted
+    text.lineBreakMode = .byTruncatingTail
+    return text
+  }
+  private func surface(_ view: NSView, radius: CGFloat = 15) {
+    view.wantsLayer = true
+    view.layer?.cornerRadius = radius
+    view.layer?.backgroundColor = ModernPalette.surface.cgColor
+  }
+  private func vertical(_ group: NSStackView, _ views: [NSView], padding: CGFloat = 14) {
+    group.orientation = .vertical; group.alignment = .leading; group.spacing = 10
+    group.edgeInsets = NSEdgeInsets(top: padding, left: padding, bottom: padding, right: padding)
+    for view in views {
+      group.addArrangedSubview(view)
+      view.widthAnchor.constraint(equalTo: group.widthAnchor, constant: -2 * padding).isActive = true
+    }
+  }
+  private func button(_ name: String, _ icon: String, _ action: Selector, target: AnyObject? = nil) -> ModernButton {
+    let button = ModernButton(title: name, target: target ?? self, action: action)
+    button.image = NSImage(systemSymbolName: icon, accessibilityDescription: name)
+    button.imagePosition = name.isEmpty ? .imageOnly : .imageLeading
+    button.font = .systemFont(ofSize: 12, weight: .medium)
+    button.controlSize = .small
+    return button
+  }
 
   init(app: NotesApp) {
     self.app = app
     let window = RemindersWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 820, height: 560),
+      contentRect: NSRect(x: 0, y: 0, width: 1080, height: 680),
       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     window.title = "Напоминания"
-    window.minSize = NSSize(width: 700, height: 400)
+    window.minSize = NSSize(width: 700, height: 470)
     window.isReleasedWhenClosed = false
     super.init(window: window)
     window.center()
     window.setFrameAutosaveName("SimpleNotes.Reminders")
     window.searchField = search
-    formatter.dateFormat = "dd.MM.yyyy · HH:mm"
-    search.placeholderString = "Поиск по заметке или папке"
+    window.delegate = self
+    window.titlebarAppearsTransparent = true
+    window.backgroundColor = ModernPalette.sidebar
+    day.locale = Locale(identifier: "ru_RU"); day.dateFormat = "d MMMM"
+    formatter.locale = day.locale; formatter.dateFormat = "HH:mm"
+    search.placeholderString = "Найти напоминание"
     search.setAccessibilityLabel("Поиск напоминаний")
-    search.delegate = self
+    search.delegate = self; search.focusRingType = .none
+    search.controlSize = .small
+    search.widthAnchor.constraint(equalToConstant: 176).isActive = true
+    let add = button("Добавить", "plus", #selector(addReminder(_:)))
+    add.role = .primary
+    let bell = NSImageView(image: NSImage(systemSymbolName: "bell", accessibilityDescription: nil)!)
+    bell.contentTintColor = ModernPalette.accent
+    let title = NSStackView()
+    vertical(title, [label("Напоминания", 16, bold: true), label("Планы, о которых стоит вспомнить вовремя", 11)], padding: 0)
+    title.spacing = 3
+    let header = NSStackView(views: [bell, title, NSView(), search, add])
+    header.spacing = 12
+    header.edgeInsets = NSEdgeInsets(top: 8, left: 18, bottom: 8, right: 14)
+    surface(header)
     filter.selectedSegment = 0
-    filter.target = self
-    filter.action = #selector(changeFilter)
+    let segments = NSStackView(); segments.spacing = 2
+    for index in 0..<filter.segmentCount {
+      let option = ModernButton(title: filter.label(forSegment: index) ?? "", target: self, action: #selector(filterClicked(_:)))
+      option.controlSize = .small; option.tag = index; option.font = .systemFont(ofSize: 11)
+      filterButtons.append(option); segments.addArrangedSubview(option)
+    }
+    segments.wantsLayer = true; segments.layer?.backgroundColor = ModernPalette.sidebar.cgColor
+    segments.layer?.cornerRadius = 9
     sort.addItems(withTitles: ["Ближайшие сначала", "По названию"])
-    sort.target = self
-    sort.action = #selector(changeFilter)
-    sort.setAccessibilityLabel("Сортировка напоминаний")
-    let controls = NSStackView(views: [filter, NSView(), sort])
-    controls.distribution = .fill
-    controls.spacing = 12
-    table.rowHeight = 48
-    table.usesAlternatingRowBackgroundColors = true
+    sort.target = self; sort.action = #selector(changeFilter); sort.isBordered = false
+    sort.font = .systemFont(ofSize: 11); sort.setAccessibilityLabel("Сортировка напоминаний")
+    let controls = NSStackView(views: [segments, NSView(), sort])
+    controls.spacing = 4
+    controls.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
+    surface(controls, radius: 12)
+    table.headerView = nil; table.backgroundColor = .clear
+    table.style = .plain; table.intercellSpacing = .zero
+    table.selectionHighlightStyle = .none
     table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
-    for (id, title, width) in [("note", "Заметка", CGFloat(360)), ("date", "Когда", 170), ("repeat", "Повтор", 140)] {
-      let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
-      column.title = title
-      column.width = width
-      column.minWidth = id == "note" ? 180 : 110
-      table.addTableColumn(column)
-    }
-    table.dataSource = self
-    table.delegate = self
-    table.target = self
-    table.doubleAction = #selector(openSelected)
+    let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("reminder"))
+    column.minWidth = 200; column.resizingMask = .autoresizingMask
+    table.addTableColumn(column)
+    table.dataSource = self; table.delegate = self
+    table.target = self; table.action = #selector(showDetails); table.doubleAction = #selector(openSelected)
     table.setAccessibilityLabel("Все активные напоминания")
-    let menu = NSMenu()
-    menu.delegate = self
-    table.menu = menu
+    let menu = NSMenu(); menu.delegate = self; table.menu = menu
     let scroll = NSScrollView()
-    scroll.hasVerticalScroller = true
-    scroll.hasHorizontalScroller = true
+    scroll.hasVerticalScroller = true; scroll.drawsBackground = false
     scroll.documentView = table
-    openButton.target = self
-    openButton.action = #selector(openSelected)
-    editButton.target = self
-    editButton.action = #selector(editSelected)
-    cancelButton.target = self
-    cancelButton.action = #selector(cancelSelected)
-    let buttons = NSStackView(views: [openButton, editButton, NSView(), cancelButton])
-    buttons.distribution = .fill
-    buttons.spacing = 10
-    count.font = .systemFont(ofSize: 12)
-    count.textColor = .secondaryLabelColor
-    let content = window.contentView!
-    for view in [search, controls, scroll, count, buttons] {
-      view.translatesAutoresizingMaskIntoConstraints = false
-      content.addSubview(view)
-      view.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20).isActive = true
-      view.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20).isActive = true
-    }
+    let list = NSView(); surface(list)
+    empty.textColor = ModernPalette.muted; empty.font = .systemFont(ofSize: 13)
+    empty.alignment = .center; empty.maximumNumberOfLines = 3
+    for child in [scroll, empty] { child.translatesAutoresizingMaskIntoConstraints = false; list.addSubview(child) }
     NSLayoutConstraint.activate([
-      search.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
-      search.heightAnchor.constraint(equalToConstant: 28),
-      controls.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 12),
-      scroll.topAnchor.constraint(equalTo: controls.bottomAnchor, constant: 12),
-      scroll.bottomAnchor.constraint(equalTo: count.topAnchor, constant: -10),
-      count.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -10),
-      buttons.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
+      scroll.leadingAnchor.constraint(equalTo: list.leadingAnchor, constant: 12),
+      scroll.trailingAnchor.constraint(equalTo: list.trailingAnchor, constant: -12),
+      scroll.topAnchor.constraint(equalTo: list.topAnchor, constant: 8),
+      scroll.bottomAnchor.constraint(equalTo: list.bottomAnchor, constant: -8),
+      empty.centerXAnchor.constraint(equalTo: list.centerXAnchor), empty.centerYAnchor.constraint(equalTo: list.centerYAnchor)
     ])
+    for field in [notificationState, count] {
+      field.font = .systemFont(ofSize: 11); field.textColor = ModernPalette.muted
+    }
+    let footer = NSStackView(views: [notificationState, NSView(), count])
+    footer.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
+    surface(footer, radius: 12)
+    let center = NSStackView()
+    vertical(center, [controls, list, footer], padding: 0)
+    list.setContentHuggingPriority(.defaultLow, for: .vertical)
+    let close = button("", "xmark", #selector(closeDetails))
+    close.setAccessibilityLabel("Скрыть сведения")
+    let detailTitle = NSStackView(views: [label("Напоминание", 14, bold: true), NSView(), close])
+    subject.font = .systemFont(ofSize: 13, weight: .semibold); subject.textColor = ModernPalette.text
+    subject.maximumNumberOfLines = 2; subject.lineBreakMode = .byTruncatingTail
+    preview.font = .systemFont(ofSize: 11); preview.textColor = ModernPalette.muted
+    preview.maximumNumberOfLines = 3; preview.lineBreakMode = .byTruncatingTail
+    let summary = NSStackView()
+    vertical(summary, [subject, preview], padding: 10)
+    summary.wantsLayer = true; summary.layer?.cornerRadius = 10; summary.layer?.backgroundColor = ModernPalette.sidebar.cgColor
+    for field in [when, repeatLabel, location] {
+      field.font = .systemFont(ofSize: 12); field.lineBreakMode = .byTruncatingMiddle
+      field.textColor = ModernPalette.text
+    }
+    openButton.role = .primary; editButton.role = .secondary
+    openButton.target = self; openButton.action = #selector(openSelected)
+    editButton.target = self; editButton.action = #selector(editSelected)
+    cancelButton.target = self; cancelButton.action = #selector(cancelSelected)
+    cancelButton.font = .systemFont(ofSize: 11); cancelButton.controlSize = .small
+    vertical(details, [detailTitle, summary, label("Когда", 11), when, label("Повтор", 11), repeatLabel,
+      label("Заметка", 11), location, NSView(), openButton, editButton, cancelButton])
+    details.spacing = 7
+    surface(details)
+    details.widthAnchor.constraint(equalToConstant: 218).isActive = true
+    let body = NSStackView(views: [center, details]); body.spacing = 12; body.alignment = .top
+    center.heightAnchor.constraint(equalTo: body.heightAnchor).isActive = true
+    details.heightAnchor.constraint(equalTo: body.heightAnchor).isActive = true
+    let work = NSStackView()
+    vertical(work, [header, body], padding: 0)
+    header.heightAnchor.constraint(equalToConstant: 60).isActive = true
+    controls.heightAnchor.constraint(equalToConstant: 42).isActive = true
+    footer.heightAnchor.constraint(equalToConstant: 36).isActive = true
+    let current = button("Напоминания", "bell", #selector(resetFilters))
+    current.state = .on
+    folders.isBordered = false; folders.font = .systemFont(ofSize: 12)
+    let links = [button("Все заметки", "doc.text", #selector(NotesApp.showNotesLibrary), target: app),
+      button("Полотно дат", "calendar", #selector(NotesApp.showDateBoard), target: app), current,
+      button("Недавние", "clock", #selector(showRecent))]
+    let settings = button("Настройки", "gearshape", #selector(NotesApp.showSettings), target: app)
+    for link in links + [settings] { link.alignment = .left }
+    vertical(navigation, [label("SimpleNotes", 15, bold: true)] + links + [folders, NSView(), settings])
+    navigation.widthAnchor.constraint(equalToConstant: 186).isActive = true
+    surface(navigation)
+    let root = NSStackView(views: [navigation, work])
+    root.spacing = 12; root.alignment = .top
+    root.translatesAutoresizingMaskIntoConstraints = false
+    let content = window.contentView!
+    content.addSubview(root)
+    NSLayoutConstraint.activate([
+      root.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
+      root.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
+      root.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
+      root.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
+      navigation.heightAnchor.constraint(equalTo: root.heightAnchor),
+      work.heightAnchor.constraint(equalTo: root.heightAnchor)
+    ])
+    window.initialFirstResponder = table
     updateButtons()
   }
 
@@ -101,9 +211,65 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
 
   func refresh(_ reminders: [ActiveReminder]) {
     self.reminders = reminders
+    noteIndex.removeAll()
+    func collect(_ nodes: [NoteNode]) {
+      for node in nodes {
+        if node.isFolder { collect(node.children) }
+        else { noteIndex[app.relativePath(node.url)] = node }
+      }
+    }
+    collect(app.allNotes)
+    let paths = Set(reminders.map { ($0.path as NSString).deletingLastPathComponent })
+    if let folderScope, !paths.contains(folderScope) { self.folderScope = nil }
+    folders.removeAllItems()
+    folders.addItem(withTitle: "Мои папки")
+    folders.addItem(withTitle: "Все папки")
+    for path in paths.sorted() {
+      folders.addItem(withTitle: path.isEmpty ? "Без папки" : path)
+      folders.lastItem?.representedObject = path
+    }
+    folders.target = self; folders.action = #selector(selectFolder)
     applyFilter()
   }
 
+  @objc private func filterClicked(_ button: NSButton) {
+    filter.selectedSegment = button.tag
+    applyFilter()
+  }
+  @objc private func showRecent() {
+    app.presentNotesLibrary()
+    guard let library = app.libraryController else { return }
+    library.search.stringValue = ""
+    if let recent = library.folders.first(where: { $0.scope.kind == .recent }) {
+      let row = library.foldersView.row(forItem: recent)
+      if row >= 0 { library.foldersView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
+      library.select(scope: recent.scope)
+    }
+  }
+  @objc private func selectFolder() {
+    folderScope = folders.selectedItem?.representedObject as? String
+    applyFilter()
+  }
+  @objc private func resetFilters() {
+    folderScope = nil; search.stringValue = ""; filter.selectedSegment = 0
+    applyFilter()
+  }
+  @objc private func addReminder(_ sender: NSButton) {
+    let menu = NSMenu()
+    let paths = noteIndex.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    if paths.isEmpty { menu.addItem(withTitle: "Сначала сохрани заметку", action: nil, keyEquivalent: "") }
+    let active = Set(reminders.map(\.path))
+    for path in paths {
+      let item = menu.addItem(withTitle: (path as NSString).deletingPathExtension, action: #selector(chooseNote(_:)), keyEquivalent: "")
+      item.representedObject = ["path": path]; item.target = self
+      if active.contains(path) { item.state = .on }
+    }
+    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
+  }
+  @objc private func chooseNote(_ item: NSMenuItem) { app.contextReminder(item) }
+  @objc private func closeDetails() { detailsClosed = true; updateButtons() }
+  @objc private func showDetails() { detailsClosed = false; updateButtons() }
+  func windowDidResize(_ notification: Notification) { updateButtons() }
   @objc func changeFilter() { applyFilter() }
 
   func controlTextDidChange(_ notification: Notification) {
@@ -115,10 +281,13 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
 
   func applyFilter(now: Date = Date()) {
     let selected = selectedReminder?.path
+    for option in filterButtons { option.state = option.tag == filter.selectedSegment ? .on : .off }
+    folders.item(at: 0)?.title = folderScope.map { $0.isEmpty ? "Без папки" : $0 } ?? "Мои папки"
     let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     let calendar = Calendar.current
     let weekEnd = calendar.date(byAdding: .day, value: 7, to: now) ?? now
     displayed = reminders.filter { reminder in
+      if let folderScope, (reminder.path as NSString).deletingLastPathComponent != folderScope { return false }
       let dateMatches: Bool
       switch filter.selectedSegment {
       case 1: dateMatches = calendar.isDate(reminder.date, inSameDayAs: now)
@@ -138,14 +307,21 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
       return $0.date == $1.date
         ? $0.path.localizedStandardCompare($1.path) == .orderedAscending : $0.date < $1.date
     }
+    reloading = true
     table.reloadData()
+    table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: displayed.indices))
     if let selected = selected, let row = displayed.firstIndex(where: { $0.path == selected }) {
       table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
     } else {
-      table.deselectAll(nil)
+      if displayed.isEmpty { table.deselectAll(nil) }
+      else { table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false) }
     }
+    reloading = false
+    empty.isHidden = !displayed.isEmpty
+    empty.stringValue = reminders.isEmpty ? "Нет активных напоминаний\nВыбери «Добавить» и укажи заметку." : "По этим условиям ничего не найдено"
+    notificationState.stringValue = app.notificationsEnabled ? "Уведомления включены" : "Уведомления выключены"
     count.stringValue = displayed.isEmpty
-      ? (reminders.isEmpty ? "Нет активных напоминаний" : "Ничего не найдено")
+      ? ""
       : "Показано \(displayed.count) из \(reminders.count)"
     updateButtons()
   }
@@ -156,56 +332,96 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
 
   func numberOfRows(in tableView: NSTableView) -> Int { displayed.count }
 
-  func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-    guard displayed.indices.contains(row), let id = tableColumn?.identifier else { return nil }
-    let reminder = displayed[row]
-    if id.rawValue == "note" {
-      let cell: NSTableCellView
-      if let reused = tableView.makeView(withIdentifier: id, owner: self) as? NSTableCellView {
-        cell = reused
-      } else {
-        cell = NSTableCellView()
-        cell.identifier = id
-        let title = NSTextField(labelWithString: "")
-        title.font = .systemFont(ofSize: 13, weight: .medium)
-        let folder = NSTextField(labelWithString: "")
-        folder.tag = 1
-        folder.font = .systemFont(ofSize: 11)
-        folder.textColor = .secondaryLabelColor
-        for label in [title, folder] {
-          label.lineBreakMode = .byTruncatingTail
-          label.translatesAutoresizingMaskIntoConstraints = false
-          cell.addSubview(label)
-          label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 8).isActive = true
-          label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8).isActive = true
-        }
-        NSLayoutConstraint.activate([
-          title.topAnchor.constraint(equalTo: cell.topAnchor, constant: 6),
-          folder.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 3),
-        ])
-        cell.textField = title
-      }
-      let url = URL(fileURLWithPath: reminder.path)
-      cell.textField?.stringValue = url.deletingPathExtension().lastPathComponent
-      let folder = (reminder.path as NSString).deletingLastPathComponent
-      (cell.viewWithTag(1) as? NSTextField)?.stringValue = folder.isEmpty ? "Без папки" : folder
-      cell.toolTip = reminder.path
-      return cell
-    }
-    let label = tableView.makeView(withIdentifier: id, owner: self) as? NSTextField
-      ?? NSTextField(labelWithString: "")
-    label.identifier = id
-    label.font = .systemFont(ofSize: 12)
-    label.lineBreakMode = .byTruncatingTail
-    label.stringValue = id.rawValue == "date" ? formatter.string(from: reminder.date) : reminder.repetition.title
-    label.toolTip = label.stringValue
-    return label
+  private func startsDay(_ row: Int) -> Bool {
+    guard displayed.indices.contains(row) else { return false }
+    return row == 0 || !Calendar.current.isDate(displayed[row].date, inSameDayAs: displayed[row - 1].date)
   }
 
-  func tableViewSelectionDidChange(_ notification: Notification) { updateButtons() }
+  func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+    startsDay(row) ? 98 : 68
+  }
+  func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+    guard displayed.indices.contains(row) else { return nil }
+    let reminder = displayed[row]
+    let cell = NSTableCellView()
+    let title = label(URL(fileURLWithPath: reminder.path).deletingPathExtension().lastPathComponent, 13, bold: true)
+    let folder = (reminder.path as NSString).deletingLastPathComponent
+    let subtitle = label([folder.isEmpty ? "Без папки" : folder, reminder.repetition == .none ? "" : reminder.repetition.title]
+      .filter { !$0.isEmpty }.joined(separator: "  ·  "), 11)
+    for field in [title, subtitle] { field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+    let captions = NSStackView()
+    vertical(captions, [title, subtitle], padding: 0); captions.spacing = 4
+    let time = label(formatter.string(from: reminder.date), 15, bold: true)
+    time.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
+    time.textColor = ModernPalette.accent
+    let more = button("", "ellipsis", #selector(rowMenu(_:)))
+    more.tag = row; more.toolTip = "Действия напоминания"
+    more.setAccessibilityLabel("Действия напоминания")
+    let card = NSStackView(views: [time, captions, more]); card.spacing = 16
+    card.edgeInsets = NSEdgeInsets(top: 6, left: 14, bottom: 6, right: 8)
+    card.wantsLayer = true; card.layer?.cornerRadius = 12
+    card.layer?.backgroundColor = (table.selectedRow == row ? ModernPalette.selection : ModernPalette.hover).cgColor
+    card.translatesAutoresizingMaskIntoConstraints = false
+    cell.addSubview(card)
+    NSLayoutConstraint.activate([
+      card.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+      card.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -2),
+      card.heightAnchor.constraint(equalToConstant: 60),
+      card.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -4),
+      captions.widthAnchor.constraint(equalTo: card.widthAnchor, constant: -136),
+      time.widthAnchor.constraint(equalToConstant: 54),
+      more.widthAnchor.constraint(equalToConstant: 28)
+    ])
+    if startsDay(row) {
+      let calendar = Calendar.current
+      let prefix = calendar.isDateInToday(reminder.date) ? "Сегодня · " : calendar.isDateInTomorrow(reminder.date) ? "Завтра · " : ""
+      let heading = label(prefix + day.string(from: reminder.date), 11)
+      heading.translatesAutoresizingMaskIntoConstraints = false
+      cell.addSubview(heading)
+      heading.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4).isActive = true
+      heading.topAnchor.constraint(equalTo: cell.topAnchor, constant: 8).isActive = true
+    }
+    cell.toolTip = reminder.path
+    return cell
+  }
 
+  @objc private func rowMenu(_ sender: NSButton) {
+    guard displayed.indices.contains(sender.tag) else { return }
+    table.selectRowIndexes(IndexSet(integer: sender.tag), byExtendingSelection: false)
+    let menu = NSMenu()
+    fillMenu(menu)
+    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
+  }
+  func tableViewSelectionDidChange(_ notification: Notification) {
+    guard !reloading else { return }
+    detailsClosed = false
+    updateButtons()
+  }
   private func updateButtons() {
+    let size = window?.contentView?.bounds.size ?? .zero
+    navigation.isHidden = size.width < 960
+    if navigation.isHidden && folderScope != nil {
+      folderScope = nil; applyFilter(); return
+    }
+    details.isHidden = detailsClosed || selectedReminder == nil || size.height < 395
+    preview.isHidden = size.height < 550
     for button in [openButton, editButton, cancelButton] { button.isEnabled = selectedReminder != nil }
+    guard let selected = selectedReminder else { return }
+    let visible = table.rows(in: table.visibleRect)
+    if visible.location != NSNotFound {
+      for row in visible.location..<NSMaxRange(visible) {
+        let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false)
+        cell?.subviews.first?.layer?.backgroundColor = (table.selectedRow == row ? ModernPalette.selection : ModernPalette.hover).cgColor
+      }
+    }
+    subject.stringValue = URL(fileURLWithPath: selected.path).deletingPathExtension().lastPathComponent
+    preview.stringValue = noteIndex[selected.path]?.snippet ?? ""
+    preview.isHidden = preview.isHidden || preview.stringValue.isEmpty
+    let fullDate = DateFormatter()
+    fullDate.locale = day.locale; fullDate.dateFormat = "d MMMM yyyy · HH:mm"
+    when.stringValue = fullDate.string(from: selected.date)
+    repeatLabel.stringValue = selected.repetition.title
+    location.stringValue = selected.path; location.toolTip = selected.path
   }
 
   private func item(for path: String) -> NSMenuItem {
@@ -238,6 +454,9 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     let row = table.clickedRow >= 0 ? table.clickedRow : table.selectedRow
     guard displayed.indices.contains(row) else { return }
     table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+    fillMenu(menu)
+  }
+  private func fillMenu(_ menu: NSMenu) {
     for (title, action) in [
       ("Открыть заметку", #selector(openSelected)),
       ("Изменить время и повтор…", #selector(editSelected)),

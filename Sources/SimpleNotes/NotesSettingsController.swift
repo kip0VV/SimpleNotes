@@ -28,7 +28,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     refresh()
   }
   private func themePreview(_ index: Int) -> NSButton {
-    let button = NSButton(title: ["Система", "Светлая", "Тёмная", "Графит", "Тёплая"][index], target: self, action: #selector(pickTheme(_:)))
+    let button = NSButton(title: ["Система", "Светлая", "Тёмная"][index], target: self, action: #selector(pickTheme(_:)))
     button.tag = index
     button.toolTip = theme.itemTitle(at: index)
     button.isBordered = false
@@ -38,8 +38,8 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     button.layer?.cornerRadius = 10
     button.layer?.borderWidth = 1.5
     button.image = NSImage(size: NSSize(width: 92, height: 52), flipped: true) { rect in
-      let bg: [NSColor] = [.windowBackgroundColor, .white, ModernPalette.color("#17161D"), ModernPalette.color("#26262A"), ModernPalette.color("#302720")]
-      let accent = index == 4 ? NSColor.systemOrange : ModernPalette.color("#9985D1")
+      let bg: [NSColor] = [.windowBackgroundColor, .white, ModernPalette.color("#17161D")]
+      let accent = ModernPalette.color("#9985D1")
       bg[index].setFill()
       NSBezierPath(roundedRect: rect.insetBy(dx: 2, dy: 3), xRadius: 5, yRadius: 5).fill()
       accent.withAlphaComponent(0.2).setFill()
@@ -183,7 +183,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     func button(_ title: String, _ action: Selector) -> NSButton {
       ModernButton(title: title, target: self, action: action)
     }
-    theme.addItems(withTitles: ["Системная", "Светлая", "Тёмная", "Графит · лавандовый акцент", "Матовый оранжевый"])
+    theme.addItems(withTitles: ["Системная", "Светлая", "Тёмная"])
     theme.target = self
     theme.action = #selector(changeTheme)
     previews = (0..<theme.numberOfItems).map(themePreview)
@@ -246,7 +246,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     widget.addArrangedSubview(widgetEnabled)
     let widgetHint = NSTextField(wrappingLabelWithString: WidgetBoardBridge.available
       ? "В меню «Изменить виджеты» выбери «Список по датам» или «Полотно дат». Цвет карточки показывает приоритет."
-      : "Подготовлен настоящий модуль WidgetKit. Он пока не установлен: для сборки расширения и App Group нужен Xcode. Закреплённое окно полотна остаётся отдельной возможностью и не заменяет системный виджет.")
+      : "Виджеты недоступны в этой сборке. Проверь расширение WidgetKit и App Group.")
     widgetHint.textColor = .secondaryLabelColor; widget.addArrangedSubview(widgetHint)
     widgetHint.widthAnchor.constraint(equalTo: widget.widthAnchor).isActive = true
     let export = tab("Экспорт PDF")
@@ -328,7 +328,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     widgetEnabled.isEnabled = WidgetBoardBridge.available
     widgetEnabled.state = app.defaults.bool(forKey: "widgetEnabled") ? .on : .off
     theme.selectItem(
-      at: ["system", "light", "dark", "graphite", "matteOrange"].firstIndex(
+      at: ["system", "light", "dark"].firstIndex(
         of: app.defaults.string(forKey: "appearance") ?? "system") ?? 0)
     for button in previews {
       button.layer?.borderColor = (button.tag == theme.indexOfSelectedItem ? ModernPalette.accent : ModernPalette.line).cgColor
@@ -474,7 +474,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   @objc func resetStyle() { app.resetEditorStyle() }
   @objc func changeTheme() {
     let item = NSMenuItem()
-    item.representedObject = ["system", "light", "dark", "graphite", "matteOrange"][theme.indexOfSelectedItem]
+    item.representedObject = ["system", "light", "dark"][theme.indexOfSelectedItem]
     app.changeTheme(item)
   }
   @objc func toggle(_ sender: NSButton) {

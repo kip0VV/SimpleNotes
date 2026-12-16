@@ -38,7 +38,7 @@ let settings = NotesSettingsController(app: notes); notes.settingsController = s
 let tabs = settings.workspaceTabs!.tabViewItems.compactMap { $0.identifier as? String }
 check(!tabs.contains("Боковое меню"), "Legacy sidebar settings removed")
 for tab in ["Общие", "Интеграции", "Экспорт PDF", "Горячие клавиши", "Панели"] { check(tabs.contains(tab), "Settings preserved: " + tab) }
-check(settings.theme.numberOfItems == 5 && settings.pdfExport.target != nil && settings.calendarIntegration.target != nil, "Existing settings controls retain actions")
+check(settings.theme.numberOfItems == 3 && settings.pdfExport.target != nil && settings.calendarIntegration.target != nil, "Existing settings controls retain actions")
 check(settings.actionLabels.count == notes.noteActions.count, "All configurable shortcuts preserved")
 let before = ws.frames["sidebar"]!
 ws.move("sidebar", dx: 36, dy: 0); ws.finishGesture()
@@ -100,7 +100,7 @@ check(notes.workspaceFindBar?.isHidden == true && notes.readingFocusButton.isHid
 ws.setVisible("sidebar", false); check(ws.sidebar.isHidden, "Sidebar hidden through View")
 ws.setVisible("sidebar", true); check(!ws.sidebar.isHidden, "Sidebar restored")
 ws.setVisible("fullTools", true)
-check(!notes.mode.isHidden && notes.workspaceFormattingBar?.isHidden == true && !ws.format.isHidden, "Full editor keeps formatting in Aa")
+check(!notes.mode.isHidden && notes.workspaceFormattingBar?.isHidden == true, "Full editor hides redundant formatting bar")
 ws.setVisible("fullTools", false)
 let originalText = notes.editor.string
 ws.toggleReading(); spin()
@@ -116,7 +116,7 @@ check(ws.isVisible("info") && ws.toolsTabs.numberOfTabViewItems == 1, "Inspector
 check(ws.toolsPanel.superview === notes.window.contentView && ws.toolsTabs.numberOfTabViewItems == 1, "One inspector contains both sections")
 notes.window.makeKeyAndOrderFront(nil); notes.openNote(note); spin()
 check(ws.isVisible("info") && ws.toolsTabs.numberOfTabViewItems == 1, "Selecting a note keeps internal tools open")
-check(ws.info!.stack.arrangedSubviews.contains { $0 is NSButton }, "Outline derived from actual note")
+check(ws.info!.stack.arrangedSubviews.flatMap { $0.subviews }.contains { ($0 as? NSButton)?.title == "Как это работает" }, "Outline derived from actual note")
 check(ws.info!.stack.superview?.isFlipped == true, "Short outline content starts at top of scroll area")
 spin()
 check(notes.window.contentView?.subviews.last === ws.toolsPanel, "Internal tools stay above either sidebar layout")
@@ -131,7 +131,7 @@ let emptyPoint = NSPoint(x: ws.toolsPanel.bounds.midX, y: 30)
 check(ws.toolsPanel.hitTest(ws.toolsPanel.convert(emptyPoint, to: ws.toolsPanel.superview)) != nil, "Empty inspector surface blocks clicks to editor underneath")
 let outside = NSPoint(x: -2, y: ws.toolsPanel.bounds.midY)
 check(ws.toolsPanel.hitTest(ws.toolsPanel.convert(outside, to: ws.toolsPanel.superview)) == nil, "Inspector does not capture outside its frame")
-check(ws.format.numberOfItems > 5 && ws.toolsTabs.numberOfTabViewItems == 1, "Formatting lives in Aa")
+check(ws.contextFormat.superview === ws.main.body && ws.toolsTabs.numberOfTabViewItems == 1, "Formatting lives in the contextual bar")
 ws.setVisible("info", false); ws.setVisible("info", true)
 check(ws.toolItems["info"]?.view is NSScrollView, "Reopened inspector retains content")
 let titleBefore = notes.titleField.stringValue

@@ -32,10 +32,22 @@ private struct WidgetCard: Decodable, Identifiable {
 struct BoardEntry: TimelineEntry {
   let date: Date
   fileprivate let cards: [WidgetCard]
+  static var sample: BoardEntry {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "yyyy-MM-dd"
+    let titles = ["Забрать заказ", "Согласовать макет", "Записаться на курс", "Встреча с друзьями"]
+    let cards = titles.enumerated().map { index, title in
+      WidgetCard(id: String(index), day: formatter.string(from: Calendar.current.date(byAdding: .day, value: index, to: .now) ?? .now),
+        text: title, completed: false, priority: [2, 3, 1, 0][index], x: Double(index % 2 * 230), y: Double(index / 2 * 204),
+        width: 214, height: 188, scale: 1, fontSize: 14)
+    }
+    return BoardEntry(date: .now, cards: cards)
+  }
 }
 struct BoardProvider: TimelineProvider {
-  func placeholder(in context: Context) -> BoardEntry { BoardEntry(date: .now, cards: []) }
-  func getSnapshot(in context: Context, completion: @escaping (BoardEntry) -> Void) { completion(load()) }
+  func placeholder(in context: Context) -> BoardEntry { BoardEntry.sample }
+  func getSnapshot(in context: Context, completion: @escaping (BoardEntry) -> Void) { completion(context.isPreview ? .sample : load()) }
   func getTimeline(in context: Context, completion: @escaping (Timeline<BoardEntry>) -> Void) {
     completion(Timeline(entries: [load()], policy: .after(.now.addingTimeInterval(900))))
   }
@@ -130,16 +142,24 @@ private struct BoardWidgetView: View {
   }
 }
 
-private struct DatesWidget: Widget {
-  init() { canvas = false }
-  init(canvas: Bool) { self.canvas = canvas }
-  let canvas: Bool
+struct DateListWidget: Widget {
   var body: some WidgetConfiguration {
-    StaticConfiguration(kind: canvas ? "SimpleNotesCanvas" : "SimpleNotesDateBoard", provider: BoardProvider()) { entry in
-      BoardWidgetView(entry: entry, canvas: canvas)
+    StaticConfiguration(kind: "SimpleNotesDateBoard", provider: BoardProvider()) { entry in
+      BoardWidgetView(entry: entry, canvas: false)
     }
-    .configurationDisplayName(canvas ? "Полотно дат" : "Список по датам")
-    .description(canvas ? "Карточки в порядке расположения на полотне." : "Активные дела по дате и приоритету.")
+    .configurationDisplayName("Список по датам")
+    .description("Активные дела по дате и приоритету.")
+    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+  }
+}
+
+struct DateCanvasWidget: Widget {
+  var body: some WidgetConfiguration {
+    StaticConfiguration(kind: "SimpleNotesCanvas", provider: BoardProvider()) { entry in
+      BoardWidgetView(entry: entry, canvas: true)
+    }
+    .configurationDisplayName("Полотно дат")
+    .description("Карточки с их расположением на полотне.")
     .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
   }
 }
@@ -147,7 +167,43 @@ private struct DatesWidget: Widget {
 @main
 struct SimpleNotesWidgets: WidgetBundle {
   var body: some Widget {
-    DatesWidget(canvas: false)
-    DatesWidget(canvas: true)
+    DateListWidget()
+    DateCanvasWidget()
   }
+}
+
+#Preview("Список · Small", as: .systemSmall) {
+  DateListWidget()
+} timeline: {
+  BoardEntry.sample
+}
+
+#Preview("Список · Medium", as: .systemMedium) {
+  DateListWidget()
+} timeline: {
+  BoardEntry.sample
+}
+
+#Preview("Список · Large", as: .systemLarge) {
+  DateListWidget()
+} timeline: {
+  BoardEntry.sample
+}
+
+#Preview("Полотно · Small", as: .systemSmall) {
+  DateCanvasWidget()
+} timeline: {
+  BoardEntry.sample
+}
+
+#Preview("Полотно · Medium", as: .systemMedium) {
+  DateCanvasWidget()
+} timeline: {
+  BoardEntry.sample
+}
+
+#Preview("Полотно · Large", as: .systemLarge) {
+  DateCanvasWidget()
+} timeline: {
+  BoardEntry.sample
 }

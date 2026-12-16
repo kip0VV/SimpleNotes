@@ -243,7 +243,7 @@ final class WorkspaceTextPanel: NSWindowController {
     super.init(window: panel)
     let scroll = NSScrollView(); scroll.hasVerticalScroller = true; scroll.drawsBackground = false
     let document = WorkspaceInspectorDocument(); document.translatesAutoresizingMaskIntoConstraints = false
-    stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 10
+    stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 7
     stack.translatesAutoresizingMaskIntoConstraints = false
     document.addSubview(stack); scroll.documentView = document
     panel.contentView = scroll
@@ -262,7 +262,7 @@ final class WorkspaceTextPanel: NSWindowController {
     super.close()
   }
   func refresh() {
-    let source = app.editor.string + app.titleField.stringValue + (app.currentURL?.path ?? "") + String(app.dirty)
+    let source = app.editor.string + app.titleField.stringValue + (app.currentURL?.path ?? "") + String(app.dirty) + app.selectedTopicPath + String(app.calendarIntegrationAvailable)
     guard source != lastSource || stack.arrangedSubviews.isEmpty else { return }
     lastSource = source
     stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
@@ -273,42 +273,100 @@ final class WorkspaceTextPanel: NSWindowController {
       stack.addArrangedSubview(view)
       view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
+    func divider() {
+      let line = NSBox(); line.boxType = .separator
+      stack.addArrangedSubview(line)
+      line.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    }
+    func row(_ views: [NSView]) {
+      let group = NSStackView(views: views); group.spacing = 8
+      stack.addArrangedSubview(group)
+      group.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    }
+    func caption(_ text: String) -> NSTextField {
+      let field = NSTextField(labelWithString: text)
+      field.font = .systemFont(ofSize: 11, weight: .medium)
+      field.textColor = ModernPalette.muted
+      field.lineBreakMode = .byTruncatingMiddle
+      return field
+    }
+    let body = app.editor.string
+    let words = body.split(whereSeparator: \.isWhitespace).count
     label(app.titleField.stringValue.isEmpty ? "Новая заметка" : app.titleField.stringValue, heading: true)
-    do {
-      label("Оглавление", heading: true)
-      var location = 0, count = 0, fenced = false
-      for line in app.editor.string.components(separatedBy: "\n") {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") { fenced.toggle() }
-        if !fenced, let match = trimmed.range(of: #"^#{1,6}\s+"#, options: .regularExpression) {
-          let title = String(trimmed[match.upperBound...])
-          let button = ModernButton(title: title, target: self, action: #selector(jump(_:)))
-          button.identifier = NSUserInterfaceItemIdentifier(String(location))
-          button.toolTip = "Перейти к заголовку в редакторе"
-          stack.addArrangedSubview(button)
-          button.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
-          count += 1
-        }
-        location += (line as NSString).length + 1
+    let status = caption(app.dirty ? "Есть изменения" : app.currentURL == nil ? "Черновик" : "Сохранено")
+    status.textColor = app.dirty ? .systemOrange : ModernPalette.muted
+    row([caption("Слов  \(words)"), caption("·  Знаков  \(body.count)"), caption("·  Чтение  ≈ \(max(1, (words + 199) / 200)) мин"), NSView(), status])
+    typealias Entry = (title: String, offset: Int, line: Int, depth: Int)
+    var headings: [Entry] = [], tasks: [Entry] = [], paragraphs: [Entry] = []
+    var line = 0, completed = 0
+    var fence: String?
+    body.enumerateSubstrings(in: body.startIndex..<body.endIndex, options: .byLines) { value, range, _, _ in
+      line += 1
+      let text = (value ?? "").trimmingCharacters(in: .whitespaces)
+      let marker = String(text.prefix(3))
+      if marker == "```" || marker == "~~~" {
+        if fence == nil { fence = marker } else if fence == marker { fence = nil }
+        return
       }
-      if count == 0 { label("Добавь заголовки Markdown (#, ##, ###), и они появятся здесь.") }
-    }
-    do {
-      label("Сведения", heading: true)
-      label("Папка\n" + (app.selectedTopicPath.isEmpty ? "Без папки" : app.selectedTopicPath))
-      label("Файл\n" + (app.currentURL?.lastPathComponent ?? "Ещё не сохранён"))
-      label("Слов: \(app.editor.string.split(whereSeparator: \.isWhitespace).count)\nСимволов: \(app.editor.string.count)")
-      label(app.dirty ? "Есть несохранённые изменения" : "Изменения сохранены")
-      for (title, action) in [("На полотно дат…", #selector(NotesApp.addCurrentNoteToDateBoard)),
-        ("История изменений…", #selector(NotesApp.showNoteHistory))] {
-        let button = ModernButton(title: title, target: app, action: action)
-        stack.addArrangedSubview(button)
+      guard fence == nil, !text.isEmpty else { return }
+      let offset = range.lowerBound.utf16Offset(in: body)
+      if let prefix = text.range(of: #"^#{1,6}\s+"#, options: .regularExpression) {
+        headings.append((String(text[prefix.upperBound...]), offset, line, text.prefix { $0 == "#" }.count - 1))
+      } else if let prefix = text.range(of: #"^[-*+]\s+\[[ xX]\]\s+"#, options: .regularExpression) {
+        if text[prefix].contains("[ ]") { tasks.append((String(text[prefix.upperBound...]), offset, line, 0)) }
+        else { completed += 1 }
+      } else if paragraphs.count < 12 {
+        paragraphs.append((String(text.prefix(90)), offset, line, 0))
       }
-      let calendars = ModernButton(title: "В календарь…", target: app, action: #selector(NotesApp.editCurrentNoteCalendar))
-      calendars.isHidden = !app.calendarIntegrationAvailable
-      stack.addArrangedSubview(calendars)
     }
+    func navigation(_ title: String, _ entries: [Entry], task: Bool = false) {
+      guard !entries.isEmpty else { return }
+      divider(); label(title, heading: true)
+      for entry in entries {
+        let button = NSButton(title: entry.title, target: self, action: #selector(jump(_:)))
+        button.identifier = NSUserInterfaceItemIdentifier(String(entry.offset))
+        button.alignment = .left; button.isBordered = false
+        button.font = .systemFont(ofSize: 13, weight: entry.depth == 0 && !task ? .medium : .regular)
+        button.lineBreakMode = .byTruncatingTail
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.toolTip = "Перейти к строке \(entry.line) · " + entry.title
+        let icon = NSImageView(image: NSImage(systemSymbolName: task ? "square" : "chevron.right", accessibilityDescription: nil)!)
+        icon.contentTintColor = ModernPalette.accent
+        let indent = NSView()
+        indent.widthAnchor.constraint(equalToConstant: CGFloat(entry.depth * 12)).isActive = true
+        row([indent, icon, button, NSView(), caption("стр. \(entry.line)")])
+      }
+    }
+    if completed + tasks.count > 0 {
+      let progress = NSProgressIndicator()
+      progress.isIndeterminate = false; progress.style = .bar; progress.controlSize = .small
+      progress.maxValue = Double(completed + tasks.count); progress.doubleValue = Double(completed)
+      row([caption("Выполнено  \(completed) из \(completed + tasks.count)"), progress])
+      navigation("Осталось сделать", tasks, task: true)
+    }
+    if headings.isEmpty { navigation("По тексту", paragraphs) }
+    else { navigation("Оглавление", headings) }
+    divider()
+    if let url = app.currentURL {
+      let file = ModernButton(title: "Показать в Finder", target: self, action: #selector(revealFile))
+      file.controlSize = .small
+      let path = caption(app.relativePath(url)); path.toolTip = url.path
+      path.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+      row([path, NSView(), file])
+      if let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
+        label("Изменено  " + DateFormatter.localizedString(from: modified, dateStyle: .medium, timeStyle: .short))
+      }
+    } else { label("Папка  ·  " + (app.selectedTopicPath.isEmpty ? "Без папки" : app.selectedTopicPath)) }
+    let history = ModernButton(title: "История", target: app, action: #selector(NotesApp.showNoteHistory))
+    let board = ModernButton(title: "На полотно", target: app, action: #selector(NotesApp.addCurrentNoteToDateBoard))
+    let calendar = ModernButton(title: "В календарь", target: app, action: #selector(NotesApp.editCurrentNoteCalendar))
+    calendar.isHidden = !app.calendarIntegrationAvailable
+    for button in [history, board, calendar] { button.controlSize = .small; button.role = .secondary }
+    row([history, board, calendar, NSView()])
     window?.backgroundColor = ModernPalette.surface
+  }
+  @objc private func revealFile() {
+    if let url = app.currentURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
   }
   @objc private func jump(_ sender: NSButton) {
     guard let value = sender.identifier?.rawValue, let offset = Int(value), offset <= (app.editor.string as NSString).length else { return }
@@ -326,7 +384,6 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   let main: WorkspacePanelView
   let sidebar: WorkspacePanelView
   let read = ModernButton(title: "Чтение", target: nil, action: nil)
-  let format = NSPopUpButton(frame: .zero, pullsDown: true)
   let more = NSPopUpButton(frame: .zero, pullsDown: true)
   let viewMenu = NSMenu(title: "Вид")
   private(set) var frames: [String: WorkspacePanelFrame] = [:]
@@ -448,7 +505,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     host.addSubview(toolsPanel)
     toolsPanel.layoutConstraints = [toolsPanel.leadingAnchor.constraint(equalTo: host.leadingAnchor),
       toolsPanel.topAnchor.constraint(equalTo: host.topAnchor), toolsPanel.widthAnchor.constraint(equalToConstant: 660),
-      toolsPanel.heightAnchor.constraint(equalToConstant: 340)]
+      toolsPanel.heightAnchor.constraint(equalToConstant: 400)]
     NSLayoutConstraint.activate(toolsPanel.layoutConstraints)
     toolsPanel.isHidden = true
     toolsPanel.label.isHidden = true
@@ -483,7 +540,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     if !hasToolsLayout, let editor = frames["editor"] {
       let width = min(660, max(420, editor.width - 32))
       frames["tools"] = WorkspacePanelFrame(x: editor.x + max(16, editor.width - width - 16),
-        y: editor.y + 64, width: width, height: 340)
+        y: editor.y + 64, width: width, height: 400)
       hasToolsLayout = true
     }
     host.addSubview(toolsPanel, positioned: .above, relativeTo: nil)
@@ -561,27 +618,6 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     read.font = .systemFont(ofSize: 11)
     read.role = .plain; read.target = self; read.action = #selector(toggleReading)
     read.imagePosition = .imageLeading
-    format.addItem(withTitle: "Aa"); format.isBordered = false
-    format.setAccessibilityLabel("Форматирование")
-    func addFormat(_ title: String, _ tag: Int) {
-      let item = NSMenuItem(title: title, action: #selector(formatAction(_:)), keyEquivalent: "")
-      item.target = self; item.tag = tag; format.menu?.addItem(item)
-    }
-    addFormat("Жирный", 1); addFormat("Курсив", 2)
-    let headings = NSMenu()
-    format.menu?.addItem(withTitle: "Заголовок", action: nil, keyEquivalent: "").submenu = headings
-    for level in 1...3 {
-      let item = headings.addItem(withTitle: "Заголовок " + String(level), action: #selector(formatAction(_:)), keyEquivalent: "")
-      item.target = self; item.tag = 100 + level
-    }
-    format.menu?.addItem(.separator())
-    for (title, tag) in [("Список", 3), ("Нумерованный список", 4), ("Задачи", 5), ("Цитата", 6), ("Код", 7), ("Ссылка…", 8)] { addFormat(title, tag) }
-    if let picker = app.makeColorControls().first as? NSPopUpButton,
-       let menu = picker.menu?.copy() as? NSMenu {
-      menu.removeItem(at: 0)
-      format.menu?.addItem(withTitle: "Цвет и стиль", action: nil, keyEquivalent: "").submenu = menu
-    }
-
     more.addItem(withTitle: "Действия"); more.isBordered = false
     more.setAccessibilityLabel("Действия с заметкой")
     func add(_ title: String, _ action: Selector) {
@@ -591,20 +627,23 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     add("Чтение на всё окно", #selector(NotesApp.toggleReadingFocus))
     add("На полотно дат…", #selector(NotesApp.addCurrentNoteToDateBoard))
     add("В календарь…", #selector(NotesApp.editCurrentNoteCalendar))
-    more.menu?.addItem(menuItem("Сведения и оглавление", "info"))
+    let inspector = ModernButton(image: NSImage(systemSymbolName: "list.bullet.rectangle", accessibilityDescription: "Сведения и оглавление")!, target: self, action: #selector(toggleInspector))
+    inspector.imagePosition = .imageOnly
+    inspector.toolTip = "Сведения, задачи и оглавление"
+    inspector.widthAnchor.constraint(equalToConstant: 28).isActive = true
+    main.controls.addArrangedSubview(inspector)
 
     more.menu?.addItem(.separator())
     add("История изменений…", #selector(NotesApp.showNoteHistory))
     add("Экспорт PDF…", #selector(NotesApp.showPDFSettings))
 
 
-    main.controls.addArrangedSubview(read); main.controls.addArrangedSubview(format); let actions = ModernButton(title: "Действия", target: self, action: #selector(noteActions(_:)))
+    main.controls.addArrangedSubview(read); let actions = ModernButton(title: "Действия", target: self, action: #selector(noteActions(_:)))
     actions.role = .plain; main.controls.addArrangedSubview(actions)
     let sideMore = NSPopUpButton(frame: .zero, pullsDown: true)
     sideMore.addItem(withTitle: "Действия"); sideMore.isBordered = false
     for (title, action) in [("Новая тема…", #selector(NotesApp.addTopic)),
       ("Группировать по смыслу", #selector(NotesApp.groupNotesByMeaning)),
-      ("Большая библиотека", #selector(NotesApp.showNotesLibrary)),
       ("Настройки…", #selector(NotesApp.showSettings))] {
       let item = NSMenuItem(title: title, action: action, keyEquivalent: ""); item.target = app; sideMore.menu?.addItem(item)
     }
@@ -681,7 +720,6 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     case "board": return app.dateBoardController?.window?.isVisible == true
     case "reminders": return app.remindersController?.window?.isVisible == true
     case "library": return app.libraryController?.window?.isVisible == true
-    case "format": return !toolsPanel.isHidden && toolItems["format"] != nil
     case "fullTools": return !compact
     case "lock": return locked
     case "readingFocus": return app.readingFocus.isActive
@@ -696,7 +734,6 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   func refreshControls() {
     read.title = app.mode.selectedSegment == 1 ? "Редактировать" : "Чтение"
     read.image = NSImage(systemSymbolName: app.mode.selectedSegment == 1 ? "square.and.pencil" : "book", accessibilityDescription: nil)
-    format.isHidden = app.mode.selectedSegment == 1
     main.label.stringValue = app.selectedTopicPath.isEmpty ? "Заметка" : app.selectedTopicPath
     if let tabs = noteTabs {
       tabs.isHidden = app.quickMode || !compact || tabs.urls.count < 2
@@ -734,9 +771,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     actionsPopover = WorkspaceActionsPopover(menu: menu)
     actionsPopover?.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
   }
-  @objc private func formatAction(_ sender: NSMenuItem) {
-    let control = ModernButton(); control.tag = sender.tag; app.formatText(control)
-  }
+  @objc private func toggleInspector() { setVisible("info", !isVisible("info")) }
   @objc func togglePanel(_ sender: NSMenuItem) {
     guard let id = sender.representedObject as? String else { return }
     setVisible(id, !isVisible(id))
@@ -752,7 +787,6 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     case "board": if visible { app.showDateBoard() } else { app.dateBoardController?.close() }
     case "reminders": if visible { app.showAllReminders() } else { app.remindersController?.close() }
     case "library": if visible { app.showNotesLibrary() } else { app.libraryController?.close() }
-    case "format": if visible { format.performClick(nil) }
     case "fullTools": app.defaults.set(visible, forKey: "workspaceFullTools"); applyCompactChrome()
     case "lock": app.defaults.set(visible, forKey: "workspaceLocked"); applyStyle()
     case "readingFocus": app.toggleReadingFocus()
@@ -768,7 +802,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 14
     let heading = NSTextField(labelWithString: "Панели и рабочее пространство")
     heading.font = .systemFont(ofSize: 18, weight: .semibold); stack.addArrangedSubview(heading)
-    let hint = NSTextField(wrappingLabelWithString: "Панели перемещаются за заголовок и меняют размер за края и углы. Форматирование доступно в меню Aa.")
+    let hint = NSTextField(wrappingLabelWithString: "Панели перемещаются за заголовок и меняют размер за края и углы. Для форматирования выделите текст.")
     hint.textColor = .secondaryLabelColor; stack.addArrangedSubview(hint)
     let presets = NSStackView(); presets.spacing = 8
     for (id, title) in [("calm", "Спокойно"), ("dates", "С датами"), ("reading", "Чтение")] {
@@ -813,13 +847,13 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     let h = max(410, host.bounds.height - 48), w = host.bounds.width
     return ["sidebar": WorkspacePanelFrame(x: 24, y: 24, width: 256, height: h),
       "editor": WorkspacePanelFrame(x: 296, y: 24, width: max(560, w - 320), height: h),
-      "tools": WorkspacePanelFrame(x: max(24, w - 700), y: 120, width: 660, height: 340)]
+      "tools": WorkspacePanelFrame(x: max(24, w - 700), y: 120, width: 660, height: 400)]
   }
   private func restoreLayout() {
     frames = defaultFrames()
     if let data = app.defaults.data(forKey: "floatingWorkspaceLayout"),
       let saved = try? JSONDecoder().decode([String: WorkspacePanelFrame].self, from: data) {
-      hasToolsLayout = saved["tools"] != nil
+      hasToolsLayout = (saved["tools"]?.height ?? 0) >= 200
       for id in ["editor", "sidebar", "tools"] {
         if let frame = saved[id], [frame.x, frame.y, frame.width, frame.height].allSatisfy(\.isFinite), frame.width >= 200, frame.height >= 200 { frames[id] = frame }
       }

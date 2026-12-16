@@ -80,16 +80,37 @@ final class ContextFormatBar: NSView {
         }
       }
     }
+    if let picker = app.makeColorControls().first as? NSPopUpButton,
+       let style = picker.item(at: 1)?.copy() as? NSMenuItem {
+      palette.menu?.addItem(style)
+    }
     palette.menu?.addItem(.separator())
     palette.menu?.addItem(withTitle: "Сбросить цвет", action: #selector(clearColor), keyEquivalent: "").target = self
     let close = ModernButton(title: "×", target: self, action: #selector(hideBar)); close.role = .plain
-    let row = NSStackView(views: [heading, palette, close]); row.spacing = 7
+    let more = NSPopUpButton(frame: .zero, pullsDown: true)
+    more.addItem(withTitle: "•••")
+    more.setAccessibilityLabel("Дополнительное форматирование")
+    for (title, tag) in [("Нумерованный список", 4), ("Цитата", 6), ("Код", 7)] {
+      let item = more.menu!.addItem(withTitle: title, action: #selector(formatItem(_:)), keyEquivalent: "")
+      item.target = self; item.tag = tag
+    }
+    for popup in [heading, palette, more] { popup.isBordered = false; popup.controlSize = .small }
+    let row = NSStackView(views: [heading]); row.spacing = 3
+    for (symbol, name, tag) in [("bold", "Жирный", 1), ("italic", "Курсив", 2), ("list.bullet", "Список", 3), ("checklist", "Задачи", 5), ("link", "Ссылка", 8)] {
+      let button = ModernButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: name)!, target: app, action: #selector(NotesApp.formatText(_:)))
+      button.imagePosition = .imageOnly; button.tag = tag; button.toolTip = name; button.controlSize = .small
+      row.addArrangedSubview(button)
+    }
+    for control in [palette, more, close] { row.addArrangedSubview(control) }
     row.translatesAutoresizingMaskIntoConstraints = false; addSubview(row)
     NSLayoutConstraint.activate([row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
       row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), row.centerYAnchor.constraint(equalTo: centerYAnchor)])
     isHidden = true
   }
   required init?(coder: NSCoder) { fatalError() }
+  @objc private func formatItem(_ item: NSMenuItem) {
+    let control = NSButton(); control.tag = item.tag; app.formatText(control)
+  }
   @objc private func hideBar() { dismissed = app.editor.selectedRange(); isHidden = true }
   func update() {
     guard !app.quickMode, app.mode.selectedSegment == 0 else { isHidden = true; return }

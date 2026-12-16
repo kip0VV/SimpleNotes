@@ -257,11 +257,25 @@ final class DateBoardCardView: NSView {
   @objc private func openNote() { onOpen?() }
 }
 
+private final class CardTextView: NSTextView {
+  override func didChangeText() {
+    super.didChangeText()
+    needsDisplay = true
+  }
+  override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
+    guard string.isEmpty else { return }
+    ("Что запланировано?" as NSString).draw(at: NSPoint(x: textContainerInset.width + 5, y: textContainerInset.height),
+      withAttributes: [.font: font ?? NSFont.systemFont(ofSize: 14), .foregroundColor: ModernPalette.muted])
+  }
+}
+
 final class DateBoardEditor: NSWindowController {
   let date = NSDatePicker()
   let monthPicker = NSDatePicker()
   private var calendarPopover: NSPopover?
-  let text = NSTextView()
+  let text: NSTextView = CardTextView()
+  let priority = NSPopUpButton()
   let note = NSPopUpButton()
   let errorLabel = NSTextField(labelWithString: "")
   let original: DateBoardCard
@@ -269,9 +283,12 @@ final class DateBoardEditor: NSWindowController {
   var onClose: (() -> Void)?
   init(card: DateBoardCard, notes: [(String, String)]) {
     original = card
-    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 355),
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 238),
       styleMask: [.titled], backing: .buffered, defer: false)
     panel.title = "Дата и запись"
+    panel.titleVisibility = .hidden
+    panel.titlebarAppearsTransparent = true
+    panel.styleMask.insert(.fullSizeContentView)
     panel.appearance = NSApp.appearance
     super.init(window: panel)
     let content = panel.contentView!
@@ -281,26 +298,46 @@ final class DateBoardEditor: NSWindowController {
     date.locale = Locale(identifier: "ru_RU")
     date.datePickerElements = [.yearMonthDay]; date.dateValue = card.date
     date.setAccessibilityLabel("Дата события")
-    date.frame = NSRect(x: 22, y: 278, width: 140, height: 28)
-    let calendarButton = ModernButton(image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Выбрать день в календаре")!, target: self, action: #selector(showMonth(_:)))
-    calendarButton.setButtonType(.momentaryChange); calendarButton.role = .plain
-    calendarButton.frame = NSRect(x: 166, y: 278, width: 28, height: 28)
+    date.isBordered = false; date.drawsBackground = false
+    date.font = .systemFont(ofSize: 14, weight: .semibold)
+    date.frame = NSRect(x: 16, y: 197, width: 104, height: 24)
+    let calendarButton = ModernButton(image: NSImage(systemSymbolName: "calendar", accessibilityDescription: "Выбрать день в календаре")!, target: self, action: #selector(showMonth(_:)))
+    calendarButton.imagePosition = .imageOnly; calendarButton.role = .secondary
+    calendarButton.frame = NSRect(x: 119, y: 196, width: 30, height: 28)
     content.addSubview(calendarButton)
-    let heading = NSTextField(labelWithString: "Что будет в эту дату")
-    heading.frame = NSRect(x: 22, y: 247, width: 360, height: 20)
-    let scroll = NSScrollView(frame: NSRect(x: 22, y: 119, width: 376, height: 120))
-    scroll.borderType = .bezelBorder; scroll.hasVerticalScroller = true
+    priority.addItems(withTitles: ["Без приоритета", "Низкий", "Средний", "Высокий"])
+    priority.setAccessibilityLabel("Приоритет")
+    for (index, item) in priority.itemArray.enumerated() {
+      item.image = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
+        DateBoardCard.colors[index].setFill()
+        NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2)).fill()
+        return true
+      }
+    }
+    priority.selectItem(at: min(3, max(0, card.priority ?? 0)))
+    priority.frame = NSRect(x: 166, y: 197, width: 158, height: 25)
+    priority.isBordered = false; priority.font = .systemFont(ofSize: 12)
+    let scroll = NSScrollView(frame: NSRect(x: 16, y: 95, width: 308, height: 91))
+    scroll.borderType = .noBorder; scroll.hasVerticalScroller = true
+    scroll.wantsLayer = true; scroll.layer?.cornerRadius = 10
+    scroll.backgroundColor = ModernPalette.canvas
+    text.backgroundColor = ModernPalette.canvas; text.textColor = ModernPalette.text
+    text.insertionPointColor = ModernPalette.accent
     text.isRichText = false; text.font = .systemFont(ofSize: 14)
     text.textContainerInset = NSSize(width: 8, height: 8)
     text.isVerticallyResizable = true
     text.autoresizingMask = [.width]
     text.frame = scroll.bounds; text.string = card.text
-    text.textContainer?.containerSize = NSSize(width: 350, height: CGFloat.greatestFiniteMagnitude)
+    text.textContainer?.containerSize = NSSize(width: 280, height: CGFloat.greatestFiniteMagnitude)
     text.textContainer?.widthTracksTextView = true
     text.setAccessibilityLabel("Текст события")
     scroll.documentView = text
-    note.frame = NSRect(x: 22, y: 76, width: 376, height: 28)
-    note.addItem(withTitle: "Без связи с заметкой")
+    let link = NSImageView(image: NSImage(systemSymbolName: "link", accessibilityDescription: nil)!)
+    link.contentTintColor = ModernPalette.muted; link.frame = NSRect(x: 18, y: 64, width: 16, height: 16)
+    note.frame = NSRect(x: 40, y: 59, width: 284, height: 26)
+    note.font = .systemFont(ofSize: 12); note.isBordered = false
+    note.cell?.lineBreakMode = .byTruncatingMiddle
+    note.addItem(withTitle: "Связать с заметкой…")
     for (path, title) in notes { note.addItem(withTitle: title); note.lastItem?.representedObject = path }
     if let path = card.notePath {
       if let item = note.itemArray.first(where: { $0.representedObject as? String == path }) { note.select(item) }
@@ -308,14 +345,15 @@ final class DateBoardEditor: NSWindowController {
     }
     note.setAccessibilityLabel("Связать с заметкой")
     errorLabel.font = .systemFont(ofSize: 11); errorLabel.textColor = .systemRed
-    errorLabel.frame = NSRect(x: 22, y: 53, width: 376, height: 20)
-    let cancel = NSButton(title: "Отмена", target: self, action: #selector(cancelEditor))
-    cancel.bezelStyle = .rounded; cancel.keyEquivalent = "\u{1b}"
-    cancel.frame = NSRect(x: 210, y: 15, width: 85, height: 30)
-    let save = NSButton(title: "Сохранить", target: self, action: #selector(saveEditor))
-    save.bezelStyle = .rounded; save.keyEquivalent = "\r"
-    save.frame = NSRect(x: 300, y: 15, width: 103, height: 30)
-    for view in [date, heading, scroll, note, errorLabel, cancel, save] { content.addSubview(view) }
+    errorLabel.frame = NSRect(x: 16, y: 15, width: 126, height: 32)
+    errorLabel.maximumNumberOfLines = 2; errorLabel.cell?.wraps = true
+    let cancel = ModernButton(title: "Отмена", target: self, action: #selector(cancelEditor))
+    cancel.keyEquivalent = "\u{1b}"
+    cancel.frame = NSRect(x: 144, y: 13, width: 76, height: 30)
+    let save = ModernButton(title: "Сохранить", target: self, action: #selector(saveEditor))
+    save.role = .primary; save.keyEquivalent = "\r"
+    save.frame = NSRect(x: 226, y: 13, width: 98, height: 30)
+    for view in [date, priority, scroll, link, note, errorLabel, cancel, save] { content.addSubview(view) }
   }
   required init?(coder: NSCoder) { fatalError() }
   @objc private func showMonth(_ sender: NSButton) {
@@ -343,6 +381,7 @@ final class DateBoardEditor: NSWindowController {
     var card = original
     card.day = DateBoardCard.day(date.dateValue)
     card.text = value
+    card.priority = priority.indexOfSelectedItem > 0 ? priority.indexOfSelectedItem : nil
     card.notePath = note.selectedItem?.representedObject as? String
     do { try onSave?(card); finish() }
     catch { errorLabel.stringValue = error.localizedDescription }
@@ -360,7 +399,6 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
   let canvas = DateBoardCanvas()
   let scroll = NSScrollView()
   let status = NSTextField(labelWithString: "")
-  let pin = NSButton(checkboxWithTitle: "Поверх окон (не виджет)", target: nil, action: nil)
   let undoDelete = NSButton(title: "Вернуть удалённое", target: nil, action: nil)
   private(set) var cards: [DateBoardCard] = []
   private(set) var library: URL
@@ -382,18 +420,14 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     panel.delegate = self
     let content = panel.contentView!
     content.wantsLayer = true; content.layer?.backgroundColor = ModernPalette.surface.cgColor
-    let add = NSButton(title: "+ Дата", target: self, action: #selector(addCard))
-    add.bezelStyle = .rounded; add.keyEquivalent = "n"
+    let add = ModernButton(title: "+ Дата", target: self, action: #selector(addCard))
+    add.role = .primary; add.keyEquivalent = "n"
     add.setAccessibilityLabel("Добавить дату")
-    let arrange = NSButton(title: "Упорядочить", target: self, action: #selector(arrangeCards))
-    arrange.bezelStyle = .rounded; arrange.toolTip = "Разложить карточки по датам под ширину окна"
-    let libraryButton = NSButton(title: "Заметки", target: self, action: #selector(openLibrary))
-    libraryButton.bezelStyle = .rounded
-    for button in [add, arrange, libraryButton] { button.font = .systemFont(ofSize: 12) }
-    let toolbar = NSStackView(views: [add, arrange, NSView(), libraryButton])
+    let arrange = ModernButton(title: "Упорядочить", target: self, action: #selector(arrangeCards))
+    arrange.role = .plain; arrange.toolTip = "Разложить карточки по датам под ширину окна"
+    for button in [add, arrange] { button.font = .systemFont(ofSize: 12) }
+    let toolbar = NSStackView(views: [add, arrange, NSView()])
     toolbar.spacing = 6
-    pin.target = self; pin.action = #selector(togglePin); pin.font = .systemFont(ofSize: 11)
-    pin.state = app.defaults.bool(forKey: "dateBoardPinned") ? .on : .off
     undoDelete.target = self; undoDelete.action = #selector(restoreDeleted); undoDelete.isBordered = false
     undoDelete.font = .systemFont(ofSize: 11); undoDelete.isHidden = true
     status.font = .systemFont(ofSize: 10); status.textColor = .gray
@@ -401,7 +435,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     status.cell?.usesSingleLineMode = true
     status.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
     status.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
-    let footer = NSStackView(views: [pin, NSView(), undoDelete])
+    let footer = NSStackView(views: [NSView(), undoDelete])
     footer.spacing = 5
     scroll.documentView = canvas; scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true
     scroll.drawsBackground = true; scroll.backgroundColor = ModernPalette.canvas
@@ -422,7 +456,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
       status.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
     ])
     panel.center(); panel.setFrameAutosaveName("SimpleNotes.DateBoard")
-    applyPin(); reloadLibrary()
+    reloadLibrary()
   }
   required init?(coder: NSCoder) { fatalError() }
   func reloadLibrary() {
@@ -579,9 +613,6 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     if app.quickMode { app.expandQuickNote() }
     app.showWindow(); app.openNote(url)
   }
-  @objc func openLibrary() { app.presentNotesLibrary() }
-  @objc func togglePin() { app.defaults.set(pin.state == .on, forKey: "dateBoardPinned"); applyPin() }
-  private func applyPin() { window?.level = pin.state == .on ? .floating : .normal }
   func windowDidResize(_ notification: Notification) { resizeCanvas() }
   func windowDidBecomeKey(_ notification: Notification) { if editor == nil { reloadLibrary() } }
 }

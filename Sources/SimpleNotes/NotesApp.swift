@@ -833,9 +833,12 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     refreshTree()
   }
   func applyTheme() {
+    if ["graphite", "matteOrange"].contains(defaults.string(forKey: "appearance") ?? "") {
+      defaults.set("dark", forKey: "appearance")
+    }
     switch defaults.string(forKey: "appearance") {
     case "light": NSApp.appearance = NSAppearance(named: .aqua)
-    case "dark", "graphite", "matteOrange": NSApp.appearance = NSAppearance(named: .darkAqua)
+    case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
     default: NSApp.appearance = nil
     }
     applyGraphiteChrome()
