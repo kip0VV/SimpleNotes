@@ -1,7 +1,18 @@
 import Cocoa
 import UniformTypeIdentifiers
 
-final class NotesSettingsController: NSWindowController, NSWindowDelegate {
+final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTabViewDelegate {
+  private let navigation = NSStackView()
+  @objc private func chooseSection(_ sender: NSButton) {
+    workspaceTabs?.selectTabViewItem(at: sender.tag)
+  }
+  func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+    for case let button as ModernButton in navigation.arrangedSubviews {
+      button.state = button.title == tabViewItem?.label ? .on : .off
+      button.contentTintColor = button.title == tabViewItem?.label ? ModernPalette.accent : .secondaryLabelColor
+      button.needsDisplay = true
+    }
+  }
   unowned let app: NotesApp
   let widgetEnabled = NSButton(checkboxWithTitle: "Показывать полотно в виджете macOS", target: nil, action: nil)
   let calendarIntegration = NSButton(checkboxWithTitle: "Разрешить интеграцию с Календарём", target: nil, action: nil)
@@ -10,12 +21,63 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate {
   var calendarAccessError = ""
   var workspaceTabs: NSTabView?
   let theme = NSPopUpButton()
+  private var previews: [NSButton] = []
+  @objc private func pickTheme(_ sender: NSButton) {
+    theme.selectItem(at: sender.tag)
+    changeTheme()
+    refresh()
+  }
+  private func themePreview(_ index: Int) -> NSButton {
+    let button = NSButton(title: ["Система", "Светлая", "Тёмная", "Графит", "Тёплая"][index], target: self, action: #selector(pickTheme(_:)))
+    button.tag = index
+    button.toolTip = theme.itemTitle(at: index)
+    button.isBordered = false
+    button.imagePosition = .imageAbove
+    button.font = .systemFont(ofSize: 11, weight: .medium)
+    button.wantsLayer = true
+    button.layer?.cornerRadius = 10
+    button.layer?.borderWidth = 1.5
+    button.image = NSImage(size: NSSize(width: 92, height: 52), flipped: true) { rect in
+      let bg: [NSColor] = [.windowBackgroundColor, .white, ModernPalette.color("#17161D"), ModernPalette.color("#26262A"), ModernPalette.color("#302720")]
+      let accent = index == 4 ? NSColor.systemOrange : ModernPalette.color("#9985D1")
+      bg[index].setFill()
+      NSBezierPath(roundedRect: rect.insetBy(dx: 2, dy: 3), xRadius: 5, yRadius: 5).fill()
+      accent.withAlphaComponent(0.2).setFill()
+      NSBezierPath(roundedRect: NSRect(x: 6, y: 7, width: 22, height: 38), xRadius: 3, yRadius: 3).fill()
+      for (line, length) in [39, 49, 30].enumerated() {
+        accent.withAlphaComponent(line == 0 ? 1 : 0.55).setFill()
+        NSRect(x: 34, y: 12 + line * 7, width: length, height: 3).fill()
+      }
+      return true
+    }
+    button.widthAnchor.constraint(equalToConstant: 104).isActive = true
+    button.heightAnchor.constraint(equalToConstant: 82).isActive = true
+    return button
+  }
   let pdfNotes = NSPopUpButton()
   let pdfExport = ModernButton(title: "Экспортировать PDF…", target: nil, action: nil)
   let pdfStatus = NSTextField(wrappingLabelWithString: "")
   let pdfExporter = NotePDFExporter()
   var pdfSelection = PDFNoteSelection(notes: [], preferred: nil)
   var exportingPDF = false
+  private var switches: [NSSwitch] = []
+  private var preferences: [NSButton] { [dates, hide, reverse, disableSwipe, notifications, hideReminderPanel] }
+  private func preferenceRow(_ option: NSButton) -> NSView {
+    let toggle = NSSwitch()
+    toggle.tag = preferences.firstIndex(of: option)!
+    toggle.setAccessibilityLabel(option.title)
+    toggle.controlSize = .small
+    toggle.target = self
+    toggle.action = #selector(changePreference(_:))
+    switches.append(toggle)
+    let row = NSStackView(views: [NSTextField(labelWithString: option.title), NSView(), toggle])
+    return row
+  }
+  @objc private func changePreference(_ sender: NSSwitch) {
+    let option = preferences[sender.tag]
+    option.state = sender.state
+    toggle(option)
+  }
   let dates = NSButton(checkboxWithTitle: "Показывать дату заметки", target: nil, action: nil)
   let hide = NSButton(
     checkboxWithTitle: "Скрывать меню при уходе курсора", target: nil, action: nil)
@@ -31,9 +93,9 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate {
   init(app: NotesApp) {
     self.app = app
     let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 700, height: 650),
+      contentRect: NSRect(x: 0, y: 0, width: 900, height: 650),
       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-    window.minSize = NSSize(width: 650, height: 560)
+    window.minSize = NSSize(width: 820, height: 560)
     window.title = "Настройки SimpleNotes"
     window.isReleasedWhenClosed = false
     super.init(window: window)
@@ -47,9 +109,21 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate {
     contentView.layer?.backgroundColor = ModernPalette.surface.cgColor
     window.backgroundColor = ModernPalette.surface
     window.contentView = contentView
+    tabs.tabViewType = .noTabsNoBorder
+    tabs.delegate = self
+    navigation.orientation = .vertical
+    navigation.spacing = 6
+    navigation.translatesAutoresizingMaskIntoConstraints = false
+    contentView.addSubview(navigation)
+    tabs.wantsLayer = true
+    tabs.layer?.cornerRadius = 16
+    tabs.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.04).cgColor
     contentView.addSubview(tabs)
     NSLayoutConstraint.activate([
-      tabs.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+      navigation.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
+      navigation.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 28),
+      navigation.widthAnchor.constraint(equalToConstant: 178),
+      tabs.leadingAnchor.constraint(equalTo: navigation.trailingAnchor, constant: 12),
       tabs.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
       tabs.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 16),
       tabs.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -16),
@@ -77,15 +151,26 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate {
         stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -20),
       ])
       item.view = scroll
+      let section = ModernButton(title: title, target: self, action: #selector(chooseSection(_:)))
+      section.tag = tabs.numberOfTabViewItems
+      section.role = .plain
+      section.alignment = .left
+      let symbols = ["paintpalette", "sidebar.left", "bell", "folder", "calendar", "rectangle.grid.2x2", "doc", "keyboard", "macwindow"]
+      section.image = NSImage(systemSymbolName: symbols[section.tag], accessibilityDescription: nil)
+      section.imagePosition = .imageLeading
+      navigation.addArrangedSubview(section)
+      section.widthAnchor.constraint(equalTo: navigation.widthAnchor).isActive = true
+      section.heightAnchor.constraint(equalToConstant: 34).isActive = true
       tabs.addTabViewItem(item)
+      if title != "Панели" && title != "Экспорт PDF" {
+        let heading = NSTextField(labelWithString: title)
+        heading.font = .systemFont(ofSize: 20, weight: .semibold)
+        stack.addArrangedSubview(heading)
+        stack.setCustomSpacing(22, after: heading)
+      }
       return stack
     }
-    let stack = tab("Основные")
-    func heading(_ title: String) {
-      let label = NSTextField(labelWithString: title)
-      label.font = .boldSystemFont(ofSize: 14)
-      stack.addArrangedSubview(label)
-    }
+    var stack = tab("Оформление")
     func row(_ views: NSView...) {
       let row = NSStackView(views: views)
       row.spacing = 12
@@ -95,42 +180,47 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate {
     func button(_ title: String, _ action: Selector) -> NSButton {
       ModernButton(title: title, target: self, action: action)
     }
-    func divider() {
-      let line = NSBox()
-      line.boxType = .separator
-      stack.addArrangedSubview(line)
-      line.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    }
-    heading("Оформление")
     theme.addItems(withTitles: ["Системная", "Светлая", "Тёмная", "Графит · лавандовый акцент", "Матовый оранжевый"])
     theme.target = self
     theme.action = #selector(changeTheme)
-    row(NSTextField(labelWithString: "Тема приложения"), theme)
+    previews = (0..<theme.numberOfItems).map(themePreview)
+    let choices = NSStackView(views: previews)
+    choices.spacing = 7
+    stack.addArrangedSubview(choices)
     row(button("Шрифт…", #selector(chooseFont)), button("Загрузить стиль…", #selector(importStyle)),
       button("Сбросить стиль", #selector(resetStyle)))
-    let styleHint = NSTextField(wrappingLabelWithString: "Шрифт и стиль применяются ко всему тексту заметок. Свой стиль — файл JSON; формат описан в README.")
+    let styleHint = NSTextField(wrappingLabelWithString: "Шрифт и стиль применяются ко всем заметкам. Можно загрузить свой стиль в формате JSON.")
     styleHint.textColor = .secondaryLabelColor
     stack.addArrangedSubview(styleHint)
     styleHint.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    stack.addArrangedSubview(dates)
-    divider()
-    heading("Боковое меню")
-    stack.addArrangedSubview(hide)
-    stack.addArrangedSubview(reverse)
-    stack.addArrangedSubview(disableSwipe)
+    let datesRow = preferenceRow(dates)
+    stack.addArrangedSubview(datesRow)
+    datesRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    stack = tab("Боковое меню")
+    let hideRow = preferenceRow(hide)
+    stack.addArrangedSubview(hideRow)
+    hideRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    let reverseRow = preferenceRow(reverse)
+    stack.addArrangedSubview(reverseRow)
+    reverseRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    let disableSwipeRow = preferenceRow(disableSwipe)
+    stack.addArrangedSubview(disableSwipeRow)
+    disableSwipeRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     let hint = NSTextField(labelWithString: "Два пальца влево — открыть, вправо — скрыть.")
     hint.textColor = .secondaryLabelColor
     stack.addArrangedSubview(hint)
-    divider()
-    heading("Напоминания")
-    stack.addArrangedSubview(notifications)
-    stack.addArrangedSubview(hideReminderPanel)
+    stack = tab("Напоминания")
+    let notificationsRow = preferenceRow(notifications)
+    stack.addArrangedSubview(notificationsRow)
+    notificationsRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    let hideReminderPanelRow = preferenceRow(hideReminderPanel)
+    stack.addArrangedSubview(hideReminderPanelRow)
+    hideReminderPanelRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     let remindersHint = NSTextField(wrappingLabelWithString: "Потяни верхнюю границу блока вверх, чтобы видеть больше записей. Уменьшение до минимума скрывает блок.")
     remindersHint.textColor = .secondaryLabelColor
     stack.addArrangedSubview(remindersHint)
     remindersHint.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    divider()
-    heading("Папка заметок")
+    stack = tab("Папка заметок")
     folder.isSelectable = true
     folder.font = .systemFont(ofSize: 12)
     folder.textColor = .secondaryLabelColor
@@ -168,7 +258,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate {
     widgetEnabled.target = self; widgetEnabled.action = #selector(toggleWidget)
     widget.addArrangedSubview(widgetEnabled)
     let widgetHint = NSTextField(wrappingLabelWithString: WidgetBoardBridge.available
-      ? "После включения добавь «Полотно дат» через системное «Изменить виджеты». Размер карточек на полотне задаёт их приоритет."
+      ? "В меню «Изменить виджеты» выбери «Список по датам» или «Полотно дат». Цвет карточки показывает приоритет."
       : "Подготовлен настоящий модуль WidgetKit. Он пока не установлен: для сборки расширения и App Group нужен Xcode. Закреплённое окно полотна остаётся отдельной возможностью и не заменяет системный виджет.")
     widgetHint.textColor = .secondaryLabelColor; widget.addArrangedSubview(widgetHint)
     widgetHint.widthAnchor.constraint(equalTo: widget.widthAnchor).isActive = true
@@ -253,6 +343,10 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate {
     theme.selectItem(
       at: ["system", "light", "dark", "graphite", "matteOrange"].firstIndex(
         of: app.defaults.string(forKey: "appearance") ?? "system") ?? 0)
+    for button in previews {
+      button.layer?.borderColor = (button.tag == theme.indexOfSelectedItem ? ModernPalette.accent : ModernPalette.line).cgColor
+    }
+    window?.contentView?.layer?.backgroundColor = ModernPalette.surface.cgColor
     dates.state = app.showDates ? .on : .off
     hide.state = app.autoHide.state
     reverse.state = app.defaults.bool(forKey: "reverseSidebarSwipe") ? .on : .off
@@ -260,6 +354,10 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate {
     reverse.isEnabled = disableSwipe.state == .off
     notifications.state = app.notificationsEnabled ? .on : .off
     hideReminderPanel.state = app.reminderSidebarHidden ? .on : .off
+    for control in switches {
+      control.state = preferences[control.tag].state
+      control.isEnabled = preferences[control.tag].isEnabled
+    }
     shortcut.stringValue =
       (app.defaults.string(forKey: "quickNoteLabel") ?? "Не назначено")
     folder.stringValue = app.root.path

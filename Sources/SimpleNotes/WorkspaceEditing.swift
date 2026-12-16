@@ -54,38 +54,43 @@ final class WorkspaceNoteTabs: NSView {
 /// A fixed overlay: selection controls never change text or panel geometry.
 final class ContextFormatBar: NSView {
   unowned let app: NotesApp
-  let mode = NSSegmentedControl(labels: ["Слово", "Фон"], trackingMode: .selectOne, target: nil, action: nil)
   let heading = NSPopUpButton()
   private var activeRange = NSRange(location: 0, length: 0)
-  private var forced = false
-  private let swatches = NSStackView()
+  private var dismissed: NSRange?
   init(app: NotesApp) {
     self.app = app; super.init(frame: .zero)
     wantsLayer = true; layer?.cornerRadius = 12; layer?.borderWidth = 0.5
-    mode.selectedSegment = 0
     heading.addItems(withTitles: ["Текст", "H1", "H2", "H3", "H4", "H5", "H6"])
     heading.target = self; heading.action = #selector(changeHeading)
     heading.toolTip = "Чем больше # перед строкой, тем меньше заголовок."
     let colors: [(String, String)] = [("orange", "#DC9A64"), ("blue", "#75ACDD"), ("green", "#91B98C"), ("yellow", "#D3BD66"), ("pink", "#D28EA8"), ("purple", "#A18AD8")]
-    for (index, color) in colors.enumerated() {
-      let button = NSButton(title: "●", target: self, action: #selector(apply(_:)))
-      button.tag = index; button.isBordered = false; button.font = .systemFont(ofSize: 20)
-      button.contentTintColor = EditorStyle.color(color.1); button.toolTip = color.0
-      button.widthAnchor.constraint(equalToConstant: 22).isActive = true
-      swatches.addArrangedSubview(button)
+    let palette = NSPopUpButton(frame: .zero, pullsDown: true)
+    palette.addItem(withTitle: "Цвет")
+    let names = ["Оранжевый", "Синий", "Зелёный", "Жёлтый", "Розовый", "Фиолетовый"]
+    for (group, title) in ["Текст", "Фон"].enumerated() {
+      let menu = NSMenu(title: title)
+      palette.menu?.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = menu
+      for (index, color) in colors.enumerated() {
+        let item = menu.addItem(withTitle: names[index], action: #selector(apply(_:)), keyEquivalent: "")
+        item.target = self; item.tag = group * colors.count + index
+        item.image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+          (EditorStyle.color(color.1) ?? .gray).setFill()
+          NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2)).fill()
+          return true
+        }
+      }
     }
-    swatches.spacing = 0
-    let clear = ModernButton(title: "Сброс", target: self, action: #selector(clearColor)); clear.role = .plain
+    palette.menu?.addItem(.separator())
+    palette.menu?.addItem(withTitle: "Сбросить цвет", action: #selector(clearColor), keyEquivalent: "").target = self
     let close = ModernButton(title: "×", target: self, action: #selector(hideBar)); close.role = .plain
-    let row = NSStackView(views: [heading, mode, swatches, clear, close]); row.spacing = 7
+    let row = NSStackView(views: [heading, palette, close]); row.spacing = 7
     row.translatesAutoresizingMaskIntoConstraints = false; addSubview(row)
     NSLayoutConstraint.activate([row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
       row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), row.centerYAnchor.constraint(equalTo: centerYAnchor)])
     isHidden = true
   }
   required init?(coder: NSCoder) { fatalError() }
-  func reveal() { forced = true; update() }
-  @objc private func hideBar() { forced = false; isHidden = true }
+  @objc private func hideBar() { dismissed = app.editor.selectedRange(); isHidden = true }
   func update() {
     guard !app.quickMode, app.mode.selectedSegment == 0 else { isHidden = true; return }
     let text = app.editor.string as NSString, selected = app.editor.selectedRange()
@@ -97,19 +102,19 @@ final class ContextFormatBar: NSView {
     }
     if let match = colored {
       activeRange = selected.length == 0 ? match.range(at: 1) : selected
-      let style = text.substring(with: match.range(at: 2)); mode.selectedSegment = (style.hasPrefix("bg-") || ["definition", "important"].contains(style)) ? 1 : 0
     }
     let line = text.substring(with: text.lineRange(for: NSRange(location: selected.location, length: 0)))
     let hashes = line.prefix { $0 == "#" }.count
     heading.selectItem(at: min(6, hashes))
-    isHidden = !(forced || selected.length > 0 || colored != nil || (hashes > 0 && hashes <= 6))
+    if dismissed != selected { dismissed = nil }
+    isHidden = dismissed != nil || !(selected.length > 0 || colored != nil || (hashes > 0 && hashes <= 6))
     layer?.backgroundColor = ModernPalette.surface.cgColor
     layer?.borderColor = ModernPalette.line.cgColor
   }
-  @objc private func apply(_ sender: NSButton) {
+  @objc private func apply(_ sender: NSMenuItem) {
     let colors = ["orange", "blue", "green", "yellow", "pink", "purple"]
     guard activeRange.length > 0 else { app.status.stringValue = "Выдели слово для выбора цвета"; return }
-    app.applyNoteColor((mode.selectedSegment == 0 ? "text-" : "bg-") + colors[sender.tag], range: activeRange)
+    app.applyNoteColor((sender.tag < colors.count ? "text-" : "bg-") + colors[sender.tag % colors.count], range: activeRange)
     update()
   }
   @objc private func clearColor() { if activeRange.length > 0 { app.applyNoteColor("clear", range: activeRange) }; update() }

@@ -182,8 +182,8 @@ extension NotesApp {
     editor.textContainerInset = NSSize(width: 12, height: 12)
     window.minSize = NSSize(width: 850, height: 500)
     window.title = "SimpleNotes"
-    floatingWorkspace?.layout()
     window.setFrame(regularFrame, display: true)
+    floatingWorkspace?.layout()
     window.setFrameAutosaveName("NotesWindowLayout")
     setMenuVisible(!defaults.bool(forKey: "sidebarHidden"))
     changeMode()

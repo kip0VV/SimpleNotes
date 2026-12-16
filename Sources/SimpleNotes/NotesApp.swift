@@ -1208,7 +1208,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     let refresh = refreshButton
     refresh.target = self
     refresh.action = #selector(refreshLibrary)
-    refresh.toolTip = "Перечитать папки и заметки с диска · ⌘R"
+    refresh.toolTip = "Перечитать папки и заметки с диска"
     mode.toolTip = "Рендер — отображение Markdown и формул LaTeX"
     groupingButton.target = self
     groupingButton.action = #selector(groupNotesByMeaning)
@@ -1328,7 +1328,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         formatter.dateFormat = "HH:mm:ss"
         let time = formatter.string(from: Date())
         self.refreshButton.title = "✓ Обновлено"
-        self.refreshButton.toolTip = "Папки и заметки перечитаны с диска в \(time) · ⌘R — обновить снова"
+        self.refreshButton.toolTip = "Папки и заметки перечитаны с диска в \(time)"
         if self.searchQuery.isEmpty { self.searchStatus.stringValue = "Обновлено в \(time)" }
       } else {
         self.refreshButton.title = "Повторить обновление"

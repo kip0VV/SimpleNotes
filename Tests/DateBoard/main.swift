@@ -101,6 +101,8 @@ if let large = board.canvas.subviews.first as? DateBoardCardView {
   check(board.cards[0].displayScale == 0.75, "Resize callback persists smaller priority")
 }
 if let free = board.canvas.subviews.first as? DateBoardCardView {
+  free.onPriority?(3); board.reloadLibrary()
+  check(board.cards[0].priority == 3, "Color priority survives reload")
   free.onGeometry?(NSRect(x: 85, y: 98, width: 170, height: 125))
   free.onFont?(24)
   board.reloadLibrary()

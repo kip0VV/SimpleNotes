@@ -9,6 +9,12 @@ struct DateBoardCard: Codable, Equatable {
   var x: Double
   var y: Double
   var completed = false
+  var priority: Int? = nil
+  static let colors: [NSColor] = [.systemGray, .systemBlue, .systemOrange, .systemRed]
+  var priorityColor: NSColor {
+    guard let priority, Self.colors.indices.contains(priority), priority > 0 else { return ModernPalette.accent }
+    return Self.colors[priority]
+  }
   var scale: Double? = nil
   var width: Double? = nil
   var height: Double? = nil
@@ -121,6 +127,7 @@ final class DateBoardCardView: NSView {
   private let accent = NSView()
   private var noteButton: NSButton?
   var onEdit: (() -> Void)?
+  var onPriority: ((Int) -> Void)?
   var onComplete: (() -> Void)?
   var onDelete: (() -> Void)?
   var onOpen: (() -> Void)?
@@ -137,7 +144,7 @@ final class DateBoardCardView: NSView {
     layer?.borderColor = ModernPalette.line.cgColor; layer?.borderWidth = 1
     layer?.cornerRadius = 12; layer?.masksToBounds = true
     accent.wantsLayer = true
-    accent.layer?.backgroundColor = (card.completed ? NSColor.systemGray : ModernPalette.accent).cgColor
+    accent.layer?.backgroundColor = (card.completed ? NSColor.systemGray : card.priorityColor).cgColor
     let formatter = DateFormatter(); formatter.locale = Locale(identifier: "ru_RU"); formatter.dateFormat = "d MMMM"
     day.stringValue = formatter.string(from: card.date)
     day.font = .systemFont(ofSize: 17, weight: .semibold); day.textColor = ModernPalette.text
@@ -163,6 +170,18 @@ final class DateBoardCardView: NSView {
     func item(_ title: String, _ action: Selector) { let entry = NSMenuItem(title: title, action: action, keyEquivalent: ""); entry.target = self; menu.addItem(entry) }
     item(card.completed ? "Вернуть в дела" : "Готово", #selector(toggleComplete))
     item("Изменить…", #selector(editCard)); menu.addItem(.separator())
+    let priorities = NSMenu()
+    menu.addItem(withTitle: "Приоритет", action: nil, keyEquivalent: "").submenu = priorities
+    for (index, name) in ["Без приоритета", "Низкий", "Средний", "Высокий"].enumerated() {
+      let option = priorities.addItem(withTitle: name, action: #selector(setPriority(_:)), keyEquivalent: "")
+      option.tag = index; option.target = self
+      option.state = (card.priority ?? 0) == index ? .on : .off
+      option.image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+        DateBoardCard.colors[index].setFill()
+        NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2)).fill()
+        return true
+      }
+    }
     item("Шрифт…", #selector(chooseFont)); menu.addItem(.separator())
     item("Удалить", #selector(deleteCard)); self.menu = menu
     layoutContent()
@@ -231,6 +250,7 @@ final class DateBoardCardView: NSView {
       if response == .alertFirstButtonReturn, let value = Double(input.stringValue.replacingOccurrences(of: ",", with: ".")), value.isFinite { self?.onFont?(min(48, max(10, value))) }
     }
   }
+  @objc private func setPriority(_ sender: NSMenuItem) { onPriority?(sender.tag) }
   @objc private func editCard() { onEdit?() }
   @objc private func toggleComplete() { onComplete?() }
   @objc private func deleteCard() { onDelete?() }
@@ -454,6 +474,12 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
       view.onEdit = { [weak self] in self?.edit(card) }
       view.onDelete = { [weak self] in self?.delete(card.id) }
       view.onOpen = { [weak self] in self?.openNote(card) }
+      view.onPriority = { [weak self] value in
+        guard let self, let i = self.cards.firstIndex(where: { $0.id == card.id }) else { return }
+        var updated = self.cards
+        updated[i].priority = value == 0 ? nil : value
+        self.performSave(updated)
+      }
       view.onComplete = { [weak self] in
         guard let self = self else { return }; var updated = self.cards
         guard let i = updated.firstIndex(where: { $0.id == card.id }) else { return }

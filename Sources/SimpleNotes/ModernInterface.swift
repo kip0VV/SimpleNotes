@@ -50,7 +50,7 @@ final class ModernButton: NSButton {
     let iconWidth: CGFloat = image == nil ? 0 : 16
     let gap: CGFloat = iconWidth > 0 && !displayTitle.isEmpty ? 8 : 0
     let total = textSize.width + iconWidth + gap
-    var x = max(6, (bounds.width - total) / 2)
+    var x = alignment == .left ? 12 : max(6, (bounds.width - total) / 2)
     if let image = image {
       let iconRect = NSRect(x: x, y: (bounds.height - 16) / 2, width: 16, height: 16)
       let tinted = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in

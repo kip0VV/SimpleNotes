@@ -231,14 +231,13 @@ final class WorkspaceInspectorDocument: NSView {
 
 final class WorkspaceTextPanel: NSWindowController {
   unowned let app: NotesApp
-  let outline: Bool
   let stack = NSStackView()
   private var lastSource = ""
-  init(app: NotesApp, outline: Bool) {
-    self.app = app; self.outline = outline
+  init(app: NotesApp) {
+    self.app = app
     let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 330, height: 440),
       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-    panel.title = outline ? "Оглавление" : "Сведения о заметке"
+    panel.title = "Сведения и оглавление"
     panel.minSize = NSSize(width: 260, height: 240)
     panel.hidesOnDeactivate = false; panel.isReleasedWhenClosed = false
     super.init(window: panel)
@@ -255,7 +254,7 @@ final class WorkspaceTextPanel: NSWindowController {
       stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 8),
       stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -12),
     ])
-    panel.center(); panel.setFrameAutosaveName(outline ? "Workspace.Outline" : "Workspace.Info")
+    panel.center(); panel.setFrameAutosaveName("Workspace.Info")
   }
   required init?(coder: NSCoder) { fatalError() }
   override func close() {
@@ -263,7 +262,7 @@ final class WorkspaceTextPanel: NSWindowController {
     super.close()
   }
   func refresh() {
-    let source = app.editor.string + app.titleField.stringValue + (app.currentURL?.path ?? "")
+    let source = app.editor.string + app.titleField.stringValue + (app.currentURL?.path ?? "") + String(app.dirty)
     guard source != lastSource || stack.arrangedSubviews.isEmpty else { return }
     lastSource = source
     stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
@@ -275,7 +274,8 @@ final class WorkspaceTextPanel: NSWindowController {
       view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
     label(app.titleField.stringValue.isEmpty ? "Новая заметка" : app.titleField.stringValue, heading: true)
-    if outline {
+    do {
+      label("Оглавление", heading: true)
       var location = 0, count = 0, fenced = false
       for line in app.editor.string.components(separatedBy: "\n") {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -292,7 +292,9 @@ final class WorkspaceTextPanel: NSWindowController {
         location += (line as NSString).length + 1
       }
       if count == 0 { label("Добавь заголовки Markdown (#, ##, ###), и они появятся здесь.") }
-    } else {
+    }
+    do {
+      label("Сведения", heading: true)
       label("Папка\n" + (app.selectedTopicPath.isEmpty ? "Без папки" : app.selectedTopicPath))
       label("Файл\n" + (app.currentURL?.lastPathComponent ?? "Ещё не сохранён"))
       label("Слов: \(app.editor.string.split(whereSeparator: \.isWhitespace).count)\nСимволов: \(app.editor.string.count)")
@@ -348,13 +350,10 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     }
   }
   var info: WorkspaceTextPanel?
-  var outline: WorkspaceTextPanel?
-  var formattingWindow: NSWindowController? // Compatibility; formatting now lives inside toolsPanel.
   var toolsPanel: WorkspacePanelView!
   let toolsTabs = NSTabView()
   private let toolSwitches = NSStackView()
   var toolItems: [String: NSTabViewItem] = [:]
-  private var toolViews: [String: NSView] = [:]
   var libraryActionsMenu: NSMenu?
   var refreshWheel: ModernButton?
   var refreshStatus: NSTextField?
@@ -363,7 +362,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   private var toolsBeforeQuick = false
   private var hasToolsLayout = false
   private var actionsPopover: WorkspaceActionsPopover?
-  var settingsChecks: [String: NSButton] = [:]
+  var settingsChecks: [String: NSSwitch] = [:]
   var compact: Bool { !app.defaults.bool(forKey: "workspaceFullTools") }
   var locked: Bool { app.defaults.bool(forKey: "workspaceLocked") }
   var snap: Bool { app.defaults.object(forKey: "workspaceSnap") as? Bool ?? true }
@@ -420,6 +419,15 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       }
       return event
     }
+    let accessory = NSTitlebarAccessoryViewController()
+    accessory.layoutAttribute = .right
+    let gear = NSButton(image: NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Настройки")!, target: app, action: #selector(NotesApp.showSettings))
+    gear.frame = NSRect(x: 0, y: 0, width: 36, height: 26)
+    gear.isBordered = false
+    gear.toolTip = "Настройки"
+    gear.contentTintColor = .secondaryLabelColor
+    accessory.view = gear
+    app.window.addTitlebarAccessoryViewController(accessory)
     workspace.installToolsPanel()
     workspace.configureControls()
     workspace.captureCompactConstraints()
@@ -429,7 +437,6 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     workspace.timer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak workspace] _ in
       guard let workspace = workspace else { return }
       if workspace.isVisible("info") { workspace.info?.refresh() }
-      if workspace.isVisible("outline") { workspace.outline?.refresh() }
       workspace.refreshControls()
     }
     return workspace
@@ -456,64 +463,27 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   @objc private func hideTools() { toolsPanel.isHidden = true; refreshControls() }
   private func rebuildToolSwitches() {
     toolSwitches.arrangedSubviews.forEach { toolSwitches.removeArrangedSubview($0); $0.removeFromSuperview() }
-    for id in ["info", "outline", "format"] {
-      let item = toolItems[id]
-      if id == "info" && item == nil { continue }
-      let button = ModernButton(title: item?.label ?? (id == "outline" ? "Оглавление" : "Форматирование"), target: self, action: #selector(selectTool(_:)))
-      button.role = item != nil && toolsTabs.selectedTabViewItem === item ? .secondary : .plain
-      button.identifier = NSUserInterfaceItemIdentifier(id)
-      button.font = .systemFont(ofSize: 11)
-      toolSwitches.addArrangedSubview(button)
-    }
-  }
-  @objc private func selectTool(_ sender: NSButton) {
-    guard let id = sender.identifier?.rawValue else { return }
-    showTool(id, visible: true)
+    toolSwitches.addArrangedSubview(NSTextField(labelWithString: "Сведения и оглавление"))
   }
   private func showTool(_ id: String, visible: Bool) {
-    if !visible {
-      if let item = toolItems.removeValue(forKey: id) { toolsTabs.removeTabViewItem(item) }
-      toolsPanel.isHidden = toolsTabs.numberOfTabViewItems == 0
+    if !visible { hideTools(); return }
+    if info == nil {
+      let controller = WorkspaceTextPanel(app: app)
+      info = controller
+      let item = NSTabViewItem(identifier: "info")
+      let content = controller.window!.contentView!
+      controller.window!.contentView = NSView()
+      item.view = content
+      toolItems["info"] = item
+      toolsTabs.addTabViewItem(item)
       rebuildToolSwitches()
-      return
     }
-    if toolItems[id] == nil {
-      let item = NSTabViewItem(identifier: id)
-      item.label = id == "info" ? "Сведения" : id == "outline" ? "Оглавление" : "Форматирование"
-      if id == "format" {
-        let content = NSView(); let bar = app.makeFormattingBar(); bar.translatesAutoresizingMaskIntoConstraints = false
-        for view in bar.arrangedSubviews {
-          if let popup = view as? NSPopUpButton, popup.title == "Раскрасить" {
-            bar.removeArrangedSubview(popup); popup.removeFromSuperview()
-          }
-        }
-        let color = ModernButton(title: "Цвет", target: self, action: #selector(showColorTools))
-        color.role = .plain; bar.addArrangedSubview(color)
-        content.addSubview(bar)
-        NSLayoutConstraint.activate([bar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-          bar.topAnchor.constraint(equalTo: content.topAnchor, constant: 24)])
-        item.view = content
-      } else {
-        if id == "info", info == nil { info = WorkspaceTextPanel(app: app, outline: false) }
-        if id == "outline", outline == nil { outline = WorkspaceTextPanel(app: app, outline: true) }
-        let controller = id == "info" ? info! : outline!
-        controller.refresh()
-        if let content = toolViews[id] { item.view = content }
-        else {
-          let content = controller.window!.contentView!
-          controller.window!.contentView = NSView()
-          toolViews[id] = content; item.view = content
-        }
-      }
-      toolItems[id] = item; toolsTabs.addTabViewItem(item)
-    }
-    toolsTabs.selectTabViewItem(toolItems[id]!)
-    rebuildToolSwitches()
+    info?.refresh()
     toolsPanel.isHidden = false
     if !hasToolsLayout, let editor = frames["editor"] {
       let width = min(660, max(420, editor.width - 32))
       frames["tools"] = WorkspacePanelFrame(x: editor.x + max(16, editor.width - width - 16),
-        y: editor.y + 64, width: width, height: id == "format" && toolItems.count == 1 ? 150 : 340)
+        y: editor.y + 64, width: width, height: 340)
       hasToolsLayout = true
     }
     host.addSubview(toolsPanel, positioned: .above, relativeTo: nil)
@@ -598,13 +568,20 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       item.target = self; item.tag = tag; format.menu?.addItem(item)
     }
     addFormat("Жирный", 1); addFormat("Курсив", 2)
-    addFormat("Заголовок", 101)
+    let headings = NSMenu()
+    format.menu?.addItem(withTitle: "Заголовок", action: nil, keyEquivalent: "").submenu = headings
+    for level in 1...3 {
+      let item = headings.addItem(withTitle: "Заголовок " + String(level), action: #selector(formatAction(_:)), keyEquivalent: "")
+      item.target = self; item.tag = 100 + level
+    }
     format.menu?.addItem(.separator())
     for (title, tag) in [("Список", 3), ("Нумерованный список", 4), ("Задачи", 5), ("Цитата", 6), ("Код", 7), ("Ссылка…", 8)] { addFormat(title, tag) }
-    let color = NSMenuItem(title: "Цвет…", action: #selector(showColorTools), keyEquivalent: "")
-    color.target = self; format.menu?.addItem(color)
-    format.menu?.addItem(.separator())
-    format.menu?.addItem(menuItem("Панель форматирования", "format"))
+    if let picker = app.makeColorControls().first as? NSPopUpButton,
+       let menu = picker.menu?.copy() as? NSMenu {
+      menu.removeItem(at: 0)
+      format.menu?.addItem(withTitle: "Цвет и стиль", action: nil, keyEquivalent: "").submenu = menu
+    }
+
     more.addItem(withTitle: "Действия"); more.isBordered = false
     more.setAccessibilityLabel("Действия с заметкой")
     func add(_ title: String, _ action: Selector) {
@@ -614,8 +591,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     add("Чтение на всё окно", #selector(NotesApp.toggleReadingFocus))
     add("На полотно дат…", #selector(NotesApp.addCurrentNoteToDateBoard))
     add("В календарь…", #selector(NotesApp.editCurrentNoteCalendar))
-    more.menu?.addItem(menuItem("Сведения о заметке", "info"))
-    more.menu?.addItem(menuItem("Оглавление", "outline"))
+    more.menu?.addItem(menuItem("Сведения и оглавление", "info"))
+
     more.menu?.addItem(.separator())
     add("История изменений…", #selector(NotesApp.showNoteHistory))
     add("Экспорт PDF…", #selector(NotesApp.showPDFSettings))
@@ -634,17 +611,27 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
 
     sideMore.setAccessibilityLabel("Действия библиотеки")
     let wheel = ModernButton(image: NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Обновить список")!, target: app, action: #selector(NotesApp.refreshLibrary))
-    wheel.role = .plain; wheel.wantsLayer = true; wheel.toolTip = "Обновить список · ⌘R"
+    wheel.role = .plain; wheel.wantsLayer = true; wheel.toolTip = "Обновить список"
     wheel.widthAnchor.constraint(equalToConstant: 24).isActive = true
     refreshWheel = wheel; wheel.translatesAutoresizingMaskIntoConstraints = false; sidebar.body.addSubview(wheel)
     let libraryActionButton = ModernButton(title: "Действия", target: self, action: #selector(libraryActions(_:)))
     libraryActionButton.role = .plain; libraryActionsMenu = sideMore.menu
     sidebar.controls.addArrangedSubview(libraryActionButton)
-    let label = NSTextField(labelWithString: "⌘R — обновить"); label.font = .systemFont(ofSize: 10); label.textColor = ModernPalette.muted
+    let library = ModernButton(title: "Все заметки", target: app, action: #selector(NotesApp.showNotesLibrary))
+    library.controlSize = .small
+    library.image = NSImage(systemSymbolName: "rectangle.split.3x1", accessibilityDescription: nil)
+    library.imagePosition = .imageLeading
+    library.toolTip = "Открыть библиотеку, недавние заметки и задачи"
+    library.translatesAutoresizingMaskIntoConstraints = false
+    sidebar.body.addSubview(library)
+    library.trailingAnchor.constraint(equalTo: sidebar.body.trailingAnchor, constant: -12).isActive = true
+    library.centerYAnchor.constraint(equalTo: wheel.centerYAnchor).isActive = true
+    let label = NSTextField(labelWithString: ""); label.font = .systemFont(ofSize: 10); label.textColor = ModernPalette.muted
     label.translatesAutoresizingMaskIntoConstraints = false; sidebar.body.addSubview(label)
     NSLayoutConstraint.activate([wheel.leadingAnchor.constraint(equalTo: sidebar.body.leadingAnchor, constant: 20),
       wheel.centerYAnchor.constraint(equalTo: app.refreshButton.centerYAnchor),
       label.leadingAnchor.constraint(equalTo: wheel.trailingAnchor, constant: 8),
+      label.trailingAnchor.constraint(lessThanOrEqualTo: library.leadingAnchor),
       label.centerYAnchor.constraint(equalTo: wheel.centerYAnchor)])
     refreshStatus = label
   }
@@ -676,15 +663,14 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     NSApp.mainMenu?.insertItem(parent, at: max(1, (NSApp.mainMenu?.numberOfItems ?? 1) - 1))
   }
   var panelChoices: [(String, String)] { [("sidebar", "Библиотека в основном окне"), ("editor", "Заметка"),
-    ("info", "Сведения о заметке"), ("outline", "Оглавление"), ("board", "Полотно дат"),
-    ("reminders", "Все напоминания"), ("library", "Большая библиотека"), ("format", "Форматирование"),
+    ("info", "Сведения и оглавление"), ("board", "Полотно дат"),
+    ("reminders", "Все напоминания"), ("library", "Большая библиотека"),
     ("fullTools", "Полная панель редактора")] }
   func isVisible(_ id: String) -> Bool {
     switch id {
     case "sidebar": return app.menuVisible && !sidebar.isHidden
     case "editor": return !main.isHidden
     case "info": return !toolsPanel.isHidden && toolItems["info"] != nil
-    case "outline": return !toolsPanel.isHidden && toolItems["outline"] != nil
     case "board": return app.dateBoardController?.window?.isVisible == true
     case "reminders": return app.remindersController?.window?.isVisible == true
     case "library": return app.libraryController?.window?.isVisible == true
@@ -717,7 +703,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       app.titleHeight.constant = max(ceil((app.titleField.font?.ascender ?? 26) - (app.titleField.font?.descender ?? -7)) + 2, ceil(rect.height) + 2)
     }
     app.refreshButton.isHidden = true
-    refreshStatus?.stringValue = app.manualRefreshStarted != nil ? "Обновление…" : app.refreshButton.title == "✓ Обновлено" ? "Список обновлён" : "⌘R — обновить"
+    refreshStatus?.stringValue = app.manualRefreshStarted != nil ? "Обновление…" : app.refreshButton.title == "✓ Обновлено" ? "Список обновлён" : ""
     refreshWheel?.isEnabled = app.manualRefreshStarted == nil
     if app.manualRefreshStarted != nil {
       if refreshWheel?.layer?.animation(forKey: "refresh") == nil {
@@ -741,7 +727,6 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     actionsPopover = WorkspaceActionsPopover(menu: menu)
     actionsPopover?.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
   }
-  @objc private func showColorTools() { contextFormat?.reveal() }
   @objc private func formatAction(_ sender: NSMenuItem) {
     let control = ModernButton(); control.tag = sender.tag; app.formatText(control)
   }
@@ -760,7 +745,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     case "board": if visible { app.showDateBoard() } else { app.dateBoardController?.close() }
     case "reminders": if visible { app.showAllReminders() } else { app.remindersController?.close() }
     case "library": if visible { app.showNotesLibrary() } else { app.libraryController?.close() }
-    case "format": showTool(id, visible: visible)
+    case "format": if visible { format.performClick(nil) }
     case "fullTools": app.defaults.set(visible, forKey: "workspaceFullTools"); applyCompactChrome()
     case "lock": app.defaults.set(visible, forKey: "workspaceLocked"); applyStyle()
     case "readingFocus": app.toggleReadingFocus()
@@ -776,7 +761,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 14
     let heading = NSTextField(labelWithString: "Панели и рабочее пространство")
     heading.font = .systemFont(ofSize: 18, weight: .semibold); stack.addArrangedSubview(heading)
-    let hint = NSTextField(wrappingLabelWithString: "Панели перемещаются за заголовок и меняют размер за края и углы. Сведения, оглавление и форматирование собраны во внутреннее окно со вкладками. Открытые заметки переключаются вкладками под заголовком панели.")
+    let hint = NSTextField(wrappingLabelWithString: "Панели перемещаются за заголовок и меняют размер за края и углы. Форматирование доступно в меню Aa.")
     hint.textColor = .secondaryLabelColor; stack.addArrangedSubview(hint)
     let presets = NSStackView(); presets.spacing = 8
     for (id, title) in [("calm", "Спокойно"), ("dates", "С датами"), ("reading", "Чтение")] {
@@ -785,16 +770,18 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     }
     stack.addArrangedSubview(presets)
     for (id, title) in panelChoices + [("lock", "Закрепить расположение панелей")] {
-      let check = NSButton(checkboxWithTitle: title, target: self, action: #selector(settingsToggle(_:)))
+      let check = NSSwitch(); check.target = self; check.action = #selector(settingsToggle(_:)); check.controlSize = .small; check.setAccessibilityLabel(title)
       check.identifier = NSUserInterfaceItemIdentifier(id); settingsChecks[id] = check
-      stack.addArrangedSubview(check)
+      let row = NSStackView(views: [NSTextField(labelWithString: title), NSView(), check])
+      stack.addArrangedSubview(row)
+      row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
     let reset = ModernButton(title: "Сбросить расположение", target: self, action: #selector(resetLayout))
     stack.addArrangedSubview(reset)
     refreshControls()
     return stack
   }
-  @objc private func settingsToggle(_ sender: NSButton) {
+  @objc private func settingsToggle(_ sender: NSSwitch) {
     guard let id = sender.identifier?.rawValue else { return }; setVisible(id, sender.state == .on)
   }
   @objc private func presetButton(_ sender: NSButton) { preset(sender.identifier?.rawValue ?? "calm") }
@@ -841,8 +828,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     guard !adjusting, !app.readingFocus.isActive else { return }
     adjusting = true; defer { adjusting = false }
     let quick = app.quickMode
-    if quick && !isQuick { toolsBeforeQuick = !toolsPanel.isHidden; toolsPanel.isHidden = true }
-    if !quick && isQuick { toolsPanel.isHidden = !toolsBeforeQuick }
+    if quick && !isQuick { main.isHidden = false; toolsBeforeQuick = !toolsPanel.isHidden; toolsPanel.isHidden = true }
+    if !quick && isQuick { main.isHidden = app.defaults.bool(forKey: "workspaceEditorHidden"); toolsPanel.isHidden = !toolsBeforeQuick }
     isQuick = quick
     if quick { restoreEditorLayout(activateLegacy: false) }
     main.header.isHidden = quick; main.grip.isHidden = quick
@@ -861,7 +848,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
         f.height = max(minH, min(f.height, max(minH, host.bounds.height - 32)))
         f.x = max(16, min(f.x, max(16, host.bounds.width - f.width - 16)))
         f.y = max(16, min(f.y, max(16, host.bounds.height - f.height - 16)))
-        frames[id] = f; applyFrame(f, to: panel)
+        applyFrame(f, to: panel)
       }
       main.layer?.cornerRadius = 24
       applyCompactChrome()
@@ -941,7 +928,6 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     }
     read.contentTintColor = ModernPalette.muted
     info?.window?.backgroundColor = ModernPalette.surface
-    outline?.window?.backgroundColor = ModernPalette.surface
   }
   private func restoreEditorLayout(activateLegacy: Bool = true) {
     NSLayoutConstraint.deactivate(compactEditorLayout)
@@ -978,8 +964,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     sidebarLabelTop?.constant = compact ? 4 : 26
     app.mode.isHidden = compact
     if let bar = app.workspaceFormattingBar {
-      bar.isHidden = compact
-      app.workspaceFormattingHeight?.constant = compact ? 0 : 28
+      bar.isHidden = true
+      app.workspaceFormattingHeight?.constant = 0
     }
     if compact {
       statusLeading?.isActive = false; statusBottom?.isActive = false

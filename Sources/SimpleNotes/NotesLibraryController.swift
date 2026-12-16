@@ -8,12 +8,19 @@ struct LibraryNoteItem {
   let body: String
   let modified: Date
   var folder: String { (path as NSString).deletingLastPathComponent }
+  var openTasks: [String] {
+    body.components(separatedBy: .newlines).compactMap { line in
+      let text = line.trimmingCharacters(in: .whitespaces)
+      guard ["- [ ] ", "* [ ] ", "+ [ ] "].contains(where: text.hasPrefix) else { return nil }
+      return String(text.dropFirst(6))
+    }
+  }
   var snippet: String {
     String(NoteCalendarText.readable(body).split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(180))
   }
 }
 struct LibraryScope: Equatable {
-  enum Kind { case all, root, folder }
+  enum Kind { case all, recent, tasks, root, folder }
   let kind: Kind
   let path: String
   static let all = LibraryScope(kind: .all, path: "")
@@ -22,6 +29,8 @@ struct LibraryScope: Equatable {
   func includes(_ note: LibraryNoteItem) -> Bool {
     switch kind {
     case .all: return true
+    case .recent: return note.modified >= Calendar.current.date(byAdding: .day, value: -7, to: Date())!
+    case .tasks: return !note.openTasks.isEmpty
     case .root: return note.folder.isEmpty
     case .folder: return note.folder == path || note.folder.hasPrefix(path + "/")
     }
@@ -291,6 +300,8 @@ final class NotesLibraryController: NSWindowController, NSSplitViewDelegate, NSW
       }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
     folders = [LibraryFolderItem(scope: .all, title: "Все заметки", count: notes.count),
+      LibraryFolderItem(scope: LibraryScope(kind: .recent, path: ""), title: "За неделю", count: notes.filter { LibraryScope(kind: .recent, path: "").includes($0) }.count),
+      LibraryFolderItem(scope: LibraryScope(kind: .tasks, path: ""), title: "С задачами", count: notes.filter { !$0.openTasks.isEmpty }.count),
       LibraryFolderItem(scope: .root, title: "Без папки", count: notes.filter { $0.folder.isEmpty }.count)] + folderItems(nodes)
     func find(_ items: [LibraryFolderItem], _ scope: LibraryScope) -> LibraryFolderItem? {
       for item in items { if item.scope == scope { return item }; if let child = find(item.children, scope) { return child } }
@@ -336,6 +347,8 @@ final class NotesLibraryController: NSWindowController, NSSplitViewDelegate, NSW
     reloading = false
     switch scope.kind {
     case .all: listHeading.stringValue = "Все заметки"
+    case .recent: listHeading.stringValue = "За последние 7 дней"
+    case .tasks: listHeading.stringValue = "Незавершённые задачи"
     case .root: listHeading.stringValue = "Без папки"
     case .folder: listHeading.stringValue = (scope.path as NSString).lastPathComponent
     }
@@ -409,7 +422,15 @@ final class NotesLibraryController: NSWindowController, NSSplitViewDelegate, NSW
     title.textColor = app.colorPalette.first { $0.1 == app.itemColors[note.path] }?.2 ?? ModernPalette.text
     title.maximumNumberOfLines = 2
     title.lineBreakMode = .byTruncatingTail
-    let snippet = NSTextField(labelWithString: note.snippet.isEmpty ? "Пустая заметка" : note.snippet)
+    var excerpt = note.snippet
+    let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !query.isEmpty, let match = note.body.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) {
+      excerpt = String(note.body[match.lowerBound...].prefix(150)).replacingOccurrences(of: "\n", with: " ")
+    } else if scope.kind == .tasks {
+      let tasks = note.openTasks
+      excerpt = "☐ " + (tasks.first ?? "") + (tasks.count > 1 ? "   +\(tasks.count - 1)" : "")
+    }
+    let snippet = NSTextField(labelWithString: excerpt.isEmpty ? "Пустая заметка" : excerpt)
     snippet.font = .systemFont(ofSize: 12)
     snippet.textColor = .secondaryLabelColor
     snippet.lineBreakMode = .byTruncatingTail
@@ -458,7 +479,7 @@ final class NotesLibraryController: NSWindowController, NSSplitViewDelegate, NSW
     let count = NSTextField(labelWithString: String(item.count))
     count.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
     count.textColor = .secondaryLabelColor
-    let icon = NSImageView(image: NSImage(systemSymbolName: item.scope.kind == .all ? "tray.full" : (item.scope.kind == .root ? "doc" : "folder"), accessibilityDescription: nil)!)
+    let icon = NSImageView(image: NSImage(systemSymbolName: item.scope.kind == .tasks ? "checklist" : item.scope.kind == .recent ? "clock" : item.scope.kind == .all ? "tray.full" : (item.scope.kind == .root ? "doc" : "folder"), accessibilityDescription: nil)!)
     icon.contentTintColor = ModernPalette.muted
     title.textColor = ModernPalette.text
     let stack = NSStackView(views: [icon, title, NSView(), count])

@@ -14,6 +14,7 @@ enum WidgetBoardBridge {
     do {
       try data.write(to: directory.appendingPathComponent("date-board.json"), options: .atomic)
       WidgetCenter.shared.reloadTimelines(ofKind: "SimpleNotesDateBoard")
+      WidgetCenter.shared.reloadTimelines(ofKind: "SimpleNotesCanvas")
     } catch { NSLog("Widget snapshot: %@", error.localizedDescription) }
   }
 }

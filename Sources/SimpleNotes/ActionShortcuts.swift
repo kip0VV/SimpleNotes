@@ -32,7 +32,6 @@ extension NotesApp {
         modifiers: [.command, .shift]),
       NoteAction(id: "editor", title: "Вернуться в редактор", group: "Навигация", key: "e"),
       NoteAction(id: "recent", title: "Недавние заметки", group: "Навигация"),
-      NoteAction(id: "refresh", title: "Обновить список заметок", group: "Навигация", key: "r"),
       NoteAction(id: "folder", title: "Открыть папку темы в Finder", group: "Навигация"),
       NoteAction(id: "dateBoard", title: "Полотно дат", group: "Навигация", key: "d", modifiers: [.command, .shift]),
       NoteAction(id: "noteToDateBoard", title: "Заметку на полотно дат…", group: "Навигация"),
