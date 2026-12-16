@@ -7,6 +7,14 @@ private struct WidgetCard: Decodable, Identifiable {
   let text: String
   let completed: Bool
   let scale: Double?
+  let fontSize: Double?
+  var textSize: Double { min(26, max(11, fontSize ?? 13 * (scale ?? 1))) }
+  var dateLabel: String {
+    let input = DateFormatter(); input.locale = Locale(identifier: "en_US_POSIX"); input.dateFormat = "yyyy-MM-dd"
+    guard let date = input.date(from: day) else { return day }
+    let output = DateFormatter(); output.locale = Locale(identifier: "ru_RU"); output.dateFormat = "d MMMM"
+    return output.string(from: date)
+  }
 }
 struct BoardEntry: TimelineEntry {
   let date: Date
@@ -19,7 +27,7 @@ struct BoardProvider: TimelineProvider {
     completion(Timeline(entries: [load()], policy: .after(.now.addingTimeInterval(900))))
   }
   private func load() -> BoardEntry {
-    let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.io.github.kip0vv.SimpleNotes")
+    let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Bundle.main.object(forInfoDictionaryKey: "SimpleNotesAppGroup") as? String ?? "group.io.github.kip0vv.SimpleNotes")
     let cards = root.flatMap { try? Data(contentsOf: $0.appendingPathComponent("date-board.json")) }
       .flatMap { try? JSONDecoder().decode([WidgetCard].self, from: $0) } ?? []
     return BoardEntry(date: .now, cards: cards.filter { !$0.completed }.sorted { $0.day < $1.day })
@@ -36,8 +44,8 @@ struct BoardWidgetView: View {
         HStack(alignment: .top, spacing: 8) {
           RoundedRectangle(cornerRadius: 2).fill(Color.purple.opacity(0.6)).frame(width: 3)
           VStack(alignment: .leading, spacing: 3) {
-            Text(card.day).font(.caption).foregroundStyle(.secondary)
-            Text(card.text).font((card.scale ?? 1) > 1.2 ? .headline : .subheadline).lineLimit(2)
+            Text(card.dateLabel).font(.caption).foregroundStyle(.secondary)
+            Text(card.text).font(.system(size: card.textSize)).lineLimit(2)
           }
         }
       }

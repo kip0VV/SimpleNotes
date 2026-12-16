@@ -626,10 +626,10 @@
 "SWIFT_VERSION" = "5.0";
 "CODE_SIGN_STYLE" = "Automatic";
 "CLANG_ENABLE_MODULES" = "YES";
-"MACOSX_DEPLOYMENT_TARGET" = "14.0";
+"MACOSX_DEPLOYMENT_TARGET" = "13.0";
 "PRODUCT_NAME" = "SimpleNotes";
 "PRODUCT_BUNDLE_IDENTIFIER" = "io.github.kip0vv.SimpleNotes";
-"INFOPLIST_FILE" = "Resources/Info.plist";
+"INFOPLIST_FILE" = "Widgets/HostInfo.plist";
 "CODE_SIGN_ENTITLEMENTS" = "Widgets/SimpleNotes.entitlements";
 "ENABLE_HARDENED_RUNTIME" = "YES";
 "SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
@@ -643,10 +643,10 @@
 "SWIFT_VERSION" = "5.0";
 "CODE_SIGN_STYLE" = "Automatic";
 "CLANG_ENABLE_MODULES" = "YES";
-"MACOSX_DEPLOYMENT_TARGET" = "14.0";
+"MACOSX_DEPLOYMENT_TARGET" = "13.0";
 "PRODUCT_NAME" = "SimpleNotes";
 "PRODUCT_BUNDLE_IDENTIFIER" = "io.github.kip0vv.SimpleNotes";
-"INFOPLIST_FILE" = "Resources/Info.plist";
+"INFOPLIST_FILE" = "Widgets/HostInfo.plist";
 "CODE_SIGN_ENTITLEMENTS" = "Widgets/SimpleNotes.entitlements";
 "ENABLE_HARDENED_RUNTIME" = "YES";
 "SWIFT_OPTIMIZATION_LEVEL" = "-O";

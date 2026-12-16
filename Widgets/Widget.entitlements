@@ -6,7 +6,7 @@
 	<true/>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.io.github.kip0vv.SimpleNotes</string>
+		<string>$(TeamIdentifierPrefix)io.github.kip0vv.SimpleNotes</string>
 	</array>
 </dict>
 </plist>

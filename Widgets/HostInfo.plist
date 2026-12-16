@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>SimpleNotes</string>
+	<key>CFBundleExecutable</key>
+	<string>SimpleNotes</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.kip0vv.SimpleNotes</string>
+	<key>CFBundleName</key>
+	<string>SimpleNotes</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.8.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>io.github.kip0vv.SimpleNotes.note</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>simplenotes</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>20</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>SimpleNotes нужен доступ для создания и обновления связанных с заметками событий. Интеграция включается в настройках приложения.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>SimpleNotes создаёт и обновляет события из заметок в выбранном календаре.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>SimpleNotes читает и сохраняет заметки в выбранной вами папке.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>SimpleNotes хранит заметки в выбранной вами папке.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>SimpleNotes contributors</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Новая заметка в SimpleNotes</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>newNoteService</string>
+			<key>NSPortName</key>
+			<string>SimpleNotes</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSServiceDescription</key>
+			<string>Создать заметку и открыть SimpleNotes, даже если приложение закрыто.</string>
+		</dict>
+	</array>
+	<key>SimpleNotesAppGroup</key>
+	<string>$(DEVELOPMENT_TEAM).io.github.kip0vv.SimpleNotes</string>
+</dict>
+</plist>

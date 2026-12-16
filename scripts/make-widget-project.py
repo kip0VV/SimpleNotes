@@ -43,7 +43,7 @@ def configs(key, settings):
         config['SWIFT_OPTIMIZATION_LEVEL']='-Onone' if name=='Debug' else '-O'
         result.append(add(key+name,'XCBuildConfiguration',buildSettings=config,name=name))
     return add(key+'List','XCConfigurationList',buildConfigurations=result,defaultConfigurationIsVisible=0,defaultConfigurationName='Release')
-appConfigs=configs('app',{'PRODUCT_NAME':'SimpleNotes','PRODUCT_BUNDLE_IDENTIFIER':'io.github.kip0vv.SimpleNotes','INFOPLIST_FILE':'Resources/Info.plist','CODE_SIGN_ENTITLEMENTS':'Widgets/SimpleNotes.entitlements','ENABLE_HARDENED_RUNTIME':'YES'})
+appConfigs=configs('app',{'PRODUCT_NAME':'SimpleNotes','PRODUCT_BUNDLE_IDENTIFIER':'io.github.kip0vv.SimpleNotes','INFOPLIST_FILE':'Widgets/HostInfo.plist','MACOSX_DEPLOYMENT_TARGET':'13.0','CODE_SIGN_ENTITLEMENTS':'Widgets/SimpleNotes.entitlements','ENABLE_HARDENED_RUNTIME':'YES'})
 widgetConfigs=configs('widget',{'PRODUCT_NAME':'SimpleNotesDateBoard','PRODUCT_BUNDLE_IDENTIFIER':'io.github.kip0vv.SimpleNotes.DateBoardWidget','INFOPLIST_FILE':'Widgets/Info.plist','CODE_SIGN_ENTITLEMENTS':'Widgets/Widget.entitlements','SKIP_INSTALL':'YES','APPLICATION_EXTENSION_API_ONLY':'YES','ENABLE_HARDENED_RUNTIME':'YES'})
 projectConfigs=configs('project',{})
 objects[appID]=dict(isa='PBXNativeTarget',buildConfigurationList=appConfigs,buildPhases=[phase('appSources','PBXSourcesBuildPhase',sources),phase('appResources','PBXResourcesBuildPhase',resources),phase('appFrameworks','PBXFrameworksBuildPhase',[]),embedPhase],buildRules=[],dependencies=[dep],name='SimpleNotes',productName='SimpleNotes',productReference=appProduct,productType='com.apple.product-type.application')
@@ -56,7 +56,11 @@ def encode(x):
     return json.dumps(x,ensure_ascii=False)
 project=root/'SimpleNotes.xcodeproj';project.mkdir(exist_ok=True)
 (project/'project.pbxproj').write_text('// !$*UTF8*$!\n'+encode(dict(archiveVersion=1,classes={},objectVersion=56,objects=objects,rootObject=projectID)))
-info={'CFBundleDisplayName':'Полотно дат','CFBundleExecutable':'$(EXECUTABLE_NAME)','CFBundleIdentifier':'$(PRODUCT_BUNDLE_IDENTIFIER)','CFBundleName':'$(PRODUCT_NAME)','CFBundlePackageType':'XPC!','CFBundleShortVersionString':'1.0','CFBundleVersion':'1','NSExtension':{'NSExtensionPointIdentifier':'com.apple.widgetkit-extension'}}
+hostInfo=plistlib.loads((root/'Resources/Info.plist').read_bytes())
+hostInfo['SimpleNotesAppGroup']='$(DEVELOPMENT_TEAM).io.github.kip0vv.SimpleNotes'
+with (root/'Widgets/HostInfo.plist').open('wb') as f:plistlib.dump(hostInfo,f)
+info={'CFBundleDisplayName':'Полотно дат','CFBundleExecutable':'$(EXECUTABLE_NAME)','CFBundleIdentifier':'$(PRODUCT_BUNDLE_IDENTIFIER)','CFBundleName':'$(PRODUCT_NAME)','CFBundlePackageType':'XPC!','CFBundleShortVersionString':hostInfo['CFBundleShortVersionString'],'CFBundleVersion':hostInfo['CFBundleVersion'],'SimpleNotesAppGroup':'$(DEVELOPMENT_TEAM).io.github.kip0vv.SimpleNotes','NSExtension':{'NSExtensionPointIdentifier':'com.apple.widgetkit-extension'}}
 with (root/'Widgets/Info.plist').open('wb') as f:plistlib.dump(info,f)
-with (root/'Widgets/Widget.entitlements').open('wb') as f:plistlib.dump({'com.apple.security.app-sandbox':True,'com.apple.security.application-groups':['group.io.github.kip0vv.SimpleNotes']},f)
+with (root/'Widgets/Widget.entitlements').open('wb') as f:plistlib.dump({'com.apple.security.app-sandbox':True,'com.apple.security.application-groups':['$(TeamIdentifierPrefix)io.github.kip0vv.SimpleNotes']},f)
+with (root/'Widgets/SimpleNotes.entitlements').open('wb') as f:plistlib.dump({'com.apple.security.application-groups':['$(TeamIdentifierPrefix)io.github.kip0vv.SimpleNotes']},f)
 print(project)

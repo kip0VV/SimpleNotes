@@ -2,7 +2,7 @@ import Foundation
 import WidgetKit
 
 enum WidgetBoardBridge {
-  static let group = "group.io.github.kip0vv.SimpleNotes"
+  static var group: String { Bundle.main.object(forInfoDictionaryKey: "SimpleNotesAppGroup") as? String ?? "group.io.github.kip0vv.SimpleNotes" }
   static var available: Bool {
     guard let extensions = Bundle.main.builtInPlugInsURL,
       FileManager.default.fileExists(atPath: extensions.appendingPathComponent("SimpleNotesDateBoard.appex").path) else { return false }
