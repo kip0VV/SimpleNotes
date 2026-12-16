@@ -36,7 +36,8 @@ check(NSApp.mainMenu?.items.contains(where: { $0.submenu === ws.viewMenu }) == t
 check(ws.viewMenu.items.filter { $0.representedObject as? String != nil }.count >= ws.panelChoices.count, "Every panel has a menu action")
 let settings = NotesSettingsController(app: notes); notes.settingsController = settings; settings.refresh()
 let tabs = settings.workspaceTabs!.tabViewItems.compactMap { $0.identifier as? String }
-for tab in ["Оформление", "Боковое меню", "Напоминания", "Папка заметок", "Календарь", "Экспорт PDF", "Горячие клавиши", "Панели"] { check(tabs.contains(tab), "Settings preserved: " + tab) }
+check(!tabs.contains("Боковое меню"), "Legacy sidebar settings removed")
+for tab in ["Оформление", "Напоминания", "Папка заметок", "Календарь", "Экспорт PDF", "Горячие клавиши", "Панели"] { check(tabs.contains(tab), "Settings preserved: " + tab) }
 check(settings.theme.numberOfItems == 5 && settings.pdfExport.target != nil && settings.calendarIntegration.target != nil, "Existing settings controls retain actions")
 check(settings.actionLabels.count == notes.noteActions.count, "All configurable shortcuts preserved")
 let before = ws.frames["sidebar"]!

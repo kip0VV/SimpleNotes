@@ -61,7 +61,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   var pdfSelection = PDFNoteSelection(notes: [], preferred: nil)
   var exportingPDF = false
   private var switches: [NSSwitch] = []
-  private var preferences: [NSButton] { [dates, hide, reverse, disableSwipe, notifications, hideReminderPanel] }
+  private var preferences: [NSButton] { [dates, notifications, hideReminderPanel] }
   private func preferenceRow(_ option: NSButton) -> NSView {
     let toggle = NSSwitch()
     toggle.tag = preferences.firstIndex(of: option)!
@@ -79,10 +79,6 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     toggle(option)
   }
   let dates = NSButton(checkboxWithTitle: "Показывать дату заметки", target: nil, action: nil)
-  let hide = NSButton(
-    checkboxWithTitle: "Скрывать меню при уходе курсора", target: nil, action: nil)
-  let reverse = NSButton(checkboxWithTitle: "Обратное направление свайпа", target: nil, action: nil)
-  let disableSwipe = NSButton(checkboxWithTitle: "Выключить свайп", target: nil, action: nil)
   let notifications = NSButton(
     checkboxWithTitle: "Уведомления о заметках", target: nil, action: nil)
   let hideReminderPanel = NSButton(checkboxWithTitle: "Скрыть меню напоминаний", target: nil, action: nil)
@@ -155,7 +151,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       section.tag = tabs.numberOfTabViewItems
       section.role = .plain
       section.alignment = .left
-      let symbols = ["paintpalette", "sidebar.left", "bell", "folder", "calendar", "rectangle.grid.2x2", "doc", "keyboard", "macwindow"]
+      let symbols = ["paintpalette", "bell", "folder", "calendar", "rectangle.grid.2x2", "doc", "keyboard", "macwindow"]
       section.image = NSImage(systemSymbolName: symbols[section.tag], accessibilityDescription: nil)
       section.imagePosition = .imageLeading
       navigation.addArrangedSubview(section)
@@ -196,19 +192,6 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     let datesRow = preferenceRow(dates)
     stack.addArrangedSubview(datesRow)
     datesRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    stack = tab("Боковое меню")
-    let hideRow = preferenceRow(hide)
-    stack.addArrangedSubview(hideRow)
-    hideRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    let reverseRow = preferenceRow(reverse)
-    stack.addArrangedSubview(reverseRow)
-    reverseRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    let disableSwipeRow = preferenceRow(disableSwipe)
-    stack.addArrangedSubview(disableSwipeRow)
-    disableSwipeRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    let hint = NSTextField(labelWithString: "Два пальца влево — открыть, вправо — скрыть.")
-    hint.textColor = .secondaryLabelColor
-    stack.addArrangedSubview(hint)
     stack = tab("Напоминания")
     let notificationsRow = preferenceRow(notifications)
     stack.addArrangedSubview(notificationsRow)
@@ -230,7 +213,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       button("Выбрать папку…", #selector(changeFolder)),
       button("Открыть в Finder", #selector(openFolder)),
       button("Папка выбранной темы", #selector(openTopic)))
-    for control in [dates, hide, reverse, disableSwipe, notifications, hideReminderPanel] {
+    for control in [dates, notifications, hideReminderPanel] {
       control.target = self
       control.action = #selector(toggle(_:))
     }
@@ -348,10 +331,6 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     }
     window?.contentView?.layer?.backgroundColor = ModernPalette.surface.cgColor
     dates.state = app.showDates ? .on : .off
-    hide.state = app.autoHide.state
-    reverse.state = app.defaults.bool(forKey: "reverseSidebarSwipe") ? .on : .off
-    disableSwipe.state = app.defaults.bool(forKey: "disableSidebarSwipe") ? .on : .off
-    reverse.isEnabled = disableSwipe.state == .off
     notifications.state = app.notificationsEnabled ? .on : .off
     hideReminderPanel.state = app.reminderSidebarHidden ? .on : .off
     for control in switches {
@@ -498,9 +477,6 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     switch sender {
     case hideReminderPanel: app.toggleReminderSidebar()
     case dates: app.toggleDate()
-    case hide: app.toggleAutoHide()
-    case disableSwipe: app.defaults.set(sender.state == .on, forKey: "disableSidebarSwipe")
-    case reverse: app.defaults.set(sender.state == .on, forKey: "reverseSidebarSwipe")
     default:
       if sender.state == .on {
         app.enableNotifications { [weak self] granted in
