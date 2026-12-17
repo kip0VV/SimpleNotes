@@ -130,12 +130,12 @@ func runLayoutChecks(notes: NotesApp) {
     && notes.window.frame == regularFrame, "Expansion restores frame and selection")
   notes.defaults.set("graphite", forKey: "appearance")
   notes.applyTheme()
-  check(notes.isGraphite && notes.editor.backgroundColor == GraphitePalette.canvas,
-    "Graphite colors apply to editor")
+  check(ModernPalette.dark && notes.editor.backgroundColor == ModernPalette.canvas,
+    "Legacy graphite setting migrates to dark mode")
   notes.defaults.set("light", forKey: "appearance")
   notes.applyTheme()
   check(!notes.isGraphite && notes.editor.backgroundColor == ModernPalette.canvas,
-    "Switching away from graphite restores light canvas")
+    "Switching away from dark mode restores light canvas")
   check(EditorStyle(fontName: "Menlo-Regular", fontSize: 16,
     background: "#20242B", foreground: "#E8EAF0").valid, "Valid imported style")
   check(!EditorStyle(fontName: "MissingFontXYZ", fontSize: 16).valid

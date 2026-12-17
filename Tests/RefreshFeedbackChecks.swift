@@ -3,9 +3,7 @@ import Cocoa
 func runRefreshFeedbackChecks(notes: NotesApp) {
   precondition(notes.mode.label(forSegment: 1) == "Рендер")
   notes.searchField.stringValue = ""
-  let command = NSMenuItem()
-  command.representedObject = "refresh"
-  notes.performNoteAction(command)
+  notes.refreshLibrary()
   precondition(notes.refreshButton.title == "Обновление…" && !notes.refreshButton.isEnabled,
                "Explicit refresh immediately acknowledges the command")
   // A save or another scan may supersede the first generation while it runs.
@@ -19,7 +17,7 @@ func runRefreshFeedbackChecks(notes: NotesApp) {
   precondition(notes.searchStatus.stringValue.hasPrefix("Обновлено в "))
   precondition(notes.refreshButton.toolTip?.contains("перечитаны с диска") == true)
   let original = notes.editor.string
-  notes.performNoteAction(command)
+  notes.refreshLibrary()
   precondition(notes.refreshButton.title == "Обновление…")
   let repeatDeadline = Date().addingTimeInterval(10)
   while notes.manualRefreshStarted != nil && Date() < repeatDeadline {

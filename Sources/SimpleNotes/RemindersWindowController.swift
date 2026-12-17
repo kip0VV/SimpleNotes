@@ -21,7 +21,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   private let day = DateFormatter()
   private let navigation = NSStackView()
   private let details = NSStackView()
-  private let empty = NSTextField(labelWithString: "")
+  let empty = NSTextField(labelWithString: "")
   private let notificationState = NSTextField(labelWithString: "")
   private let subject = NSTextField(wrappingLabelWithString: "")
   private let preview = NSTextField(wrappingLabelWithString: "")

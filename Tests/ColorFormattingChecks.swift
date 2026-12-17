@@ -20,14 +20,13 @@ func runColorFormattingChecks(notes: NotesApp) {
   precondition(notes.editor.string == "## [*Заголовок*]{topic}\n\nДальше текст", "Heading marker and trailing newline stay outside color")
   notes.applyNoteColor("clear", range: notes.editor.selectedRange())
   precondition(notes.editor.string == "## *Заголовок*\n\nДальше текст")
-  notes.defaults.set("matteOrange", forKey: "appearance")
-  notes.applyTheme()
-  precondition(notes.isCustomTheme && !notes.isGraphite)
-  precondition(notes.editor.backgroundColor == EditorStyle.color("#211C18"))
-  notes.defaults.set("graphite", forKey: "appearance")
-  notes.applyTheme()
-  precondition(notes.isGraphite && notes.editor.backgroundColor == GraphitePalette.canvas)
+  for legacy in ["matteOrange", "graphite"] {
+    notes.defaults.set(legacy, forKey: "appearance")
+    notes.applyTheme()
+    precondition(notes.defaults.string(forKey: "appearance") == "dark" && !notes.isCustomTheme)
+    precondition(notes.editor.backgroundColor == ModernPalette.canvas && ModernPalette.dark)
+  }
   notes.defaults.removeObject(forKey: "appearance")
   notes.applyTheme()
-  print("Color formatting and both matte themes passed")
+  print("Color formatting and legacy theme migration passed")
 }

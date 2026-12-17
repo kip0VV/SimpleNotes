@@ -87,6 +87,8 @@ func runManyRemindersChecks(notes: NotesApp, fixture: URL) throws {
   controller.refresh(reminders)
   precondition(controller.displayed.count == 1000 && controller.table.numberOfRows == 1000,
                "Full manager supports a thousand rows")
+  precondition(controller.table.selectedRow == 0 && controller.openButton.isEnabled, "First reminder opens in details")
+  controller.table.deselectAll(nil)
   precondition(!controller.openButton.isEnabled && !controller.editButton.isEnabled,
                "Unselected actions stay disabled")
   controller.filter.selectedSegment = 1
@@ -116,7 +118,7 @@ func runManyRemindersChecks(notes: NotesApp, fixture: URL) throws {
   precondition(controller.displayed.first?.path == "Café/Запись 0.md", "Natural name sorting")
   controller.search.stringValue = "no such reminder"
   controller.applyFilter(now: now)
-  precondition(controller.displayed.isEmpty && controller.count.stringValue == "Ничего не найдено"
+  precondition(controller.displayed.isEmpty && controller.empty.stringValue == "По этим условиям ничего не найдено" && !controller.empty.isHidden
     && !controller.cancelButton.isEnabled, "Empty results have no stale actionable selection")
 
   notes.root = fixture
