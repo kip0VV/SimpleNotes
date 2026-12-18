@@ -1,14 +1,22 @@
-В настройках SimpleNotes включите передачу данных в виджет.
-На рабочем столе выберите «Изменить виджеты» → SimpleNotes → «Список по датам» или «Полотно дат».
-Поддерживаются маленький, средний и большой размеры.
+Виджеты SimpleNotes (macOS 14+)
+
+В галерее macOS есть «Список по датам», «Полотно дат», «Избранные заметки»
+и «План на день». Для каждого доступны малый, средний и большой размеры.
+Обычная сборка scripts/build.sh и опубликованные DMG/ZIP не содержат расширений.
 
 Сборка из исходников:
-1. Выполнить python3 scripts/make-widget-project.py.
-2. Открыть SimpleNotes.xcodeproj в Xcode, выбрать свою команду подписи для приложения и расширения.
-3. Общая папка использует macOS-идентификатор $(TeamIdentifierPrefix)io.github.kip0vv.SimpleNotes.
-4. Собрать приложение с вложенным SimpleNotesDateBoard.appex. Для прежней смысловой группировки также включить ресурсы SemanticModel из стандартной сборки scripts/build.sh.
-5. Включить Настройки → Интеграции → Виджет macOS и добавить его из системной галереи.
+1. Откройте SimpleNotes.xcodeproj в Xcode. Проект уже в репозитории; запускать
+   scripts/make-widget-project.py для обычной сборки не нужно.
+2. Выберите команду подписи для SimpleNotes, SimpleNotesDateBoard и
+   SimpleNotesDayPlan. Приложение и оба расширения должны иметь одну App Group
+   в подписанных правах. Проект использует $(TeamIdentifierPrefix)io.github.kip0vv.SimpleNotes.
+3. Соберите и запустите схему SimpleNotes. В приложении должны быть вложены
+   SimpleNotesDateBoard.appex и SimpleNotesDayPlan.appex. Смысловая группировка
+   отдельно использует ресурс SemanticModel из стандартной сборки scripts/build.sh.
+4. В приложении включите «Настройки → Интеграции → Виджет macOS». На рабочем
+   столе откройте системную галерею через «Изменить виджеты».
 
-Размер текста карточек учитывается в виджете; размеры системных виджетов задаёт macOS. Обновление выполняется через WidgetCenter и системное расписание.
-
-В Widgets/DateBoardWidget.swift есть шесть предпросмотров Xcode. Схемы DateListWidget и DateCanvasWidget выбирают виджет через _XCWidgetKind. Оба входят в одно расширение SimpleNotesDateBoard.
+Список дат, полотно и избранное входят в расширение SimpleNotesDateBoard;
+план дня находится в SimpleNotesDayPlan. Схемы DateListWidget, DateCanvasWidget
+и DayPlanWidget предназначены для отладки. Время обновления и режим окраски
+виджетов определяет macOS.

@@ -18,7 +18,6 @@ extension NotesApp {
     if excluded.contains(path) { excluded.remove(path) } else { excluded.insert(path) }
     defaults.set(excluded.sorted(), forKey: "groupingExclusions")
     outline.reloadData()
-    libraryController?.filterNotes(preferred: libraryController?.selectedNote?.path)
   }
 
   func remapGroupingExclusions(from source: URL, to target: URL) {

@@ -15,25 +15,32 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.8.2</string>
+	<string>0.8.21</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>io.github.kip0vv.SimpleNotes.note</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>simplenotes</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
-	<string>22</string>
+	<string>41</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>SimpleNotes нужен доступ для создания и обновления связанных с заметками событий. Интеграция включается в настройках приложения.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>SimpleNotes создаёт и обновляет события из заметок в выбранном календаре.</string>
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>SimpleNotes читает и сохраняет заметки в выбранной вами папке.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
 	<string>SimpleNotes хранит заметки в выбранной вами папке.</string>
-	<key>NSCalendarsUsageDescription</key>
-	<string>SimpleNotes создаёт и обновляет события из заметок в выбранном календаре.</string>
-	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>SimpleNotes нужен доступ для создания и обновления связанных с заметками событий. Интеграция включается в настройках приложения.</string>
-	<key>CFBundleURLTypes</key>
-	<array><dict>
-		<key>CFBundleURLName</key><string>io.github.kip0vv.SimpleNotes.note</string>
-		<key>CFBundleURLSchemes</key><array><string>simplenotes</string></array>
-		<key>CFBundleTypeRole</key><string>Editor</string>
-	</dict></array>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

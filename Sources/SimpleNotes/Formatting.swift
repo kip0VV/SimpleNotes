@@ -39,15 +39,39 @@ extension NotesApp {
   @objc func formatText(_ sender: NSControl) {
     let tag = (sender as? NSPopUpButton)?.selectedItem?.tag ?? sender.tag
     guard tag > 0 else { return }
-    mode.selectedSegment = 0
-    changeMode()
+    formatText(tag, range: editor.selectedRange())
+  }
+
+  func formatText(_ tag: Int, range original: NSRange) {
+    if mode.selectedSegment != 0 { mode.selectedSegment = 0; changeMode() }
     let text = editor.string as NSString
-    var range = editor.selectedRange()
+    var range = original
     guard NSMaxRange(range) <= text.length else { return }
     var selected = text.substring(with: range)
     var replacement = ""
     var selection = NSRange(location: 0, length: 0)
-    if tag >= 100 || (3...6).contains(tag) {
+    if (tag == 1 || tag == 2), !selected.isEmpty {
+      let delimiter = tag == 1 ? "**" : "_"
+      let width = delimiter.utf16.count
+      let pattern = tag == 1 ? "(?<!\\*)\\*\\*(?!\\*)([^*\\n]+)(?<!\\*)\\*\\*(?!\\*)" : "(?<!_)_(?!_)([^_\\n]+)(?<!_)_(?!_)"
+      let matches = (try? NSRegularExpression(pattern: pattern))?.matches(
+        in: editor.string, range: NSRange(location: 0, length: text.length)) ?? []
+      if let match = matches.first(where: { $0.range == range || $0.range(at: 1) == range }) {
+        range = match.range
+        replacement = text.substring(with: match.range(at: 1))
+        selection = NSRange(location: 0, length: replacement.utf16.count)
+      } else if matches.contains(where: { NSIntersectionRange($0.range, range).length > 0 }) {
+        return
+      } else {
+        let core = selected.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !core.isEmpty, !core.contains(where: \.isNewline), !core.contains(delimiter) else { return }
+        let inner = (selected as NSString).range(of: core)
+        guard inner.location != NSNotFound else { return }
+        range = NSRange(location: range.location + inner.location, length: inner.length)
+        replacement = delimiter + core + delimiter
+        selection = NSRange(location: width, length: inner.length)
+      }
+    } else if tag >= 100 || (3...6).contains(tag) {
       range = text.lineRange(for: range)
       selected = text.substring(with: range)
       let trailingNewline = selected.hasSuffix("\n")

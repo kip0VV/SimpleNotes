@@ -19,17 +19,55 @@ final class WorkspaceNoteTabs: NSView {
     if !urls.contains(url) { urls.append(url) }
     rebuild()
   }
+  func removeDeletedEntries(in source: URL) {
+    let path = source.standardizedFileURL.path
+    urls.removeAll { url in
+      let entry = url.standardizedFileURL.path
+      return entry == path || entry.hasPrefix(path + "/")
+    }
+    rebuild()
+    app.floatingWorkspace?.refreshControls()
+  }
   private func rebuild() {
     stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
     for (index, url) in urls.enumerated() {
-      let button = ModernButton(title: url.deletingPathExtension().lastPathComponent, target: self, action: #selector(select(_:)))
-      button.role = url == app.currentURL ? .secondary : .plain
+      let title = url.deletingPathExtension().lastPathComponent
+      let active = url.standardizedFileURL == app.currentURL?.standardizedFileURL
+      let highlight = active && urls.count > 1
+      let button = NSButton(title: title, target: self, action: #selector(select(_:)))
+      button.isBordered = false
+      button.alignment = .left
+      button.controlSize = .small
+      button.focusRingType = .default
       button.tag = index; button.toolTip = url.path
-      button.lineBreakMode = .byTruncatingTail
-      button.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
-      let close = ModernButton(title: "×", target: self, action: #selector(closeTab(_:)))
-      close.role = .plain; close.tag = index; close.toolTip = "Закрыть вкладку"
+      button.cell?.lineBreakMode = .byTruncatingTail
+      let font = NSFont.systemFont(ofSize: 11, weight: highlight ? .medium : .regular)
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.lineBreakMode = .byTruncatingTail
+      paragraph.alignment = .left
+      button.attributedTitle = NSAttributedString(string: title, attributes: [
+        .font: font, .foregroundColor: highlight ? ModernPalette.text.withAlphaComponent(0.83) : ModernPalette.muted,
+        .paragraphStyle: paragraph,
+      ])
+      button.setAccessibilityLabel(title)
+      if active { button.setAccessibilityValue("Активная вкладка") }
+      let naturalWidth = ceil((title as NSString).size(withAttributes: [.font: font]).width)
+      button.widthAnchor.constraint(equalToConstant: max(18, min(154, naturalWidth + 4))).isActive = true
+      button.heightAnchor.constraint(equalToConstant: 22).isActive = true
+      let icon = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)!
+      let close = NSButton(image: icon.withSymbolConfiguration(.init(pointSize: 8, weight: .semibold)) ?? icon,
+        target: self, action: #selector(closeTab(_:)))
+      close.isBordered = false; close.tag = index
+      close.contentTintColor = ModernPalette.muted.withAlphaComponent(0.8)
+      close.toolTip = "Закрыть вкладку"
+      close.setAccessibilityLabel("Закрыть вкладку \(title)")
+      close.widthAnchor.constraint(equalToConstant: 18).isActive = true
+      close.heightAnchor.constraint(equalToConstant: 22).isActive = true
       let group = NSStackView(views: [button, close]); group.spacing = 1
+      group.alignment = .centerY
+      group.edgeInsets = NSEdgeInsets(top: 0, left: 7, bottom: 0, right: 3)
+      group.wantsLayer = true; group.layer?.cornerRadius = 6
+      group.layer?.backgroundColor = (highlight ? ModernPalette.hover : NSColor.clear).cgColor
       stack.addArrangedSubview(group)
     }
     stack.frame.size = stack.fittingSize
@@ -42,10 +80,15 @@ final class WorkspaceNoteTabs: NSView {
   @objc private func closeTab(_ sender: NSButton) {
     guard urls.indices.contains(sender.tag) else { return }
     let url = urls[sender.tag]
-    if url == app.currentURL, urls.count > 1 {
-      let next = urls[sender.tag == 0 ? 1 : sender.tag - 1]
-      app.openNote(next)
-      guard app.currentURL == next else { return }
+    if url == app.currentURL {
+      if urls.count > 1 {
+        let next = urls[sender.tag == 0 ? 1 : sender.tag - 1]
+        app.openNote(next)
+        guard app.currentURL == next else { return }
+      } else {
+        guard app.canLeaveNote() else { return }
+        app.resetNoteForWriting()
+      }
     }
     urls.removeAll { $0 == url }; rebuild(); app.floatingWorkspace?.refreshControls()
   }
@@ -97,7 +140,7 @@ final class ContextFormatBar: NSView {
     for popup in [heading, palette, more] { popup.isBordered = false; popup.controlSize = .small }
     let row = NSStackView(views: [heading]); row.spacing = 3
     for (symbol, name, tag) in [("bold", "Жирный", 1), ("italic", "Курсив", 2), ("list.bullet", "Список", 3), ("checklist", "Задачи", 5), ("link", "Ссылка", 8)] {
-      let button = ModernButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: name)!, target: app, action: #selector(NotesApp.formatText(_:)))
+      let button = ModernButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: name)!, target: self, action: #selector(formatSelection(_:)))
       button.imagePosition = .imageOnly; button.tag = tag; button.toolTip = name; button.controlSize = .small
       row.addArrangedSubview(button)
     }
@@ -109,7 +152,10 @@ final class ContextFormatBar: NSView {
   }
   required init?(coder: NSCoder) { fatalError() }
   @objc private func formatItem(_ item: NSMenuItem) {
-    let control = NSButton(); control.tag = item.tag; app.formatText(control)
+    app.formatText(item.tag, range: activeRange)
+  }
+  @objc private func formatSelection(_ button: NSButton) {
+    app.formatText(button.tag, range: activeRange)
   }
   @objc private func hideBar() { dismissed = app.editor.selectedRange(); isHidden = true }
   func update() {
@@ -171,11 +217,12 @@ extension NotesApp {
   }
 }
 
-final class WorkspaceActionsPopover: NSPopover {
+final class WorkspaceActionsPopover: NSPopover, NSPopoverDelegate {
   private var entries: [NSMenuItem] = []
+  private weak var anchor: ModernButton?
   init(menu: NSMenu) {
     super.init()
-    behavior = .transient; animates = false
+    behavior = .transient; animates = false; delegate = self
     let controller = NSViewController(); let surface = NSView()
     surface.wantsLayer = true; surface.layer?.cornerRadius = 20; surface.layer?.masksToBounds = true
     surface.layer?.backgroundColor = ModernPalette.surface.cgColor
@@ -207,6 +254,15 @@ final class WorkspaceActionsPopover: NSPopover {
     contentViewController = controller; contentSize = NSSize(width: 234, height: stack.fittingSize.height + 24)
   }
   required init?(coder: NSCoder) { fatalError() }
+  func present(from button: NSButton) {
+    anchor = button as? ModernButton
+    anchor?.resetTransientHighlight()
+    show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
+  }
+  func popoverDidClose(_ notification: Notification) {
+    anchor?.resetTransientHighlight()
+    anchor = nil
+  }
   @objc private func invoke(_ sender: NSButton) {
     guard entries.indices.contains(sender.tag), let action = entries[sender.tag].action else { return }
     let item = entries[sender.tag]; close()

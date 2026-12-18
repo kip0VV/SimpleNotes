@@ -29,16 +29,14 @@ extension NotesApp {
     button.isHidden = true
   }
   func refreshCalendarControls() {
-    let visible = calendarIntegrationAvailable
     let linked = currentURL.map { calendarLink(for: relativePath($0)) != nil } ?? false
     for button in [calendarButton, quickCalendarButton] {
       button.title = linked ? "В календаре" : "В календарь"
       button.state = linked ? .on : .off
       button.isEnabled = !saveInProgress
     }
-    calendarButton.isHidden = !visible || quickMode || readingFocus.isActive
-    quickCalendarButton.isHidden = !visible || !quickMode
-    libraryController?.refreshActions()
+    calendarButton.isHidden = true
+    quickCalendarButton.isHidden = true
     settingsController?.refreshCalendarSettings()
   }
   @objc func editCurrentNoteCalendar() {
@@ -104,8 +102,7 @@ extension NotesApp {
         self?.calendarEditor = nil
         self?.refreshCalendarControls()
       }
-      let parent = (libraryController?.window?.isKeyWindow == true ? libraryController?.window : window)
-      if let parent = parent { controller.present(on: parent) }
+      if let window { controller.present(on: window) }
     } catch { showError(error.localizedDescription) }
   }
 
@@ -167,7 +164,37 @@ extension NotesApp {
     if !startupComplete { pendingCalendarNoteURL = link; return }
     openCalendarNoteURL(link)
   }
+  static func isUtilityWidgetLink(_ link: URL) -> Bool {
+    guard link.scheme?.lowercased() == "simplenotes", let route = link.host?.lowercased() else { return false }
+    return ["date-board", "day-plan", "refresh-widgets"].contains(route)
+  }
   func openCalendarNoteURL(_ link: URL) {
+    switch link.host?.lowercased() {
+    case "date-board":
+      showDateBoardFromWidget()
+      return
+    case "refresh-widgets":
+      refreshDesktopWidgets()
+      return
+    case "day-plan":
+      let day = URLComponents(url: link, resolvingAgainstBaseURL: false)?
+        .queryItems?.first(where: { $0.name == "day" })?.value
+      showDayPlan(day: day)
+      return
+    case "favorites":
+      revealNotesSidebar(favoritesOnly: true)
+      return
+    case "favorite":
+      guard let path = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value,
+        favoritePaths.contains(path), let url = validatedFavoriteURL(path) else { return }
+      if quickMode { expandQuickNote() }
+      if readingFocus.isActive { leaveReadingFocus() }
+      floatingWorkspace?.setVisible("editor", true)
+      showWindow()
+      openNote(url)
+      return
+    default: break
+    }
     guard let (library, path) = NoteCalendarText.destination(link) else { return }
     guard library.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path else {
       showWindow()

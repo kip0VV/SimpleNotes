@@ -60,6 +60,19 @@ ws.setVisible("info",true);spin()
 drag(ws.toolsPanel,ws.main,wait: 1.18)
 check(ws.groupedPanels.count == 3 && ws.activePanel == "tools","Third tab")
 ws.selectPanel("editor");spin()
+func verifySquareSelection(in views: [NSView], count: Int) {
+  let tabs = views.compactMap { $0 as? PanelTabButton }
+  check(tabs.count == count && tabs.filter(\.isCurrentTab).count == 1, "Exactly one tab is selected")
+  for tab in tabs {
+    let square = tab.selectionRect
+    check(square.width == 28 && square.height == 28 && square.midX == tab.bounds.midX && square.midY == tab.bounds.midY,
+      "Tab highlight is a centered 28×28 square")
+  }
+}
+let internalTabViews = ws.main.subviews.compactMap { $0 as? NSStackView }.flatMap(\.arrangedSubviews)
+verifySquareSelection(in: internalTabViews, count: 3)
+let stretched = PanelTabButton(frame: NSRect(x: 0, y: 0, width: 28, height: 38))
+check(stretched.selectionRect == NSRect(x: 0, y: 5, width: 28, height: 28), "A taller hit target does not stretch the highlight")
 try snapshot(ws.main,"tabs.png")
 check(ws.frames["sidebar"] == ws.frames["editor"],"Same frame")
 check(defaults.data(forKey:"workspacePanelGroup") != nil,"Saved group")
@@ -82,11 +95,58 @@ check(ws.groupedPanels.isEmpty && ws.frames["sidebar"] == original["sidebar"] &&
 notes.showDateBoard(); notes.showAllReminders();spin()
 let board = notes.dateBoardController!.window!
 let reminders = notes.remindersController!.window!
+let embeddedBoard = ws.host.subviews.compactMap { $0 as? WorkspacePanelView }.first { $0.label.stringValue == "Полотно дат" }!
+let embeddedReminders = ws.host.subviews.compactMap { $0 as? WorkspacePanelView }.first { $0.label.stringValue == "Напоминания" }!
+check(!board.isVisible && !reminders.isVisible && notes.dateBoardController?.scroll.window === notes.window &&
+  notes.remindersController?.table.window === notes.window, "Both controllers open inside workspace")
+drag(embeddedReminders, ws.sidebar, wait: 1.18)
+check(Set(ws.groupedPanels) == ["sidebar", "reminders"] && ws.activePanel == "reminders", "Reminders can join the library")
+ws.saveLayout(named: "Учёба")
+ws.resetLayout(); spin()
+check(!ws.isVisible("reminders") && ws.groupedPanels.isEmpty, "Reset closes embedded panels")
+ws.applyLayout(named: "Учёба"); spin()
+check(ws.activePanel == "reminders" && ws.isVisible("board") && ws.isVisible("reminders"), "Named layout restores grouping and visibility")
+let savedTabGroup = ws.groupedPanels
+let savedActivePanel = ws.activePanel
+notes.window.orderOut(nil)
+notes.openCalendarNoteURL(URL(string: "simplenotes://date-board")!)
+spin()
+check(board.isVisible && !notes.window.isVisible && notes.dateBoardController?.scroll.window === board,
+  "Date-board widget opens only the board over a closed editor")
+check(ws.groupedPanels == savedTabGroup && ws.activePanel == savedActivePanel, "Widget pop-out does not change the workspace group")
+board.close(); spin()
+check(!board.isVisible && !notes.window.isVisible && notes.dateBoardController?.scroll.window === notes.window,
+  "Closing the widget board returns it to its original placement")
+notes.openCalendarNoteURL(URL(string: "simplenotes://day-plan")!)
+spin()
+let widgetPlan = application.windows.first { $0.isVisible && $0.title == "План на день · SimpleNotes" }
+check(widgetPlan != nil && !notes.window.isVisible && !board.isVisible, "Day-plan widget opens only the day-plan window")
+widgetPlan?.close()
+notes.window.makeKeyAndOrderFront(nil)
+spin()
+func edgeDrag(_ view: WorkspacePanelView, wait: Double) {
+  let label = view.label.bounds
+  let start = view.label.convert(NSPoint(x: label.midX, y: label.midY), to: nil)
+  let end = ws.host.convert(NSPoint(x: ws.host.bounds.maxX - 4, y: ws.host.bounds.midY), to: nil)
+  ws.activatePanel(containing: view)
+  view.header.mouseDown(with: mouse(.leftMouseDown, start))
+  view.header.mouseDragged(with: mouse(.leftMouseDragged, end))
+  spin(wait)
+  view.header.mouseUp(with: mouse(.leftMouseUp, end)); spin()
+}
+edgeDrag(embeddedBoard, wait: 0.1); spin(1.05)
+check(!board.isVisible && notes.dateBoardController?.scroll.window === notes.window, "Edge drag cancels on early release")
+edgeDrag(embeddedBoard, wait: 1.18)
+check(board.isVisible && notes.dateBoardController?.scroll.window === board, "Header held at edge moves board into independent window")
+edgeDrag(embeddedReminders, wait: 1.18)
+check(reminders.isVisible && notes.remindersController?.table.window === reminders && ws.groupedPanels.isEmpty,
+  "Detaching grouped reminders rehosts its original view and dissolves the group")
 let bFrame = board.frame, rFrame = reminders.frame
 ws.windowTabs.combine(board,with: reminders,original: bFrame); spin()
 check(board.isVisible && !reminders.isVisible && ws.windowTabs.contains(reminders), "Window group")
 let strip = board.childWindows!.first!
 check(strip.isVisible && strip.contentView!.subviews.count == 2,"Window strip")
+verifySquareSelection(in: strip.contentView!.subviews, count: 2)
 try snapshot(strip.contentView!, "windowtabs.png")
 (strip.contentView!.subviews.first as! NSButton).performClick(nil); spin()
 check(reminders.isVisible && !board.isVisible,"Window switch")

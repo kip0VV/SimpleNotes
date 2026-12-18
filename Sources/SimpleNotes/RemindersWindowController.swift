@@ -20,6 +20,8 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   private let formatter = DateFormatter()
   private let day = DateFormatter()
   private let navigation = NSStackView()
+  private weak var contentHost: NSView?
+  private var lastHostedSize = NSSize.zero
   private let details = NSStackView()
   let empty = NSTextField(labelWithString: "")
   private let notificationState = NSTextField(labelWithString: "")
@@ -182,9 +184,8 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     let current = button("Напоминания", "bell", #selector(resetFilters))
     current.state = .on
     folders.isBordered = false; folders.font = .systemFont(ofSize: 12)
-    let links = [button("Все заметки", "doc.text", #selector(NotesApp.showNotesLibrary), target: app),
-      button("Полотно дат", "calendar", #selector(NotesApp.showDateBoard), target: app), current,
-      button("Недавние", "clock", #selector(showRecent))]
+    let links = [button("Все заметки", "doc.text", #selector(NotesApp.showNotesSidebar), target: app),
+      button("Полотно дат", "calendar", #selector(NotesApp.showDateBoard), target: app), current]
     let settings = button("Настройки", "gearshape", #selector(NotesApp.showSettings), target: app)
     for link in links + [settings] { link.alignment = .left }
     vertical(navigation, [label("SimpleNotes", 15, bold: true)] + links + [folders, NSView(), settings])
@@ -194,6 +195,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     root.spacing = 12; root.alignment = .top
     root.translatesAutoresizingMaskIntoConstraints = false
     let content = window.contentView!
+    contentHost = content
     content.addSubview(root)
     NSLayoutConstraint.activate([
       root.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
@@ -236,16 +238,6 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     filter.selectedSegment = button.tag
     applyFilter()
   }
-  @objc private func showRecent() {
-    app.presentNotesLibrary()
-    guard let library = app.libraryController else { return }
-    library.search.stringValue = ""
-    if let recent = library.folders.first(where: { $0.scope.kind == .recent }) {
-      let row = library.foldersView.row(forItem: recent)
-      if row >= 0 { library.foldersView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
-      library.select(scope: recent.scope)
-    }
-  }
   @objc private func selectFolder() {
     folderScope = folders.selectedItem?.representedObject as? String
     applyFilter()
@@ -270,6 +262,11 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   @objc private func closeDetails() { detailsClosed = true; updateButtons() }
   @objc private func showDetails() { detailsClosed = false; updateButtons() }
   func windowDidResize(_ notification: Notification) { updateButtons() }
+  func refreshHostedLayout() {
+    guard let size = contentHost?.bounds.size, size != lastHostedSize else { return }
+    lastHostedSize = size
+    updateButtons()
+  }
   @objc func changeFilter() { applyFilter() }
 
   func controlTextDidChange(_ notification: Notification) {
@@ -281,7 +278,10 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
 
   func applyFilter(now: Date = Date()) {
     let selected = selectedReminder?.path
-    for option in filterButtons { option.state = option.tag == filter.selectedSegment ? .on : .off }
+    for option in filterButtons {
+      option.showsSelection = true
+      option.state = option.tag == filter.selectedSegment ? .on : .off
+    }
     folders.item(at: 0)?.title = folderScope.map { $0.isEmpty ? "Без папки" : $0 } ?? "Мои папки"
     let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     let calendar = Calendar.current
@@ -398,7 +398,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     updateButtons()
   }
   private func updateButtons() {
-    let size = window?.contentView?.bounds.size ?? .zero
+    let size = contentHost?.bounds.size ?? .zero
     navigation.isHidden = size.width < 960
     if navigation.isHidden && folderScope != nil {
       folderScope = nil; applyFilter(); return

@@ -76,7 +76,7 @@ let menu = NSMenu()
 notes.menuNeedsUpdate(menu)
 check(!menu.items.contains { $0.action == #selector(NotesApp.contextCalendar(_:)) }, "Context calendar action hidden without permission")
 notes.keyboardContextURL = nil
-check(notes.outline.action == nil && notes.outline.doubleAction == #selector(NotesApp.openSelection), "Compact list opens with double click")
+check(notes.outline.action == #selector(NotesApp.openClickedNote), "Compact list opens notes with a single click")
 
 // Settings are the only permission entry point, including denial and re-enabling.
 backend.grantAccess = false
@@ -88,16 +88,16 @@ backend.grantAccess = true
 settings.calendarIntegration.state = .on
 settings.toggleCalendarIntegration()
 check(backend.accessRequests == 2 && notes.calendarIntegrationAvailable, "Settings permission enables integration")
-check(!notes.calendarButton.isHidden && notes.quickCalendarButton.isHidden, "Only regular button visible in regular mode")
+check(notes.calendarButton.isHidden && notes.quickCalendarButton.isHidden, "Legacy calendar buttons stay hidden after permission")
 notes.keyboardContextURL = notes.currentURL
 notes.menuNeedsUpdate(menu)
-check(menu.items.contains { $0.action == #selector(NotesApp.contextCalendar(_:)) }, "Context calendar action appears after permission")
+check(!menu.items.contains { $0.action == #selector(NotesApp.contextCalendar(_:)) }, "Calendar stays out of the context menu with legacy permission")
 notes.keyboardContextURL = nil
 print("PASS calendar permissions: off by default, settings-only request, denial and conditional visibility")
 
 // Quick note → one event, with readable content and an app link.
 notes.openQuickNote()
-check(notes.quickMode && !notes.quickCalendarButton.isHidden && notes.calendarButton.isHidden, "Quick calendar button appears only with permission")
+check(notes.quickMode && notes.quickCalendarButton.isHidden && notes.calendarButton.isHidden, "Quick calendar button stays hidden with legacy permission")
 notes.editor.string = "# Приём у врача\n\n**Взять:** результаты анализов\n- [ ] Паспорт"
 notes.dirty = true
 notes.editCurrentNoteCalendar()
@@ -124,17 +124,17 @@ check(notes.quickCalendarButton.state == .on, "Linked quick note has active cale
 notes.editor.string += "\nПрийти за 10 минут."
 notes.dirty = true
 notes.flushQuickSave()
-check(backend.events.count == 1 && backend.events[identifier]?.body.contains("Прийти за 10 минут.") == true, "Quick auto-save updates same event")
-check(backend.events[identifier]?.title == "Приём у врача · анализы", "Auto-save preserves custom event title")
+check(backend.events.count == 1 && backend.events[identifier]?.body.contains("Прийти за 10 минут.") == false, "Saving does not write into the legacy calendar")
+check(backend.events[identifier]?.title == "Приём у врача · анализы", "Previously created event keeps its custom title")
 let savesBefore = backend.saves
 notes.flushQuickSave()
 check(backend.saves == savesBefore, "Unchanged quick save makes no calendar write")
 notes.expandQuickNote()
-check(!notes.quickMode && !notes.calendarButton.isHidden && notes.quickCalendarButton.isHidden, "Regular/quick transition preserves button gating")
+check(!notes.quickMode && notes.calendarButton.isHidden && notes.quickCalendarButton.isHidden, "Regular/quick transition preserves button gating")
 notes.editCurrentNoteCalendar()
 check(notes.calendarEditor?.value.identifier == identifier, "Reopen edits existing event by ID")
 notes.calendarEditor?.cancel()
-print("PASS quick and regular calendar flow: readable event, cancel, saved draft, same-event sync and no duplicates")
+print("PASS quick and regular calendar flow: readable event, cancel, saved draft, no implicit sync and no duplicates")
 
 // Invalid date/title, all-day exclusive end and DST-safe round trip.
 var value = link.event
@@ -203,96 +203,82 @@ staleEditor.cancel()
 try notes.loadedContent!.write(to: renamed, atomically: true, encoding: .utf8)
 print("PASS calendar lifecycle: rename, link remap, access revocation, disable/re-enable, library isolation and write failure")
 
-// Library navigation and previews on real native tables, including many notes.
+// Exercise the remaining sidebar and the actual widget URL handler.
 for index in 0..<240 { try write("Архив/Заметка \(index).md", "Содержимое заметки \(index). Общая тема архива.") }
 var scanner = NoteIndexScanner(root: fixture, order: [:], cache: [:])
 notes.allNotes = try scanner.scan()
+notes.showNotesSidebar()
+check(notes.window.isVisible && notes.menuVisible, "Library entry shows sidebar in the main window")
+check(notes.floatingWorkspace?.panelChoices.contains(where: { $0.0 == "library" }) == false, "Removed window is not a panel choice")
+check(!notes.noteActions.contains(where: { $0.id == "notesLibrary" }), "Separate-window shortcut has been removed")
+func flatten(_ nodes: [NoteNode]) -> [NoteNode] {
+  nodes.flatMap { $0.isFolder ? flatten($0.children) : [$0] }
+}
+check(flatten(notes.tree).count == 245, "Sidebar includes all 245 notes")
+notes.searchField.stringValue = "дискриминант"
 notes.applySearch()
-notes.showNotesLibrary()
-let library = notes.libraryController!
-library.window?.setFrame(NSRect(x: 80, y: 80, width: 1180, height: 760), display: true)
-spin(0.2)
-check(library.notes.count == 245, "Library contains all notes in nested folders")
-check(library.visibleNotes.count == library.notes.count, "All-notes scope")
-library.sort.selectItem(at: 1)
-library.changeSort()
-let globallySorted = library.notes.sorted { lhs, rhs in
- let order = lhs.title.localizedStandardCompare(rhs.title)
- return order == .orderedSame ? lhs.path < rhs.path : order == .orderedAscending
-}
-check(library.visibleNotes.map(\.path) == globallySorted.map(\.path), "All-notes title sort ignores folder prefixes")
-if let studyFolder = library.folders.first(where: { $0.scope == .folder("Учёба") }) {
- library.foldersView.collapseItem(studyFolder)
- library.reload(nodes: notes.allNotes, root: notes.root)
- let reloaded = library.folders.first { $0.scope == .folder("Учёба") }!
- check(!library.foldersView.isItemExpanded(reloaded), "Folder collapse survives index reload")
-}
-
-check(library.foldersView.numberOfRows >= 5, "Folder outline contains virtual and real folders")
-check(library.notesView.action == nil && library.notesView.doubleAction == #selector(NotesLibraryController.openSelectedNote), "One click previews; double click opens editor")
-library.select(scope: .root)
-check(library.visibleNotes.allSatisfy { $0.folder.isEmpty } && library.visibleNotes.count == 2, "Root scope contains only unfiled notes")
-library.select(scope: .folder("Учёба"))
-check(library.visibleNotes.count == 2, "Folder scope includes descendants")
-library.search.stringValue = "дискриминант"
-library.filterNotes()
-check(library.visibleNotes.count == 1 && library.previewTitle.stringValue == "Уравнения", "Full-text search updates preview")
-check(library.previewText.string.contains("Квадратные уравнения"), "Selection previews full note text")
-var renderedMath: Int?
-let renderDeadline = Date().addingTimeInterval(8)
-while renderedMath != 1 && Date() < renderDeadline {
- library.renderedPreview.evaluateJavaScript("document.querySelectorAll('.katex').length") { result, _ in renderedMath = result as? Int }
- spin(0.1)
-}
-check(renderedMath == 1, "Library preview renders actual Markdown math using bundled WebKit resources")
-check(!library.renderedPreview.isHidden, "Formatted preview is visible")
-
-check(notes.currentURL?.path == renamed.path, "Selecting/searching does not replace main editor")
-library.search.stringValue = "нет такой заметки"
-library.filterNotes()
-check(library.visibleNotes.isEmpty && !library.editButton.isEnabled && library.previewTitle.stringValue == "Ничего не найдено", "Empty results clear selection and actions")
-library.search.stringValue = ""
-library.filterNotes()
-library.select(scope: .folder("Архив"))
-check(library.visibleNotes.count == 240 && library.notesView.numberOfRows == 240, "Large folder remains a scrollable native list")
-library.sort.selectItem(at: 1)
-library.changeSort()
-check(library.visibleNotes.first?.title == "Заметка 0", "Natural title sorting")
-check(LibraryExpansionGesture.isArmed(requestedWidth: 700, maximumWidth: 620), "Deliberate overshoot arms windowed library")
-check(!LibraryExpansionGesture.isArmed(requestedWidth: 699, maximumWidth: 620), "Ordinary resize does not expand")
-check(notes.sideHandle.endResize != nil && notes.libraryButton.action == #selector(NotesApp.showNotesLibrary), "Resize-release and explicit library button connected")
-check(library.window?.collectionBehavior.contains(.fullScreenAuxiliary) == true, "Library can appear above a full-screen editor without switching Spaces")
-notes.showNotesLibrary()
-check(library.window?.styleMask.contains(.fullScreen) == false && notes.window.isVisible, "Library opens as a regular window and preserves editor")
-let libraryAction = notes.noteActions.first { $0.id == "notesLibrary" }!
-check(notes.actionBinding(libraryAction).0 == "l" && notes.actionBinding(libraryAction).1 == [.command, .shift], "All-notes shortcut defaults to Command-Shift-L")
-check(settings.actionLabels["notesLibrary"] != nil, "All-notes shortcut can be changed in settings")
-library.window?.performClose(nil)
-let shortcutItem = notes.shortcutMenuItems["notesLibrary"]!
-notes.performNoteAction(shortcutItem)
-check(library.window?.isVisible == true && library.window?.styleMask.contains(.fullScreen) == false, "Shortcut action opens ordinary all-notes window")
-let resizedFrame = NSRect(x: 100, y: 120, width: 1010, height: 650)
-library.window?.setFrame(resizedFrame, display: true)
-library.window?.performClose(nil)
-notes.showNotesLibrary()
-check(library.window?.frame == resizedFrame, "Reopening library preserves user window size and position")
-library.select(scope: .root)
-library.toggleExclusion()
-check(library.selectedNote.map { notes.groupingExclusions.contains($0.path) } == true, "Library exclusion action reaches shared state")
-library.toggleExclusion()
-library.select(scope: .folder("Учёба/Алгебра"))
-let opening = library.selectedNote!.url
-library.openSelectedNote()
-check(notes.currentURL?.path == opening.path && library.window?.isVisible == false, "Double-click action opens selected note in sole editor")
+check(flatten(notes.tree).map { $0.url.deletingPathExtension().lastPathComponent } == ["Уравнения"], "Sidebar searches note contents")
+check(notes.currentURL?.path == renamed.path, "Sidebar filtering leaves the current note open")
+notes.searchField.stringValue = "нет такой заметки"
+notes.applySearch()
+check(notes.tree.isEmpty, "No-match sidebar clears the tree")
+notes.showNotesSidebar()
+check(flatten(notes.tree).count == 245, "Show sidebar resets the search")
 notes.openCalendarNoteURL(backend.events[identifier]!.noteURL)
 check(notes.currentURL?.path == renamed.path, "Calendar return link opens the linked note")
-print("PASS library: 245 notes, folders, nested scopes, search, preview, empty state, sorting, double click, exclusions and fullscreen entry")
+
+let sortFixture = fixture.appendingPathComponent("Сортировка")
+try write("Сортировка/Альфа.md", "Первая")
+try write("Сортировка/Янтарь.md", "Вторая")
+let ordinary = sortFixture.appendingPathComponent("Альфа.md")
+let prominent = sortFixture.appendingPathComponent("Янтарь.md")
+let early = Date(timeIntervalSince1970: 1_600_000_000)
+let later = Date(timeIntervalSince1970: 1_650_000_000)
+let latest = Date(timeIntervalSince1970: 1_700_000_000)
+try manager.setAttributes([.modificationDate: latest], ofItemAtPath: ordinary.path)
+try manager.setAttributes([.creationDate: early], ofItemAtPath: ordinary.path)
+try manager.setAttributes([.modificationDate: later], ofItemAtPath: prominent.path)
+try manager.setAttributes([.creationDate: later], ofItemAtPath: prominent.path)
+notes.refreshTree()
+let sortDeadline = Date().addingTimeInterval(5)
+while !flatten(notes.tree).contains(where: { $0.url.path == ordinary.path }) && Date() < sortDeadline { spin(0.05) }
+func firstSortedNote() -> NoteNode? {
+  flatten(notes.tree).first { $0.url.deletingLastPathComponent().lastPathComponent == "Сортировка" }
+}
+notes.setLibrarySortOrder(.modified)
+check(firstSortedNote()?.url.path == ordinary.path, "Newest edit comes first; actual: \(firstSortedNote()?.url.path ?? "none")")
+notes.setLibrarySortOrder(.added)
+check(firstSortedNote()?.url.path == prominent.path, "Newest creation comes first; actual: \(firstSortedNote()?.url.path ?? "none")")
+notes.setLibrarySortOrder(.title)
+let pin = NSMenuItem()
+pin.representedObject = ["path": notes.relativePath(prominent)]
+notes.contextPinNote(pin)
+check(firstSortedNote()?.url.path == prominent.path, "Independent pin overrides title sort")
+check(!notes.isFavorite(prominent) && notes.pinnedNotePaths.contains(notes.relativePath(prominent)), "Pin does not favorite")
+notes.contextPinNote(pin)
+notes.contextFavorite(pin)
+check(firstSortedNote()?.url.path != prominent.path, "Favorite alone does not affect ordering with setting off")
+settings.favoriteNotesFirst.state = .on
+settings.toggle(settings.favoriteNotesFirst)
+check(firstSortedNote()?.url.path == prominent.path && notes.pinnedNotePaths.isEmpty, "Favorites-first setting affects order without creating a pin")
+var favoriteLink = URLComponents()
+favoriteLink.scheme = "simplenotes"; favoriteLink.host = "favorite"
+favoriteLink.queryItems = [URLQueryItem(name: "id", value: notes.relativePath(prominent))]
+notes.openCalendarNoteURL(URL(string: "simplenotes://favorites")!)
+check(notes.menuVisible && flatten(notes.tree).map(\.url.path) == [prominent.path], "Favorites widget background shows filtered sidebar")
+notes.openCalendarNoteURL(favoriteLink.url!)
+check(notes.currentURL?.path == prominent.path && notes.window.isVisible, "Favorite widget row opens the exact note in the main editor")
+check(!application.windows.contains(where: { $0.title == "Библиотека заметок" }), "No detached library appears")
+notes.showNotesSidebar()
+settings.favoriteNotesFirst.state = .off
+settings.toggle(settings.favoriteNotesFirst)
+check(firstSortedNote()?.url.path != prominent.path, "Turning off the setting restores the chosen sort")
+notes.contextFavorite(pin)
+print("PASS library ordering: modified, created, natural title, independent pins and favorites preference")
 
 if CommandLine.arguments.contains("--ui") {
  application.finishLaunching()
- notes.showNotesLibrary()
- library.select(scope: .folder("Учёба"))
- library.window?.makeKeyAndOrderFront(nil)
+ notes.showNotesSidebar()
  print("UI_READY: fake calendar and temporary notes only")
  let stop = URL(fileURLWithPath: "/tmp/simplenotes-calendar-library-ui-stop")
  try? manager.removeItem(at: stop)
@@ -308,6 +294,5 @@ notes.externalWatchWork?.cancel()
 notes.externalFileWatch?.cancel()
 notes.externalDirectoryWatch?.cancel()
 notes.indexQueue.cancelAllOperations()
-notes.libraryController?.window?.orderOut(nil)
 notes.window.orderOut(nil)
 print("PASS \(checks) focused calendar/library checks. Real calendars and user notes were not modified.")

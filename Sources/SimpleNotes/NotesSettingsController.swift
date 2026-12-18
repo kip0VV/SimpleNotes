@@ -14,7 +14,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     }
   }
   unowned let app: NotesApp
-  let widgetEnabled = NSButton(checkboxWithTitle: "Показывать полотно в виджете macOS", target: nil, action: nil)
+  let widgetEnabled = NSButton(checkboxWithTitle: "Показывать данные SimpleNotes в виджетах macOS", target: nil, action: nil)
   let calendarIntegration = NSButton(checkboxWithTitle: "Разрешить интеграцию с Календарём", target: nil, action: nil)
   let calendarStatus = NSTextField(wrappingLabelWithString: "")
   var calendarAccessRequest: UUID?
@@ -61,7 +61,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   var pdfSelection = PDFNoteSelection(notes: [], preferred: nil)
   var exportingPDF = false
   private var switches: [NSSwitch] = []
-  private var preferences: [NSButton] { [dates, notifications, hideReminderPanel] }
+  private var preferences: [NSButton] { [dates, notifications, hideReminderPanel, favoriteNotesFirst] }
   private func preferenceRow(_ option: NSButton) -> NSView {
     let toggle = NSSwitch()
     toggle.tag = preferences.firstIndex(of: option)!
@@ -82,6 +82,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   let notifications = NSButton(
     checkboxWithTitle: "Уведомления о заметках", target: nil, action: nil)
   let hideReminderPanel = NSButton(checkboxWithTitle: "Напоминания в библиотеке", target: nil, action: nil)
+  let favoriteNotesFirst = NSButton(checkboxWithTitle: "Показывать избранные заметки сверху", target: nil, action: nil)
   let shortcut = NSTextField(labelWithString: "")
   var actionLabels: [String: NSTextField] = [:]
   let folder = NSTextField(wrappingLabelWithString: "")
@@ -148,6 +149,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       ])
       item.view = scroll
       let section = ModernButton(title: title, target: self, action: #selector(chooseSection(_:)))
+      section.showsSelection = true
       section.tag = tabs.numberOfTabViewItems
       section.role = .plain
       section.alignment = .left
@@ -199,6 +201,10 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     let datesRow = preferenceRow(dates)
     stack.addArrangedSubview(datesRow)
     datesRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    section("Библиотека", in: stack)
+    let favoritesRow = preferenceRow(favoriteNotesFirst)
+    stack.addArrangedSubview(favoritesRow)
+    favoritesRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     section("Напоминания", in: stack)
     let notificationsRow = preferenceRow(notifications)
     stack.addArrangedSubview(notificationsRow)
@@ -220,32 +226,15 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       control.target = self
       control.action = #selector(toggle(_:))
     }
-    let calendarTab = tab("Интеграции")
-    let calendarHeading = NSTextField(labelWithString: "Заметки в календаре")
-    calendarHeading.font = .systemFont(ofSize: 18, weight: .semibold)
-    calendarTab.addArrangedSubview(calendarHeading)
-    let calendarHint = NSTextField(wrappingLabelWithString:
-      "Разреши доступ к Календарю macOS, чтобы создавать события из заметок.")
-    calendarTab.addArrangedSubview(calendarHint)
-    calendarHint.widthAnchor.constraint(equalTo: calendarTab.widthAnchor).isActive = true
-    calendarIntegration.target = self
-    calendarIntegration.action = #selector(toggleCalendarIntegration)
-    calendarTab.addArrangedSubview(calendarIntegration)
-    calendarStatus.textColor = .secondaryLabelColor
-    calendarTab.addArrangedSubview(calendarStatus)
-    calendarStatus.widthAnchor.constraint(equalTo: calendarTab.widthAnchor).isActive = true
-    calendarTab.addArrangedSubview(button("Разрешения календаря в macOS…", #selector(openCalendarPermissions)))
-    let calendarDetails = NSTextField(wrappingLabelWithString:
-      "Событие содержит текст и ссылку на заметку. После отключения уже созданные события сохранятся и перестанут обновляться.")
-    calendarDetails.textColor = .secondaryLabelColor
-    calendarTab.addArrangedSubview(calendarDetails)
-    calendarDetails.widthAnchor.constraint(equalTo: calendarTab.widthAnchor).isActive = true
-    let widget = calendarTab
+    let widget = tab("Интеграции")
     section("Виджет macOS", in: widget)
     widgetEnabled.target = self; widgetEnabled.action = #selector(toggleWidget)
     widget.addArrangedSubview(widgetEnabled)
+    let refreshWidgets = ModernButton(title: "Обновить виджеты", target: app, action: #selector(NotesApp.refreshDesktopWidgets))
+    refreshWidgets.role = .secondary
+    widget.addArrangedSubview(refreshWidgets)
     let widgetHint = NSTextField(wrappingLabelWithString: WidgetBoardBridge.available
-      ? "В меню «Изменить виджеты» выбери «Список по датам» или «Полотно дат». Цвет карточки показывает приоритет."
+      ? "В меню «Изменить виджеты» можно добавить «Полотно дат», «Список по датам», «Избранные заметки» или «План на день»."
       : "Виджеты недоступны в этой сборке. Проверь расширение WidgetKit и App Group.")
     widgetHint.textColor = .secondaryLabelColor; widget.addArrangedSubview(widgetHint)
     widgetHint.widthAnchor.constraint(equalTo: widget.widthAnchor).isActive = true
@@ -322,7 +311,11 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
 
   @objc private func toggleWidget() {
     app.defaults.set(widgetEnabled.state == .on, forKey: "widgetEnabled")
-    if let cards = try? DateBoardStore(defaults: app.defaults).load(app.root) { WidgetBoardBridge.publish(cards) }
+    if widgetEnabled.state == .on {
+      if let cards = try? DateBoardStore(defaults: app.defaults).load(app.root) { WidgetBoardBridge.publish(cards) }
+      app.publishFavoriteNotes()
+      try? DateDayPlanStore(defaults: app.defaults).publish(app.root)
+    } else { WidgetBoardBridge.clearSnapshots() }
   }
   func refresh() {
     widgetEnabled.isEnabled = WidgetBoardBridge.available
@@ -335,6 +328,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     }
     window?.contentView?.layer?.backgroundColor = ModernPalette.surface.cgColor
     dates.state = app.showDates ? .on : .off
+    favoriteNotesFirst.state = app.prioritizeFavoriteNotes ? .on : .off
     notifications.state = app.notificationsEnabled ? .on : .off
     hideReminderPanel.state = app.reminderSidebarHidden ? .off : .on
     for control in switches {
@@ -481,6 +475,9 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     switch sender {
     case hideReminderPanel: app.toggleReminderSidebar()
     case dates: app.toggleDate()
+    case favoriteNotesFirst:
+      app.defaults.set(sender.state == .on, forKey: "prioritizeFavoriteNotes")
+      app.applySearch()
     default:
       if sender.state == .on {
         app.enableNotifications { [weak self] granted in

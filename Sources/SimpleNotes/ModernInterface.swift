@@ -19,9 +19,49 @@ enum ModernPalette {
 }
 
 final class ModernButton: NSButton {
-  enum Role { case plain, secondary, primary, danger }
+  enum Role { case plain, secondary, primary, danger, menu }
   var role = Role.plain { didSet { needsDisplay = true } }
+  var showsSelection = false { didSet { needsDisplay = true } }
   private var hovering = false
+
+  static func menuTrigger(_ label: String, target: AnyObject?, action: Selector?) -> ModernButton {
+    let button = ModernButton(title: "", target: target, action: action)
+    button.role = .menu
+    button.setButtonType(.momentaryChange)
+    button.isBordered = false
+    button.focusRingType = .none
+    button.setAccessibilityLabel(label)
+    button.toolTip = label
+    return button
+  }
+
+  var hasTransientHighlight: Bool {
+    guard role != .menu, isEnabled, let window = window, window.isKeyWindow, NSApp.isActive else { return false }
+    let pointer = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+    return (hovering || isHighlighted) && visibleRect.contains(pointer)
+  }
+  func resetTransientHighlight() {
+    hovering = false
+    highlight(false)
+    needsDisplay = true
+  }
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+    super.viewWillMove(toWindow: newWindow)
+    resetTransientHighlight()
+  }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let window = window {
+      NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey(_:)),
+        name: NSWindow.didResignKeyNotification, object: window)
+    }
+  }
+  @objc private func windowResignedKey(_ notification: Notification) { resetTransientHighlight() }
+  override func mouseDown(with event: NSEvent) {
+    defer { highlight(false); needsDisplay = true }
+    super.mouseDown(with: event)
+  }
   private var displayTitle: String { imagePosition == .imageOnly || (image != nil && title == "Button") ? "" : title }
   override var intrinsicContentSize: NSSize {
     let height: CGFloat = controlSize == .small ? 28 : 32
@@ -31,15 +71,27 @@ final class ModernButton: NSButton {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     trackingAreas.forEach(removeTrackingArea)
-    addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
   }
   override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
   override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
   override func draw(_ dirtyRect: NSRect) {
+    if role == .menu {
+      // Draw the icon at its natural size; SF Symbol scaling can flatten the dots.
+      // Commands have no selected/pressed background, even while AppKit tracks a menu.
+      (isEnabled ? ModernPalette.text : ModernPalette.muted.withAlphaComponent(0.5)).setFill()
+      let diameter: CGFloat = 3
+      for offset in [-5.0, 0.0, 5.0] {
+        let x = bounds.midX + CGFloat(offset) - diameter / 2
+        let y = bounds.midY - diameter / 2
+        NSBezierPath(ovalIn: NSRect(x: x, y: y, width: diameter, height: diameter)).fill()
+      }
+      return
+    }
     let background: NSColor
     if role == .primary { background = ModernPalette.accent.withAlphaComponent(isEnabled ? 1 : 0.4) }
-    else if state == .on { background = ModernPalette.selection }
-    else if hovering || isHighlighted { background = ModernPalette.hover }
+    else if showsSelection && state == .on { background = ModernPalette.selection }
+    else if hasTransientHighlight { background = ModernPalette.hover }
     else { background = role == .secondary ? ModernPalette.hover : .clear }
     background.setFill()
     NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 7, yRadius: 7).fill()
@@ -130,7 +182,5 @@ extension NotesApp {
     (saveNoteButton as? ModernButton)?.role = .primary
     saveNoteButton?.title = "Сохранить"
     saveNoteButton?.toolTip = "Сохранить заметку · ⌘↩"
-    libraryButton.contentTintColor = ModernPalette.accent
-    libraryController?.applyModernStyle()
   }
 }

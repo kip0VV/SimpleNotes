@@ -38,7 +38,7 @@ let settings = NotesSettingsController(app: notes); notes.settingsController = s
 let tabs = settings.workspaceTabs!.tabViewItems.compactMap { $0.identifier as? String }
 check(!tabs.contains("Боковое меню"), "Legacy sidebar settings removed")
 for tab in ["Общие", "Интеграции", "Экспорт PDF", "Горячие клавиши", "Панели"] { check(tabs.contains(tab), "Settings preserved: " + tab) }
-check(settings.theme.numberOfItems == 3 && settings.pdfExport.target != nil && settings.calendarIntegration.target != nil, "Existing settings controls retain actions")
+check(settings.theme.numberOfItems == 3 && settings.pdfExport.target != nil && settings.calendarIntegration.superview == nil && settings.widgetEnabled.target != nil, "Calendar is not exposed and widget settings remain wired")
 check(settings.actionLabels.count == notes.noteActions.count, "All configurable shortcuts preserved")
 let before = ws.frames["sidebar"]!
 ws.move("sidebar", dx: 36, dy: 0); ws.finishGesture()
@@ -95,7 +95,7 @@ check(!ws.main.isHidden, "Collapsed editor returns through View")
 notes.focusNoteFind(); spin()
 check(notes.workspaceFindBar?.isHidden == false && notes.workspaceFindBar!.frame.minX == 24, "Expanded search aligns to panel padding")
 notes.setNoteFindExpanded(false, animated: false); spin()
-check(notes.workspaceFindBar?.isHidden == true && notes.readingFocusButton.isHidden && notes.libraryButton.isHidden, "No loose search or expand buttons in compact layout")
+check(notes.workspaceFindBar?.isHidden == true && notes.readingFocusButton.isHidden, "No loose search or expand buttons in compact layout")
 
 ws.setVisible("sidebar", false); check(ws.sidebar.isHidden, "Sidebar hidden through View")
 ws.setVisible("sidebar", true); check(!ws.sidebar.isHidden, "Sidebar restored")
@@ -126,7 +126,7 @@ ws.activatePanel(containing: notes.sidebarView)
 check(notes.window.contentView?.subviews.last === ws.sidebar, "Clicking library raises it over editor")
 ws.activatePanel(containing: ws.toolsTabs)
 check(notes.window.contentView?.subviews.last === ws.toolsPanel, "Clicking tool content raises its panel")
-check(ws.refreshWheel?.superview === ws.sidebar.body, "Refresh wheel lives beside footer status")
+check(ws.refreshWheel?.superview === ws.sidebar.body, "Refresh wheel lives in the library panel")
 let emptyPoint = NSPoint(x: ws.toolsPanel.bounds.midX, y: 30)
 check(ws.toolsPanel.hitTest(ws.toolsPanel.convert(emptyPoint, to: ws.toolsPanel.superview)) != nil, "Empty inspector surface blocks clicks to editor underneath")
 let outside = NSPoint(x: -2, y: ws.toolsPanel.bounds.midY)
@@ -140,6 +140,63 @@ ws.refreshControls(); notes.window.contentView?.layoutSubtreeIfNeeded()
 check(notes.titleHeight.constant > 70 && notes.titleField.cell?.isScrollable == false, "Long title wraps and pushes divider down")
 notes.titleField.stringValue = titleBefore; ws.refreshControls()
 check(ws.noteTabs.urls.count >= 1, "Opened note recorded as a browser tab")
+let scratchTab = temporary.appendingPathComponent("Проверка двух вкладок.md")
+try "Тест.".write(to: scratchTab, atomically: true, encoding: .utf8)
+func tabChips() -> [NSStackView] {
+  let scroller = ws.noteTabs.subviews.first as? NSScrollView
+  return (scroller?.documentView as? NSStackView)?.arrangedSubviews.compactMap { $0 as? NSStackView } ?? []
+}
+notes.window.contentView?.layoutSubtreeIfNeeded()
+check(ws.noteTabs.frame.height <= 22.5, "Note tabs use a 22-point strip, not a large accent block")
+if ws.noteTabs.urls.count == 1 {
+  check(tabChips().first?.layer?.backgroundColor?.alpha == 0, "Single note tab has no competing pill")
+}
+ws.noteTabs.record(scratchTab)
+if let activeChip = tabChips().first(where: { row in
+  (row.arrangedSubviews.first as? NSButton)?.title == notes.currentURL?.deletingPathExtension().lastPathComponent
+}) {
+  check(activeChip.layer?.backgroundColor == ModernPalette.hover.cgColor, "Several tabs use neutral active highlight, not accent")
+  check(activeChip.arrangedSubviews.count == 2 && (activeChip.arrangedSubviews.last as? NSButton)?.image != nil,
+        "Close control stays inside the note tab")
+} else { check(false, "Active note remains identifiable among multiple tabs") }
+ws.noteTabs.removeDeletedEntries(in: scratchTab)
+
+let originalFormattingBody = notes.editor.string
+let formattingText = "🙂 Слово на строке"
+notes.editor.string = formattingText
+let formattingSelection = (formattingText as NSString).range(of: "Слово")
+notes.formatText(1, range: formattingSelection)
+check(notes.editor.string == "🙂 **Слово** на строке", "Bold only changes the selected UTF-16 word")
+notes.formatText(2, range: notes.editor.selectedRange())
+check(notes.editor.string == "🙂 **_Слово_** на строке", "Italic composes with bold without overlapping delimiters")
+notes.formatText(2, range: notes.editor.selectedRange())
+notes.formatText(1, range: notes.editor.selectedRange())
+check(notes.editor.string == formattingText, "Formatting toggles preserve the original word and line")
+notes.editor.string = originalFormattingBody
+let actionAnchor = ModernButton.menuTrigger("Действия с заметкой", target: nil, action: nil)
+actionAnchor.frame = NSRect(x: 50, y: 30, width: 30, height: 28)
+notes.window.contentView!.addSubview(actionAnchor)
+notes.window.makeKeyAndOrderFront(nil)
+func anchorPixels() -> Data? {
+  guard let bitmap = actionAnchor.bitmapImageRepForCachingDisplay(in: actionAnchor.bounds) else { return nil }
+  actionAnchor.cacheDisplay(in: actionAnchor.bounds, to: bitmap)
+  return bitmap.representation(using: .png, properties: [:])
+}
+let idleDots = anchorPixels()
+let actionsMenu = NSMenu()
+actionsMenu.addItem(withTitle: "Действия", action: nil, keyEquivalent: "")
+actionsMenu.addItem(withTitle: "Действие", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "")
+let popover = WorkspaceActionsPopover(menu: actionsMenu)
+popover.present(from: actionAnchor)
+spin()
+check(popover.isShown && !actionAnchor.hasTransientHighlight, "Command icon is not painted as selected while its menu is open")
+actionAnchor.state = .on
+actionAnchor.highlight(true)
+check(idleDots != nil && anchorPixels() == idleDots, "Three-dot drawing is identical even with stale native selected and highlighted state")
+popover.performClose(nil)
+spin()
+check(!popover.isShown && !actionAnchor.isHighlighted && anchorPixels() == idleDots, "Dismissal restores identical idle pixels")
+actionAnchor.removeFromSuperview()
 let geometry = notes.editorScroll.frame
 notes.editor.string = "[слово]{text-blue}"
 notes.editor.setSelectedRange(NSRange(location: 3, length: 0)); ws.updateContextFormatting()

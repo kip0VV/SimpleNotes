@@ -35,7 +35,7 @@ extension NotesApp {
     error: AutoreleasingUnsafeMutablePointer<NSString?>
   ) {
     DispatchQueue.main.async { [weak self] in
-      self?.openQuickNote()
+      self?.requestQuickNoteFromShortcut()
     }
   }
 

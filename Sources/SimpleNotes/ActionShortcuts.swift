@@ -17,7 +17,7 @@ extension NotesApp {
       NoteAction(id: "normalWindow", title: "Открыть обычное окно", group: "Заметки", key: "\r", modifiers: [.command, .shift]),
       NoteAction(id: "save", title: "Сохранить заметку", group: "Заметки", key: "\r"),
       NoteAction(
-        id: "topic", title: "Новая тема", group: "Заметки", key: "n", modifiers: [.command, .shift]),
+        id: "topic", title: "Новая папка", group: "Заметки", key: "n", modifiers: [.command, .shift]),
       NoteAction(id: "search", title: "Поиск по всем заметкам", group: "Навигация"),
       NoteAction(id: "noteFind", title: "Поиск в открытой заметке", group: "Навигация", key: "f"),
       NoteAction(id: "noteFindNext", title: "Следующее совпадение", group: "Навигация", key: "g"),
@@ -35,7 +35,6 @@ extension NotesApp {
       NoteAction(id: "folder", title: "Открыть папку темы в Finder", group: "Навигация"),
       NoteAction(id: "dateBoard", title: "Полотно дат", group: "Навигация", key: "d", modifiers: [.command, .shift]),
       NoteAction(id: "noteToDateBoard", title: "Заметку на полотно дат…", group: "Навигация"),
-      NoteAction(id: "notesLibrary", title: "Открыть все заметки", group: "Навигация", key: "l", modifiers: [.command, .shift]),
       NoteAction(id: "library", title: "Открыть всю библиотеку в Finder", group: "Навигация"),
       NoteAction(id: "zoomIn", title: "Увеличить масштаб", group: "Масштаб", key: "="),
       NoteAction(id: "zoomOut", title: "Уменьшить масштаб", group: "Масштаб", key: "-"),
@@ -312,7 +311,6 @@ extension NotesApp {
     case "folder": openFolder()
     case "dateBoard": showDateBoard()
     case "noteToDateBoard": addCurrentNoteToDateBoard()
-    case "notesLibrary": showNotesLibrary()
     case "library": openAllNotes()
     case "zoomIn": zoomIn()
     case "zoomOut": zoomOut()

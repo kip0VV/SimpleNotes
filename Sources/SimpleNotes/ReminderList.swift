@@ -197,6 +197,7 @@ extension NotesApp {
   @objc func showAllReminders() {
     if remindersController == nil { remindersController = RemindersWindowController(app: self) }
     remindersController?.refresh(activeReminders())
+    if floatingWorkspace?.presentEmbedded("reminders") == true { return }
     remindersController?.showWindow(nil)
     remindersController?.window?.makeKeyAndOrderFront(nil)
   }

@@ -158,16 +158,39 @@ extension NotesApp: UNUserNotificationCenterDelegate {
     defaults.set(recorder.label, forKey: "quickNoteLabel")
   }
 
+  func requestQuickNoteFromShortcut() {
+    let now = ProcessInfo.processInfo.systemUptime
+    guard now - lastQuickNoteShortcutTime >= 0.35 else { return }
+    lastQuickNoteShortcutTime = now
+    openQuickNote()
+  }
+
   func installQuickNoteHandler() {
+    if quickNoteLocalKeyMonitor == nil {
+      quickNoteLocalKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        guard let self, self.quickHotKey != nil, !event.isARepeat,
+          Int(event.keyCode) == self.defaults.integer(forKey: "quickNoteKeyCode"),
+          event.modifierFlags.intersection([.command, .control, .option, .shift])
+            == self.eventModifiers(UInt32(self.defaults.integer(forKey: "quickNoteModifiers")))
+        else { return event }
+        DispatchQueue.main.async { [weak self] in self?.requestQuickNoteFromShortcut() }
+        return nil
+      }
+    }
+    guard quickHotKeyHandler == nil else { return }
     var type = EventTypeSpec(
       eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
     InstallEventHandler(
       GetApplicationEventTarget(),
-      { _, _, context in
-        guard let context = context else { return OSStatus(eventNotHandledErr) }
+      { _, event, context in
+        guard let event, let context else { return OSStatus(eventNotHandledErr) }
+        var hotKey = EventHotKeyID()
+        guard GetEventParameter(event, EventParamName(kEventParamDirectObject),
+          EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKey) == noErr,
+          hotKey.signature == 0x534E_4F54, hotKey.id == 1 else { return OSStatus(eventNotHandledErr) }
         let owner = Unmanaged<NotesApp>.fromOpaque(context).takeUnretainedValue()
         DispatchQueue.main.async {
-          owner.openQuickNote()
+          owner.requestQuickNoteFromShortcut()
         }
         return noErr
       }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &quickHotKeyHandler)
@@ -182,8 +205,8 @@ extension NotesApp: UNUserNotificationCenterDelegate {
     var reference: EventHotKeyRef?
     let identifier = EventHotKeyID(signature: 0x534E_4F54, id: 1)
     guard
-      RegisterEventHotKey(key, modifiers, identifier, GetApplicationEventTarget(), 0, &reference)
-        == noErr
+      RegisterEventHotKey(key, modifiers, identifier, GetApplicationEventTarget(),
+        OptionBits(kEventHotKeyExclusive), &reference) == noErr, reference != nil
     else { return false }
     if let old = quickHotKey { UnregisterEventHotKey(old) }
     quickHotKey = reference

@@ -1,4 +1,6 @@
 import Cocoa
+import SwiftUI
+import UniformTypeIdentifiers
 
 /// Day-only dates stay stable across time zone changes. Text and note links are independent.
 struct DateBoardCard: Codable, Equatable {
@@ -19,6 +21,17 @@ struct DateBoardCard: Codable, Equatable {
   var width: Double? = nil
   var height: Double? = nil
   var fontSize: Double? = nil
+  // A missing value keeps the existing default in both the app and the widget.
+  var backgroundOpacity: Double? = nil
+  var normalizedBackgroundOpacity: Double? {
+    guard let value = backgroundOpacity, value.isFinite else { return nil }
+    return min(1, max(0, value))
+  }
+  var normalizedAppearance: Self {
+    var card = self
+    card.backgroundOpacity = normalizedBackgroundOpacity
+    return card
+  }
   var cardWidth: Double { min(1000, max(150, width ?? 214 * displayScale)) }
   var cardHeight: Double { min(1000, max(110, height ?? 188 * displayScale)) }
   var textSize: Double { min(48, max(10, fontSize ?? 13 * displayScale)) }
@@ -41,6 +54,47 @@ struct DateBoardCard: Codable, Equatable {
   }
 }
 
+struct DateBoardCountdown {
+  let card: DateBoardCard
+  let days: Int
+
+  var label: String {
+    switch days {
+    case 0: return "Сегодня"
+    case 1: return "Завтра"
+    default:
+      let last = days % 10
+      let ending = (11...14).contains(days % 100) ? "дней"
+        : last == 1 ? "день" : (2...4).contains(last) ? "дня" : "дней"
+      return "Через \(days) \(ending)"
+    }
+  }
+
+  static func upcoming(_ cards: [DateBoardCard], now: Date = Date(),
+                       calendar: Calendar = DayPlanCalendar.calendar) -> [Self] {
+    let today = calendar.startOfDay(for: now)
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.timeZone = calendar.timeZone
+    formatter.dateFormat = "yyyy-MM-dd"
+    formatter.isLenient = false
+    return cards.compactMap { card -> Self? in
+      guard !card.completed, let date = formatter.date(from: card.day),
+            formatter.string(from: date) == card.day,
+            let days = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: date)).day,
+            days >= 0 else { return nil }
+      return Self(card: card, days: days)
+    }.sorted {
+      if $0.days != $1.days { return $0.days < $1.days }
+      if ($0.card.priority ?? 0) != ($1.card.priority ?? 0) {
+        return ($0.card.priority ?? 0) > ($1.card.priority ?? 0)
+      }
+      return $0.card.id < $1.card.id
+    }
+  }
+}
+
 /// Separate namespace per canonical library root; does not alter Markdown files or calendar events.
 final class DateBoardStore {
   let defaults: UserDefaults
@@ -53,9 +107,10 @@ final class DateBoardStore {
       cards.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.x >= 0 && $0.y >= 0 && ($0.scale?.isFinite ?? true) && ($0.width?.isFinite ?? true) && ($0.height?.isFinite ?? true) && ($0.fontSize?.isFinite ?? true) }) else {
       throw NoteCalendarError.message("Не удалось прочитать расположение карточек. Сохранённые данные не изменены.")
     }
-    return cards
+    return cards.map(\.normalizedAppearance)
   }
-  func save(_ cards: [DateBoardCard], library: URL) throws {
+  func save(_ input: [DateBoardCard], library: URL) throws {
+    let cards = input.map(\.normalizedAppearance)
     let data = try JSONEncoder().encode(cards)
     var boards = defaults.dictionary(forKey: "dateBoards") as? [String: Data] ?? [:]
     boards[key(library)] = data
@@ -140,7 +195,8 @@ final class DateBoardCardView: NSView {
   init(card: DateBoardCard) {
     self.card = card
     super.init(frame: NSRect(x: card.x, y: card.y, width: card.cardWidth, height: card.cardHeight))
-    wantsLayer = true; layer?.backgroundColor = ModernPalette.surface.cgColor
+    wantsLayer = true
+    layer?.backgroundColor = ModernPalette.surface.withAlphaComponent(card.normalizedBackgroundOpacity ?? 1).cgColor
     layer?.borderColor = ModernPalette.line.cgColor; layer?.borderWidth = 1
     layer?.cornerRadius = 12; layer?.masksToBounds = true
     accent.wantsLayer = true
@@ -277,13 +333,17 @@ final class DateBoardEditor: NSWindowController {
   let text: NSTextView = CardTextView()
   let priority = NSPopUpButton()
   let note = NSPopUpButton()
+  let opacitySlider = NSSlider()
+  let opacityValue = NSTextField(labelWithString: "")
+  private var editedOpacity: Double?
   let errorLabel = NSTextField(labelWithString: "")
   let original: DateBoardCard
   var onSave: ((DateBoardCard) throws -> Void)?
   var onClose: (() -> Void)?
   init(card: DateBoardCard, notes: [(String, String)]) {
     original = card
-    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 238),
+    editedOpacity = card.normalizedBackgroundOpacity
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 274),
       styleMask: [.titled], backing: .buffered, defer: false)
     panel.title = "Дата и запись"
     panel.titleVisibility = .hidden
@@ -300,10 +360,10 @@ final class DateBoardEditor: NSWindowController {
     date.setAccessibilityLabel("Дата события")
     date.isBordered = false; date.drawsBackground = false
     date.font = .systemFont(ofSize: 14, weight: .semibold)
-    date.frame = NSRect(x: 16, y: 197, width: 104, height: 24)
+    date.frame = NSRect(x: 16, y: 233, width: 104, height: 24)
     let calendarButton = ModernButton(image: NSImage(systemSymbolName: "calendar", accessibilityDescription: "Выбрать день в календаре")!, target: self, action: #selector(showMonth(_:)))
     calendarButton.imagePosition = .imageOnly; calendarButton.role = .secondary
-    calendarButton.frame = NSRect(x: 119, y: 196, width: 30, height: 28)
+    calendarButton.frame = NSRect(x: 119, y: 232, width: 30, height: 28)
     content.addSubview(calendarButton)
     priority.addItems(withTitles: ["Без приоритета", "Низкий", "Средний", "Высокий"])
     priority.setAccessibilityLabel("Приоритет")
@@ -315,9 +375,9 @@ final class DateBoardEditor: NSWindowController {
       }
     }
     priority.selectItem(at: min(3, max(0, card.priority ?? 0)))
-    priority.frame = NSRect(x: 166, y: 197, width: 158, height: 25)
+    priority.frame = NSRect(x: 166, y: 233, width: 158, height: 25)
     priority.isBordered = false; priority.font = .systemFont(ofSize: 12)
-    let scroll = NSScrollView(frame: NSRect(x: 16, y: 95, width: 308, height: 91))
+    let scroll = NSScrollView(frame: NSRect(x: 16, y: 131, width: 308, height: 91))
     scroll.borderType = .noBorder; scroll.hasVerticalScroller = true
     scroll.wantsLayer = true; scroll.layer?.cornerRadius = 10
     scroll.backgroundColor = ModernPalette.canvas
@@ -333,8 +393,8 @@ final class DateBoardEditor: NSWindowController {
     text.setAccessibilityLabel("Текст события")
     scroll.documentView = text
     let link = NSImageView(image: NSImage(systemSymbolName: "link", accessibilityDescription: nil)!)
-    link.contentTintColor = ModernPalette.muted; link.frame = NSRect(x: 18, y: 64, width: 16, height: 16)
-    note.frame = NSRect(x: 40, y: 59, width: 284, height: 26)
+    link.contentTintColor = ModernPalette.muted; link.frame = NSRect(x: 18, y: 100, width: 16, height: 16)
+    note.frame = NSRect(x: 40, y: 95, width: 284, height: 26)
     note.font = .systemFont(ofSize: 12); note.isBordered = false
     note.cell?.lineBreakMode = .byTruncatingMiddle
     note.addItem(withTitle: "Связать с заметкой…")
@@ -344,6 +404,32 @@ final class DateBoardEditor: NSWindowController {
       else { note.addItem(withTitle: "Не найдена: " + path); note.lastItem?.representedObject = path; note.select(note.lastItem) }
     }
     note.setAccessibilityLabel("Связать с заметкой")
+    let opacityLabel = NSTextField(labelWithString: "Непрозрачность фона")
+    opacityLabel.font = .systemFont(ofSize: 11)
+    opacityLabel.textColor = ModernPalette.text
+    opacityLabel.frame = NSRect(x: 16, y: 62, width: 126, height: 18)
+    opacitySlider.minValue = 0; opacitySlider.maxValue = 100
+    opacitySlider.isContinuous = true
+    opacitySlider.controlSize = .small
+    opacitySlider.setAccessibilityLabel("Непрозрачность фона")
+    opacitySlider.toolTip = "0% — только текст и контур, 100% — плотный фон"
+    opacitySlider.target = self; opacitySlider.action = #selector(changeOpacity(_:))
+    opacitySlider.frame = NSRect(x: 145, y: 60, width: 106, height: 22)
+    opacityValue.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+    opacityValue.textColor = ModernPalette.muted
+    opacityValue.alignment = .right
+    opacityValue.frame = NSRect(x: 250, y: 62, width: 41, height: 18)
+    let resetOpacityButton = ModernButton(
+      image: NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: nil)!,
+      target: self, action: #selector(resetOpacity))
+    resetOpacityButton.imagePosition = .imageOnly
+    resetOpacityButton.controlSize = .small
+    resetOpacityButton.role = .plain
+    resetOpacityButton.toolTip = "Вернуть исходный фон"
+    resetOpacityButton.setAccessibilityLabel("Вернуть непрозрачность по умолчанию")
+    resetOpacityButton.frame = NSRect(x: 295, y: 57, width: 30, height: 27)
+    updateOpacityPresentation()
+
     errorLabel.font = .systemFont(ofSize: 11); errorLabel.textColor = .systemRed
     errorLabel.frame = NSRect(x: 16, y: 15, width: 126, height: 32)
     errorLabel.maximumNumberOfLines = 2; errorLabel.cell?.wraps = true
@@ -353,7 +439,7 @@ final class DateBoardEditor: NSWindowController {
     let save = ModernButton(title: "Сохранить", target: self, action: #selector(saveEditor))
     save.role = .primary; save.keyEquivalent = "\r"
     save.frame = NSRect(x: 226, y: 13, width: 98, height: 30)
-    for view in [date, priority, scroll, link, note, errorLabel, cancel, save] { content.addSubview(view) }
+    for view in [date, priority, scroll, link, note, opacityLabel, opacitySlider, opacityValue, resetOpacityButton, errorLabel, cancel, save] { content.addSubview(view) }
   }
   required init?(coder: NSCoder) { fatalError() }
   @objc private func showMonth(_ sender: NSButton) {
@@ -375,12 +461,29 @@ final class DateBoardEditor: NSWindowController {
     date.dateValue = monthPicker.dateValue
     calendarPopover?.close()
   }
+  private func updateOpacityPresentation() {
+    let percent = Int(((editedOpacity ?? 1) * 100).rounded())
+    opacitySlider.doubleValue = Double(percent)
+    opacityValue.stringValue = editedOpacity == nil ? "Авто" : "\(percent)%"
+  }
+
+  @objc func changeOpacity(_ sender: NSSlider) {
+    editedOpacity = min(1, max(0, sender.doubleValue.rounded() / 100))
+    updateOpacityPresentation()
+  }
+
+  @objc func resetOpacity() {
+    editedOpacity = nil
+    updateOpacityPresentation()
+  }
+
   @objc func saveEditor() {
     let value = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !value.isEmpty else { errorLabel.stringValue = "Напиши, что будет в эту дату"; return }
     var card = original
     card.day = DateBoardCard.day(date.dateValue)
     card.text = value
+    card.backgroundOpacity = editedOpacity
     card.priority = priority.indexOfSelectedItem > 0 ? priority.indexOfSelectedItem : nil
     card.notePath = note.selectedItem?.representedObject as? String
     do { try onSave?(card); finish() }
@@ -399,12 +502,17 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
   let canvas = DateBoardCanvas()
   let scroll = NSScrollView()
   let status = NSTextField(labelWithString: "")
+  let todayLabel = NSTextField(labelWithString: "")
+  let countdownItems = NSStackView()
+  private var countdownCardID: String?
   let undoDelete = NSButton(title: "Вернуть удалённое", target: nil, action: nil)
   private(set) var cards: [DateBoardCard] = []
   private(set) var library: URL
   private var loaded = false
+  private var dayPlan: DayPlanWindowController?
   private var lastDeleted: DateBoardCard?
   private(set) var editor: DateBoardEditor?
+  var didCloseWidgetWindow: (() -> Void)?
   init(app: NotesApp) {
     self.app = app; store = DateBoardStore(defaults: app.defaults); library = app.root
     let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 480),
@@ -425,9 +533,22 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     add.setAccessibilityLabel("Добавить дату")
     let arrange = ModernButton(title: "Упорядочить", target: self, action: #selector(arrangeCards))
     arrange.role = .plain; arrange.toolTip = "Разложить карточки по датам под ширину окна"
-    for button in [add, arrange] { button.font = .systemFont(ofSize: 12) }
-    let toolbar = NSStackView(views: [add, arrange, NSView()])
+    let plan = ModernButton(title: "План на день", target: self, action: #selector(showDayPlan))
+    plan.image = NSImage(systemSymbolName: "checklist", accessibilityDescription: nil)
+    plan.imagePosition = .imageLeading; plan.role = .secondary
+    for button in [add, arrange, plan] { button.font = .systemFont(ofSize: 12) }
+    let toolbar = NSStackView(views: [add, arrange, plan, NSView()])
     toolbar.spacing = 6
+    todayLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+    todayLabel.textColor = .secondaryLabelColor
+    todayLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+    countdownItems.orientation = .horizontal
+    countdownItems.alignment = .centerY
+    countdownItems.spacing = 4
+    let hotbar = NSStackView(views: [todayLabel, countdownItems, NSView()])
+    hotbar.alignment = .centerY
+    hotbar.spacing = 8
+    hotbar.heightAnchor.constraint(equalToConstant: 28).isActive = true
     undoDelete.target = self; undoDelete.action = #selector(restoreDeleted); undoDelete.isBordered = false
     undoDelete.font = .systemFont(ofSize: 11); undoDelete.isHidden = true
     status.font = .systemFont(ofSize: 10); status.textColor = .gray
@@ -439,13 +560,16 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     footer.spacing = 5
     scroll.documentView = canvas; scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true
     scroll.drawsBackground = true; scroll.backgroundColor = ModernPalette.canvas
-    for view in [toolbar, scroll, footer, status] { view.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(view) }
+    for view in [toolbar, hotbar, scroll, footer, status] { view.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(view) }
     NSLayoutConstraint.activate([
       toolbar.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
       toolbar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
       toolbar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
       toolbar.heightAnchor.constraint(equalToConstant: 30),
-      scroll.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 12),
+      hotbar.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 3),
+      hotbar.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor),
+      hotbar.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
+      scroll.topAnchor.constraint(equalTo: hotbar.bottomAnchor, constant: 7),
       scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
       scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
       footer.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
@@ -455,6 +579,9 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
       status.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
       status.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
     ])
+    for name in [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange] {
+      NotificationCenter.default.addObserver(self, selector: #selector(dateContextChanged(_:)), name: name, object: nil)
+    }
     panel.center(); panel.setFrameAutosaveName("SimpleNotes.DateBoard")
     reloadLibrary()
   }
@@ -463,8 +590,14 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     guard editor == nil else { return }
     library = app.root
     lastDeleted = nil; undoDelete.isHidden = true
-    do { cards = try store.load(library); loaded = true; render() }
-    catch { loaded = false; cards = []; render(); status.stringValue = error.localizedDescription }
+    try? DateDayPlanStore(defaults: app.defaults).publish(library)
+    dayPlan?.model.reload()
+    do {
+      cards = try store.load(library); loaded = true; render()
+      WidgetBoardBridge.publish(cards)
+    } catch {
+      loaded = false; cards = []; render(); status.stringValue = error.localizedDescription
+    }
   }
   private func ready() -> Bool {
     if library.standardizedFileURL != app.root.standardizedFileURL {
@@ -476,9 +609,10 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
   func persist(_ updated: [DateBoardCard]) throws {
     guard ready() else { throw NoteCalendarError.message("Библиотека изменилась. Открой запись заново.") }
     try store.save(updated, library: library)
-    cards = updated; render()
+    cards = updated.map(\.normalizedAppearance); render()
   }
   func render() {
+    refreshCountdown()
     canvas.subviews.forEach { $0.removeFromSuperview() }
     if cards.isEmpty {
       let message = NSTextField(wrappingLabelWithString: "Здесь будут твои даты\n\nНажми «+ Дата», выбери день и напиши, что будет.\nКарточки можно двигать за дату.")
@@ -537,6 +671,44 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     status.stringValue = "\(cards.count) записей · " + library.lastPathComponent + " · сохранено локально"
     status.toolTip = "Перемещай карточки за дату. Если карточки за краем окна, прокрути полотно или нажми «Упорядочить»."
   }
+  @objc private func dateContextChanged(_ notification: Notification) {
+    DispatchQueue.main.async { [weak self] in self?.refreshCountdown() }
+  }
+
+  private func refreshCountdown() {
+    let now = Date()
+    todayLabel.stringValue = DayPlanCalendar.label(now, template: "EEEE d MMMM")
+    todayLabel.setAccessibilityLabel("Текущая дата: " + todayLabel.stringValue)
+    countdownItems.arrangedSubviews.forEach {
+      countdownItems.removeArrangedSubview($0)
+      $0.removeFromSuperview()
+    }
+    let upcoming = DateBoardCountdown.upcoming(cards, now: now).first
+    countdownCardID = upcoming?.card.id
+    if let entry = upcoming {
+      let fullTitle = entry.card.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+      let shortTitle = fullTitle.count > 14 ? String(fullTitle.prefix(13)) + "…" : fullTitle
+      let button = ModernButton(title: entry.label + " · " + shortTitle, target: self, action: #selector(revealCountdownCard(_:)))
+      button.role = .plain
+      button.controlSize = .small
+      button.font = .systemFont(ofSize: 11)
+      button.toolTip = entry.label + ": " + fullTitle
+      button.setAccessibilityLabel(button.toolTip)
+      countdownItems.addArrangedSubview(button)
+    }
+  }
+
+  @objc func revealCountdownCard(_ sender: NSButton) {
+    guard let id = countdownCardID, let index = cards.firstIndex(where: { $0.id == id }),
+          canvas.subviews.indices.contains(index) else { return }
+    let card = canvas.subviews[index]
+    let visible = scroll.documentVisibleRect
+    let destination = NSPoint(x: max(0, card.frame.midX - visible.width / 2),
+                              y: max(0, card.frame.midY - visible.height / 2))
+    scroll.contentView.scroll(to: destination)
+    scroll.reflectScrolledClipView(scroll.contentView)
+  }
+
   private func resizeCanvas(extra: NSRect = .zero) {
     let width = max(scroll.contentSize.width, (canvas.subviews.map { $0.frame.maxX }.max() ?? 0) + 20, extra.maxX + 20)
     let height = max(scroll.contentSize.height, (canvas.subviews.map { $0.frame.maxY }.max() ?? 0) + 20, extra.maxY + 20)
@@ -544,6 +716,17 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
   }
   private func performSave(_ updated: [DateBoardCard]) {
     do { try persist(updated) } catch { status.stringValue = error.localizedDescription }
+  }
+  @objc func showDayPlan() { presentDayPlan(day: nil) }
+  func presentDayPlan(day: String?) {
+    if dayPlan == nil { dayPlan = DayPlanWindowController(app: app) }
+    dayPlan?.model.reload()
+    if let day, let date = DayPlanCalendar.date(for: day) { dayPlan?.model.date = date }
+    dayPlan?.window?.appearance = NSApp.appearance
+    dayPlan?.model.windowVisible = true
+    dayPlan?.showWindow(nil)
+    dayPlan?.window?.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
   }
   @objc func addCard() {
     guard ready() else { return }
@@ -576,7 +759,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
       if self?.library != self?.app.root { self?.reloadLibrary() }
     }
     editor = controller
-    window.beginSheet(controller.window!)
+    (scroll.window ?? window).beginSheet(controller.window!)
     controller.window?.makeFirstResponder(controller.text)
   }
   func delete(_ id: String) {
@@ -613,14 +796,53 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     if app.quickMode { app.expandQuickNote() }
     app.showWindow(); app.openNote(url)
   }
-  func windowDidResize(_ notification: Notification) { resizeCanvas() }
+  func windowWillClose(_ notification: Notification) {
+    let finish = didCloseWidgetWindow
+    didCloseWidgetWindow = nil
+    finish?()
+  }
+  func windowDidResize(_ notification: Notification) { refreshHostedLayout() }
+  func refreshHostedLayout() {
+    scroll.tile()
+    resizeCanvas()
+    let visible = scroll.documentVisibleRect
+    guard visible.width > 1, visible.height > 1, !cards.isEmpty else { return }
+    let views = canvas.subviews.compactMap { $0 as? DateBoardCardView }
+    // A smaller viewport can strand the scroll position between distant cards.
+    // Recover the viewport without changing any of the saved card positions.
+    guard !views.contains(where: { $0.frame.intersects(visible) }),
+      let nearest = views.min(by: { lhs, rhs in
+        hypot(lhs.frame.midX - visible.midX, lhs.frame.midY - visible.midY)
+          < hypot(rhs.frame.midX - visible.midX, rhs.frame.midY - visible.midY)
+      }) else { return }
+    let position = NSPoint(x: max(0, nearest.frame.midX - visible.width / 2),
+                           y: max(0, nearest.frame.midY - visible.height / 2))
+    scroll.contentView.scroll(to: position)
+    scroll.reflectScrolledClipView(scroll.contentView)
+  }
   func windowDidBecomeKey(_ notification: Notification) { if editor == nil { reloadLibrary() } }
 }
 
 extension NotesApp {
+  @objc func showDayPlan() { showDayPlan(day: nil) }
+  func showDayPlan(day: String?) {
+    if dateBoardController == nil { dateBoardController = DateBoardController(app: self) }
+    dateBoardController?.presentDayPlan(day: day)
+  }
+  func showDateBoardFromWidget() {
+    if dateBoardController == nil { dateBoardController = DateBoardController(app: self) }
+    guard let controller = dateBoardController, let board = controller.window else { return }
+    controller.reloadLibrary()
+    if floatingWorkspace?.presentWidgetBoard(controller) == true { return }
+    if board.isMiniaturized { board.deminiaturize(nil) }
+    controller.showWindow(nil)
+    board.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+  }
   @objc func showDateBoard() {
     if dateBoardController == nil { dateBoardController = DateBoardController(app: self) }
     dateBoardController?.reloadLibrary()
+    if floatingWorkspace?.presentEmbedded("board") == true { return }
     dateBoardController?.showWindow(nil)
     dateBoardController?.window?.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
@@ -635,4 +857,709 @@ extension NotesApp {
     dateBoardController?.edit(DateBoardCard(day: DateBoardCard.day(Date()), text: text.isEmpty ? url.deletingPathExtension().lastPathComponent : text,
       notePath: path, x: 18, y: (dateBoardController?.cards.map { $0.y + 188 }.max() ?? -2) + 18))
   }
+}
+
+enum DayPlanTextColor: String, Codable, CaseIterable {
+  case purple, blue, green, amber, red
+
+  var title: String {
+    switch self {
+    case .purple: return "Фиолетовый"
+    case .blue: return "Голубой"
+    case .green: return "Зелёный"
+    case .amber: return "Янтарный"
+    case .red: return "Красный"
+    }
+  }
+
+  // sRGB text shades for the light and dark surfaces, in that order.
+  var swatches: [UInt32] {
+    switch self {
+    case .purple: return [0x613BA7, 0xCAB5FF]
+    case .blue: return [0x145D9D, 0x8DCAFF]
+    case .green: return [0x286747, 0x9BDAB5]
+    case .amber: return [0x815313, 0xF1C175]
+    case .red: return [0x992A45, 0xFF9EB2]
+    }
+  }
+
+  func color(in scheme: ColorScheme) -> Color {
+    let rgb = swatches[scheme == .dark ? 1 : 0]
+    return Color(.sRGB, red: Double((rgb >> 16) & 255) / 255,
+      green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255, opacity: 1)
+  }
+}
+
+struct DayPlanTask: Codable, Equatable, Identifiable {
+  var id = UUID()
+  var day: String
+  var text: String
+  var time = ""
+  var completed = false
+  var appliedWidgetCompletion: UUID? = nil
+  var manuallyOrdered: Bool? = nil
+  var fontSize: Double = 15
+  var textColor: DayPlanTextColor? = nil
+
+  var isValid: Bool {
+    let parts = time.split(separator: ":", omittingEmptySubsequences: false)
+    let validTime = time.isEmpty || (time.utf8.count == 5 && parts.count == 2 &&
+      parts.allSatisfy { $0.utf8.count == 2 && $0.utf8.allSatisfy { (48...57).contains($0) } } &&
+      (0...23).contains(Int(parts[0]) ?? -1) && (0...59).contains(Int(parts[1]) ?? -1))
+    return day.utf8.count == 10 && validTime && (12...24).contains(fontSize) &&
+      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  static func normalizedTime(_ input: String) -> String? {
+    let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty { return "" }
+    guard trimmed.range(of: #"^[0-9]{1,2}:[0-9]{2}$"#, options: .regularExpression) != nil else { return nil }
+    let clock = trimmed.split(separator: ":")
+    guard let hour = Int(clock[0]), let minute = Int(clock[1]), (0...23).contains(hour), (0...59).contains(minute) else { return nil }
+    return String(format: "%02d:%02d", hour, minute)
+  }
+
+  static func quickEntry(_ input: String, day: String) -> Self? {
+    let line = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !line.isEmpty else { return nil }
+    let parts = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+    if parts.count == 2, let time = normalizedTime(String(parts[0])), !time.isEmpty {
+      return Self(day: day, text: String(parts[1]), time: time)
+    }
+    return Self(day: day, text: line)
+  }
+
+  static func ordered(_ tasks: [Self], day: String) -> [Self] {
+    let dayTasks = tasks.filter { $0.day == day }
+    let timed = dayTasks.enumerated().filter { !$0.element.time.isEmpty }.sorted { lhs, rhs in
+      lhs.element.time == rhs.element.time ? lhs.offset < rhs.offset : lhs.element.time < rhs.element.time
+    }.map(\.element)
+    guard dayTasks.contains(where: { $0.manuallyOrdered == true }) else {
+      return timed + dayTasks.filter { $0.time.isEmpty }
+    }
+    // Date and time edits must keep the timed subsequence chronological without
+    // sending undated-time entries back to the bottom after a manual placement.
+    var orderedTimes = timed.makeIterator()
+    return dayTasks.map { $0.time.isEmpty ? $0 : orderedTimes.next() ?? $0 }
+  }
+}
+
+/// One local plan per library and civil date. No Markdown files or calendar events are modified.
+struct DateDayPlanStore {
+  let defaults: UserDefaults
+  private let storageKey = "simpleNotesDayPlans"
+  private let readCompletions: (URL) -> [UUID: WidgetBoardBridge.DayCompletion]
+
+  init(defaults: UserDefaults, readCompletions: @escaping (URL) -> [UUID: WidgetBoardBridge.DayCompletion] =
+    WidgetBoardBridge.dayPlanCompletions(library:)) {
+    self.defaults = defaults; self.readCompletions = readCompletions
+  }
+
+  private func key(_ library: URL) -> String { DateBoardStore(defaults: defaults).key(library) }
+
+  private func read(_ library: URL) throws -> [DayPlanTask] {
+    guard let entry = defaults.dictionary(forKey: storageKey)?[key(library)] else { return [] }
+    guard let data = entry as? Data else {
+      throw NoteCalendarError.message("Не удалось прочитать план. Сохранённые данные не изменены.")
+    }
+    let tasks = try JSONDecoder().decode([DayPlanTask].self, from: data)
+    guard tasks.allSatisfy(\.isValid), Set(tasks.map(\.id)).count == tasks.count else {
+      throw NoteCalendarError.message("Не удалось прочитать план. Сохранённые данные не изменены.")
+    }
+    return tasks
+  }
+
+  private func write(_ tasks: [DayPlanTask], library: URL) throws {
+    var plans = defaults.dictionary(forKey: storageKey) ?? [:]
+    plans[key(library)] = try JSONEncoder().encode(tasks)
+    defaults.set(plans, forKey: storageKey)
+  }
+
+  func load(_ library: URL) throws -> [DayPlanTask] {
+    let saved = try read(library)
+    guard !saved.isEmpty else { return [] }
+    let completions = readCompletions(library)
+    let merged = saved.map { task -> DayPlanTask in
+      guard let override = completions[task.id], override.generation != task.appliedWidgetCompletion else { return task }
+      var updated = task
+      updated.completed = override.completed
+      updated.appliedWidgetCompletion = override.generation
+      return updated
+    }
+    if merged != saved {
+      try write(merged, library: library)
+      publishTasks(merged, library: library)
+    }
+    return merged
+  }
+
+  @discardableResult
+  func save(_ tasks: [DayPlanTask], library: URL, appCompletion: UUID? = nil) throws -> [DayPlanTask] {
+    guard tasks.allSatisfy(\.isValid), Set(tasks.map(\.id)).count == tasks.count else {
+      throw NoteCalendarError.message("Проверь текст, время и размер шрифта.")
+    }
+    let saved = Dictionary(uniqueKeysWithValues: try load(library).map { ($0.id, $0) })
+    let merged = tasks.map { task -> DayPlanTask in
+      var updated = task
+      if let previous = saved[task.id] {
+        updated.appliedWidgetCompletion = previous.appliedWidgetCompletion
+        if task.id != appCompletion { updated.completed = previous.completed }
+      }
+      return updated
+    }
+    try write(merged, library: library)
+    publishTasks(merged, library: library)
+    return merged
+  }
+
+  func publish(_ library: URL) throws { publishTasks(try load(library), library: library) }
+
+  private func publishTasks(_ tasks: [DayPlanTask], library: URL) {
+    let ordered = Dictionary(grouping: tasks, by: \.day)
+    let snapshot = ordered.keys.sorted().flatMap { DayPlanTask.ordered(ordered[$0] ?? [], day: $0) }
+    WidgetBoardBridge.publishDayPlan(snapshot.map {
+      var item = WidgetBoardBridge.DayTask(id: $0.id, day: $0.day, text: $0.text, time: $0.time,
+        completed: $0.completed, priority: nil, fontSize: $0.fontSize)
+      item.appliedWidgetCompletion = $0.appliedWidgetCompletion
+      item.textSwatches = $0.textColor?.swatches
+      return item
+    }, library: library)
+  }
+}
+
+final class DayPlanModel: ObservableObject {
+  @Published var date = Date()
+  @Published var error: String?
+  @Published private(set) var ready = false
+  @Published private(set) var tasks: [DayPlanTask] = []
+  @Published private(set) var removed: DayPlanTask?
+  var windowVisible = false
+  private let store: DateDayPlanStore
+  private var library: URL
+  private let currentLibrary: () -> URL
+
+  init(store: DateDayPlanStore, library: URL, currentLibrary: @escaping () -> URL) {
+    self.store = store
+    self.library = library
+    self.currentLibrary = currentLibrary
+    reload()
+  }
+
+  var day: String { DateBoardCard.day(date) }
+  var dayTasks: [DayPlanTask] { DayPlanTask.ordered(tasks, day: day) }
+
+  func reload() {
+    let updated = currentLibrary()
+    if updated != library { removed = nil }
+    library = updated
+    do { tasks = try store.load(library); ready = true; error = nil }
+    catch { tasks = []; ready = false; self.error = error.localizedDescription }
+  }
+
+  func refreshCompletions() {
+    guard ready, library == currentLibrary(), let latest = try? store.load(library), latest != tasks else { return }
+    tasks = latest
+  }
+
+  @discardableResult
+  private func persist(_ result: [DayPlanTask], appCompletion: UUID? = nil) -> Bool {
+    guard ready else { return false }
+    guard library == currentLibrary() else {
+      reload()
+      error = "Библиотека изменилась. Открой дело заново."
+      return false
+    }
+    do { tasks = try store.save(result, library: library, appCompletion: appCompletion); error = nil; return true }
+    catch { self.error = error.localizedDescription; return false }
+  }
+
+  @discardableResult
+  func add(_ task: DayPlanTask) -> Bool {
+    guard !tasks.contains(where: { $0.id == task.id }) else { return false }
+    return persist(tasks + [task])
+  }
+
+  @discardableResult
+  func update(_ task: DayPlanTask) -> Bool {
+    guard let index = tasks.firstIndex(where: { $0.id == task.id }) else {
+      error = "Это дело больше не открыто в текущей библиотеке."
+      return false
+    }
+    var next = tasks
+    next[index] = task
+    return persist(next)
+  }
+
+  /// An untimed item can move around scheduled items, but the latter never become draggable.
+  @discardableResult
+  func moveUntimed(_ source: UUID, onto destination: UUID) -> Bool {
+    let slots = tasks.indices.filter { tasks[$0].day == day }
+    var arranged = dayTasks
+    guard source != destination,
+          let from = arranged.firstIndex(where: { $0.id == source && $0.time.isEmpty }),
+          let to = arranged.firstIndex(where: { $0.id == destination }) else { return false }
+    let moving = arranged.remove(at: from)
+    arranged.insert(moving, at: to)
+    var next = tasks
+    for (index, var task) in zip(slots, arranged) {
+      task.manuallyOrdered = true
+      next[index] = task
+    }
+    return persist(next)
+  }
+
+  func toggle(_ task: DayPlanTask) {
+    guard let index = tasks.firstIndex(where: { $0.id == task.id }) else { return }
+    var next = tasks
+    next[index].completed = !task.completed
+    persist(next, appCompletion: task.id)
+  }
+
+  func remove(_ task: DayPlanTask) {
+    if persist(tasks.filter { $0.id != task.id }) { removed = task }
+  }
+
+  func undoRemove() {
+    if let removed, add(removed) { self.removed = nil }
+  }
+}
+
+
+enum DayPlanCalendar {
+  static var calendar: Calendar {
+    var value = Calendar(identifier: .gregorian)
+    value.timeZone = .autoupdatingCurrent
+    value.firstWeekday = 2
+    return value
+  }
+
+  static func date(for key: String) -> Date? {
+    let formatter = DateFormatter()
+    formatter.calendar = calendar
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "yyyy-MM-dd"
+    formatter.isLenient = false
+    guard let date = formatter.date(from: key), formatter.string(from: date) == key else { return nil }
+    return date
+  }
+
+  static func label(_ date: Date, template: String) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "ru_RU")
+    formatter.calendar = calendar
+    formatter.setLocalizedDateFormatFromTemplate(template)
+    return formatter.string(from: date)
+  }
+
+  static func shifted(_ date: Date, by amount: Int, unit: Calendar.Component) -> Date {
+    calendar.date(byAdding: unit, value: amount, to: date) ?? date
+  }
+
+  static func monthStart(_ date: Date) -> Date {
+    calendar.dateInterval(of: .month, for: date)?.start ?? date
+  }
+
+  static func grid(for date: Date) -> [Date?] {
+    let month = monthStart(date)
+    let offset = (calendar.component(.weekday, from: month) - calendar.firstWeekday + 7) % 7
+    let count = calendar.range(of: .day, in: .month, for: month)?.count ?? 0
+    return (0..<42).map { index in
+      let day = index - offset
+      return (0..<count).contains(day) ? shifted(month, by: day, unit: .day) : nil
+    }
+  }
+}
+
+private struct DayPlanDateBar: View {
+  @Binding var date: Date
+  let taskDays: Set<String>
+  let accent: Color
+  @State private var choosing = false
+  @State private var month = Date()
+
+  var body: some View {
+    let today = DayPlanCalendar.calendar.isDateInToday(date)
+    HStack(spacing: 8) {
+      HStack(spacing: 0) {
+        arrow("chevron.left", "Предыдущий день") { step(-1) }
+          .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+        Divider().frame(height: 15)
+        Button {
+          month = DayPlanCalendar.monthStart(date)
+          choosing.toggle()
+        } label: {
+          HStack(spacing: 7) {
+            Image(systemName: "calendar").foregroundStyle(accent)
+            Text(DayPlanCalendar.label(date, template: "EEE d MMM")).lineLimit(1)
+            Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(.secondary)
+          }
+          .padding(.horizontal, 10).frame(height: 30)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Выбрать дату")
+        .accessibilityValue(DayPlanCalendar.label(date, template: "EEEE d MMMM yyyy"))
+        .popover(isPresented: $choosing, arrowEdge: .bottom) { monthGrid }
+        Divider().frame(height: 15)
+        arrow("chevron.right", "Следующий день") { step(1) }
+          .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+      }
+      .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+      Button("Сегодня") { select(Date()) }
+        .buttonStyle(.borderless)
+        .disabled(today)
+        .foregroundStyle(today ? Color.secondary : accent)
+        .fixedSize()
+    }
+    .font(.system(size: 12, weight: .medium))
+  }
+
+  private func step(_ delta: Int) { select(DayPlanCalendar.shifted(date, by: delta, unit: .day)) }
+
+  private func select(_ day: Date) {
+    date = DayPlanCalendar.calendar.startOfDay(for: day)
+    choosing = false
+  }
+
+  private func arrow(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: icon).font(.system(size: 10, weight: .semibold))
+        .frame(width: 30, height: 30).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).accessibilityLabel(label).help(label)
+  }
+
+  private var monthGrid: some View {
+    let weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+    let grid = DayPlanCalendar.grid(for: month)
+    return VStack(spacing: 9) {
+      HStack(spacing: 2) {
+        arrow("chevron.left", "Предыдущий месяц") { month = DayPlanCalendar.shifted(month, by: -1, unit: .month) }
+        Text(DayPlanCalendar.label(month, template: "LLLL yyyy").capitalized)
+          .font(.system(size: 13, weight: .semibold)).frame(maxWidth: .infinity)
+          .accessibilityAddTraits(.isHeader)
+        arrow("chevron.right", "Следующий месяц") { month = DayPlanCalendar.shifted(month, by: 1, unit: .month) }
+      }
+      LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 4), count: 7), spacing: 4) {
+        ForEach(weekdays, id: \.self) { Text($0).font(.caption2.weight(.medium)).foregroundStyle(.secondary) }
+        ForEach(grid.indices, id: \.self) { index in
+          if let day = grid[index] { dayCell(day) }
+          else { Color.clear.frame(width: 30, height: 29).accessibilityHidden(true) }
+        }
+      }
+      Button("Перейти к сегодня") { select(Date()) }.buttonStyle(.borderless).foregroundStyle(accent)
+    }
+    .padding(12).frame(width: 260)
+  }
+
+  private func dayCell(_ day: Date) -> some View {
+    let calendar = DayPlanCalendar.calendar
+    let selected = calendar.isDate(day, inSameDayAs: date)
+    let today = calendar.isDateInToday(day)
+    let hasTasks = taskDays.contains(DateBoardCard.day(day))
+    return Button { select(day) } label: {
+      VStack(spacing: 1) {
+        Text(String(calendar.component(.day, from: day))).font(.system(size: 12, weight: selected || today ? .semibold : .regular))
+        Circle().fill(selected ? .white : accent).frame(width: 3, height: 3).opacity(hasTasks ? 1 : 0)
+      }
+      .frame(width: 30, height: 29)
+      .background(selected ? accent : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 6))
+      .foregroundStyle(selected ? .white : Color.primary)
+      .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(accent.opacity(today && !selected ? 0.6 : 0), lineWidth: 1) }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(DayPlanCalendar.label(day, template: "EEEE d MMMM yyyy"))
+    .accessibilityValue(hasTasks ? "Есть дела" : "")
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+}
+
+private struct DayPlanView: View {
+  @ObservedObject var model: DayPlanModel
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @FocusState private var entryFocused: Bool
+  @State private var draft = ""
+  @State private var editing: DayPlanTask?
+  @State private var dragScope = UUID()
+  private let completionRefresh = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
+  private let accent = Color(nsColor: ModernPalette.accent)
+
+  var body: some View {
+    let tasks = model.dayTasks
+    let done = tasks.filter(\.completed).count
+    VStack(alignment: .leading, spacing: 16) {
+      VStack(alignment: .leading, spacing: 10) {
+        Text("План на день").font(.system(size: 24, weight: .semibold))
+          .accessibilityAddTraits(.isHeader)
+        DayPlanDateBar(date: $model.date, taskDays: Set(model.tasks.map(\.day)), accent: accent)
+      }
+      HStack(spacing: 10) {
+        TextField("Что хочешь сделать?", text: $draft)
+          .textFieldStyle(.roundedBorder)
+          .focused($entryFocused).onSubmit(addDraft)
+          .accessibilityLabel("Новое дело")
+        Button(action: addDraft) { Label("Добавить", systemImage: "plus") }
+          .buttonStyle(.borderedProminent).tint(accent)
+          .disabled(!model.ready || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }
+      if !tasks.isEmpty {
+        HStack(spacing: 12) {
+          ProgressView(value: Double(done), total: Double(tasks.count))
+            .tint(accent).accessibilityLabel("Прогресс на день")
+          if done == tasks.count {
+            Label("Всё сделано", systemImage: "sparkles")
+              .font(.subheadline.weight(.semibold)).foregroundStyle(accent)
+              .transition(.opacity.combined(with: .scale(scale: 0.94)))
+          } else {
+            Text("\(done) из \(tasks.count)")
+              .font(.subheadline.monospacedDigit().weight(.medium)).foregroundStyle(.secondary)
+          }
+        }
+      }
+      if tasks.isEmpty {
+        VStack(spacing: 8) {
+          Image(systemName: "list.bullet.circle").font(.system(size: 28, weight: .light)).foregroundStyle(accent)
+          Text(Calendar.current.isDateInToday(model.date) ? "Запиши дела на сегодня" : "На этот день пока ничего нет")
+            .font(.headline)
+          Text("Можно сразу написать «9:30 Разобрать билеты» или добавить время потом.")
+            .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 5) {
+            ForEach(Array(tasks.enumerated()), id: \.element.id) { index, task in
+              DayPlanDropRow(task: task, scope: dragScope) { id in
+                model.moveUntimed(id, onto: task.id)
+              } content: {
+                taskRow(task, reorderable: task.time.isEmpty)
+              }
+              .contextMenu {
+                if task.time.isEmpty && index > 0 {
+                  Button("Поднять") { model.moveUntimed(task.id, onto: tasks[index - 1].id) }
+                }
+                if task.time.isEmpty && index + 1 < tasks.count {
+                  Button("Опустить") { model.moveUntimed(task.id, onto: tasks[index + 1].id) }
+                }
+                Button("Удалить", role: .destructive) { model.remove(task) }
+              }
+            }
+          }
+        }
+      }
+      if let error = model.error { Text(error).font(.caption).foregroundStyle(.red) }
+      if model.removed?.day == model.day {
+        HStack { Spacer(); Button("Вернуть удалённое") { model.undoRemove() }.buttonStyle(.link) }
+      }
+    }
+    .padding(20).frame(minWidth: 420, minHeight: 360)
+    .sheet(item: $editing) { task in
+      DayPlanEditSheet(task: task) { model.update($0) }
+    }
+    .onAppear { entryFocused = true }
+    .onReceive(completionRefresh) { _ in if model.windowVisible { model.refreshCompletions() } }
+  }
+
+  private func taskRow(_ task: DayPlanTask, reorderable: Bool = false) -> some View {
+    let lineHeight = DayPlanTaskLabel.firstLineHeight(for: task.fontSize)
+    return HStack(alignment: .top, spacing: 8) {
+      Button {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { model.toggle(task) }
+      } label: {
+        Image(systemName: task.completed ? "checkmark.circle.fill" : "circle")
+          .font(.system(size: 19))
+          .foregroundStyle(task.completed ? accent : Color.secondary)
+          .frame(width: 28, height: lineHeight)
+          .contentShape(Rectangle())
+      }.buttonStyle(.borderless)
+        .accessibilityLabel(task.completed ? "Вернуть в работу" : "Отметить выполненным")
+      Button { editing = task } label: {
+        DayPlanTaskLabel(task: task)
+          .contentShape(Rectangle())
+      }.buttonStyle(.plain)
+        .accessibilityLabel(task.text)
+        .accessibilityValue(task.time.isEmpty ? "Без времени" : task.time)
+        .accessibilityHint("Изменить текст, время или шрифт")
+      if reorderable {
+        Image(systemName: "line.3.horizontal").font(.system(size: 13, weight: .medium))
+          .foregroundStyle(.secondary).frame(width: 24, height: lineHeight)
+          .contentShape(Rectangle()).help("Перетащи, чтобы изменить порядок")
+          .accessibilityLabel("Ручка перетаскивания")
+          .onDrag {
+            NSItemProvider(object: ("simplenotes-day-plan:\(dragScope.uuidString):\(task.id.uuidString)") as NSString)
+          }
+      } else {
+        Color.clear.frame(width: 24, height: lineHeight).accessibilityHidden(true)
+      }
+    }
+    .padding(.horizontal, 8).padding(.vertical, 5)
+    .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+  }
+
+  private func addDraft() {
+    guard let task = DayPlanTask.quickEntry(draft, day: model.day) else { return }
+    if model.add(task) { draft = ""; entryFocused = true }
+  }
+}
+
+struct DayPlanTaskLabel: View {
+  let task: DayPlanTask
+  @Environment(\.colorScheme) private var colorScheme
+
+  private static func textHeight(_ size: CGFloat) -> CGFloat {
+    let font = NSFont.systemFont(ofSize: size)
+    return ceil(font.ascender - font.descender + font.leading)
+  }
+
+  static func firstLineHeight(for size: CGFloat) -> CGFloat {
+    max(30, textHeight(size) + 2)
+  }
+
+  var body: some View {
+    let height = Self.firstLineHeight(for: task.fontSize)
+    let inset = (height - Self.textHeight(task.fontSize)) / 2
+    return HStack(alignment: .top, spacing: 9) {
+      Group {
+        if task.time.isEmpty {
+          Image(systemName: "minus").font(.system(size: 11, weight: .medium))
+        } else {
+          Text(task.time).font(.system(size: 12, weight: .regular, design: .monospaced))
+            .fixedSize()
+        }
+      }
+      .frame(width: 45, height: height, alignment: .center)
+      .foregroundStyle(.secondary)
+      .accessibilityHidden(true)
+
+      Text(task.text).font(.system(size: task.fontSize))
+        .strikethrough(task.completed)
+        .foregroundStyle(task.textColor?.color(in: colorScheme).opacity(task.completed ? 0.74 : 1)
+          ?? (task.completed ? Color.secondary : Color.primary))
+        .lineLimit(nil).multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, inset)
+        .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
+        .layoutPriority(1)
+
+      Image(systemName: "pencil").font(.system(size: 11)).foregroundStyle(.secondary)
+        .frame(width: 24, height: height, alignment: .center)
+        .accessibilityHidden(true)
+    }
+  }
+}
+
+private struct DayPlanDropRow<Content: View>: View {
+  let task: DayPlanTask
+  let scope: UUID
+  let move: (UUID) -> Bool
+  @ViewBuilder let content: () -> Content
+  @State private var targeted = false
+
+  var body: some View {
+    content()
+      .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(
+        Color(nsColor: ModernPalette.accent).opacity(targeted ? 0.65 : 0), lineWidth: 1
+      ).allowsHitTesting(false) }
+      .onDrop(of: [UTType.plainText], isTargeted: $targeted) { providers in
+        guard let provider = providers.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return false }
+        _ = provider.loadObject(ofClass: NSString.self) { item, _ in
+          let prefix = "simplenotes-day-plan:\(scope.uuidString):"
+          guard let value = item as? String, value.hasPrefix(prefix),
+                let id = UUID(uuidString: String(value.dropFirst(prefix.count))), id != task.id else { return }
+          DispatchQueue.main.async { _ = move(id) }
+        }
+        return true
+      }
+  }
+}
+
+private struct DayPlanEditSheet: View {
+  @Environment(\.dismiss) private var dismiss
+  @State private var task: DayPlanTask
+  @State private var time: String
+  @State private var failed = false
+  @Environment(\.colorScheme) private var colorScheme
+  private let save: (DayPlanTask) -> Bool
+  private var accent: Color { Color(nsColor: ModernPalette.accent) }
+
+  init(task: DayPlanTask, save: @escaping (DayPlanTask) -> Bool) {
+    _task = State(initialValue: task)
+    _time = State(initialValue: task.time)
+    self.save = save
+  }
+
+  var body: some View {
+    let sizes = Array(Set([12.0, 15, 18, 21, 24, task.fontSize])).sorted()
+    let invalidTime = DayPlanTask.normalizedTime(time) == nil
+    VStack(alignment: .leading, spacing: 14) {
+      Text("Изменить дело").font(.title3.bold())
+      TextField("Что нужно сделать", text: $task.text, axis: .vertical)
+        .lineLimit(2...6).textFieldStyle(.roundedBorder)
+        .font(.system(size: task.fontSize))
+        .foregroundStyle(task.textColor?.color(in: colorScheme) ?? Color.primary)
+      HStack(alignment: .top, spacing: 14) {
+        VStack(alignment: .leading, spacing: 5) {
+          Text("Время · необязательно").font(.caption).foregroundStyle(.secondary)
+          TextField("09:30", text: $time).textFieldStyle(.roundedBorder)
+            .font(.system(size: 13, design: .monospaced))
+            .accessibilityLabel("Время в формате часы:минуты").frame(width: 112)
+        }
+        VStack(alignment: .leading, spacing: 5) {
+          Text("Размер текста").font(.caption).foregroundStyle(.secondary)
+          Picker("Размер текста", selection: $task.fontSize) {
+            ForEach(sizes, id: \.self) { size in Text("\(Int(size)) пт").tag(size) }
+          }.labelsHidden().frame(width: 86)
+        }
+        VStack(alignment: .leading, spacing: 5) {
+          Text("Цвет текста").font(.caption).foregroundStyle(.secondary)
+          Picker("Цвет текста", selection: $task.textColor) {
+            Text("Обычный").tag(nil as DayPlanTextColor?)
+            ForEach(DayPlanTextColor.allCases, id: \.self) { swatch in
+              Text(swatch.title).tag(Optional(swatch))
+            }
+          }.labelsHidden().frame(width: 132)
+        }
+      }
+      if invalidTime || failed {
+        Text(invalidTime ? "Введи время от 00:00 до 23:59 или оставь поле пустым." : "Не удалось сохранить дело.")
+          .font(.caption).foregroundStyle(.red)
+      }
+      HStack {
+        Spacer()
+        Button("Отмена") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button("Сохранить") {
+          guard let formatted = DayPlanTask.normalizedTime(time) else { return }
+          task.text = task.text.trimmingCharacters(in: .whitespacesAndNewlines)
+          task.time = formatted
+          if save(task) { dismiss() } else { failed = true }
+        }
+        .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(accent)
+        .disabled(invalidTime || task.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }
+    }
+    .padding(20).frame(width: 410)
+  }
+}
+
+private final class DayPlanWindowController: NSWindowController, NSWindowDelegate {
+  let model: DayPlanModel
+  init(app: NotesApp) {
+    let model = DayPlanModel(store: DateDayPlanStore(defaults: app.defaults), library: app.root) { [unowned app] in app.root }
+    self.model = model
+    let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 510, height: 510),
+                         styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    panel.title = "План на день · SimpleNotes"
+    panel.minSize = NSSize(width: 450, height: 390)
+    panel.isReleasedWhenClosed = false
+    panel.appearance = NSApp.appearance
+    panel.contentView = NSHostingView(rootView: DayPlanView(model: model))
+    super.init(window: panel)
+    panel.delegate = self
+    panel.center()
+    panel.setFrameAutosaveName("SimpleNotes.DayPlan")
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  func windowWillClose(_ notification: Notification) { model.windowVisible = false }
+  func windowDidBecomeKey(_ notification: Notification) { model.refreshCompletions() }
 }

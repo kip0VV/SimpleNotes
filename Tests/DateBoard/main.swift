@@ -23,6 +23,18 @@ let first = DateBoardCard(day: today, text: "Обсудить новый мак�
 try "# Макет\n\nБелое полотно для важных дат".write(to: fixture.appendingPathComponent("Макет.md"), atomically: true, encoding: .utf8)
 try store.save([first], library: fixture)
 check(try! store.load(fixture) == [first], "Store round trip")
+let legacyCardData = try JSONEncoder().encode(first)
+check(!String(decoding: legacyCardData, as: UTF8.self).contains("backgroundOpacity")
+      && (try! JSONDecoder().decode(DateBoardCard.self, from: legacyCardData)).backgroundOpacity == nil,
+      "Board records without opacity keep the original appearance")
+var excessiveOpacity = first, negativeOpacity = first
+negativeOpacity.id = UUID().uuidString
+excessiveOpacity.backgroundOpacity = 3
+negativeOpacity.backgroundOpacity = -0.25
+try store.save([excessiveOpacity, negativeOpacity], library: other)
+check(try! store.load(other).map(\.backgroundOpacity) == [1, 0], "Persistence clamps invalid opacity values")
+try store.save([], library: other)
+
 check(try! store.load(other).isEmpty, "Libraries isolated")
 try store.remap(from: "Макет.md", to: "Идеи/Макет.md", library: fixture)
 check(try! store.load(fixture).first?.notePath == "Идеи/Макет.md", "Rename link")
@@ -59,24 +71,78 @@ notes.setMenuVisible(false, animated: true)
 check(notes.sidebarView.isHidden && notes.mainTrailing.constant == 0, "Sidebar closes synchronously")
 notes.showDateBoard()
 guard let board = notes.dateBoardController else { fatalError() }
-board.window?.setContentSize(NSSize(width: 520, height: 480)); spin()
-check(abs(board.window!.contentView!.bounds.width - 520) < 1, "Default widget fits 520 points")
+spin()
+check(board.scroll.window === notes.window && board.window?.isVisible == false, "Canvas opens in the workspace")
 check(board.cards == [first], "Integrated board loads data")
+check(board.todayLabel.stringValue == DayPlanCalendar.label(Date(), template: "EEEE d MMMM"),
+      "Date bar shows the current local date in the integrated workspace")
+check((board.countdownItems.arrangedSubviews.first as? NSButton)?.title.hasPrefix("Сегодня · ") == true,
+      "Current event appears in the countdown bar")
+var distantCard = first
+distantCard.x = 900
+distantCard.y = 700
+try board.persist([distantCard])
+spin()
+if let directLink = board.countdownItems.arrangedSubviews.first as? NSButton,
+   let distantView = board.canvas.subviews.first as? DateBoardCardView {
+  check(!board.scroll.documentVisibleRect.intersects(distantView.frame), "Distant event begins offscreen")
+  board.revealCountdownCard(directLink)
+  spin()
+  check(board.scroll.documentVisibleRect.intersects(distantView.frame), "Countdown jumps to the distant event card")
+} else { check(false, "Missing countdown action or distant card") }
+try board.persist([first])
+board.scroll.contentView.scroll(to: .zero)
+board.scroll.reflectScrolledClipView(board.scroll.contentView)
+
+var countdownCalendar = Calendar(identifier: .gregorian)
+countdownCalendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+let countdownNow = countdownCalendar.date(from: DateComponents(year: 2027, month: 3, day: 13, hour: 23))!
+let countdownCards = [
+  DateBoardCard(day: "2027-03-17", text: "Later", notePath: nil, x: 0, y: 0),
+  DateBoardCard(day: "2027-03-12", text: "Past", notePath: nil, x: 0, y: 0),
+  DateBoardCard(day: "2027-03-13", text: "Now", notePath: nil, x: 0, y: 0),
+  DateBoardCard(day: "2027-03-14", text: "Tomorrow", notePath: nil, x: 0, y: 0),
+  DateBoardCard(day: "2027-03-14", text: "Done", notePath: nil, x: 0, y: 0, completed: true),
+  DateBoardCard(day: "2027-03-40", text: "Invalid", notePath: nil, x: 0, y: 0),
+]
+let countdown = DateBoardCountdown.upcoming(countdownCards, now: countdownNow, calendar: countdownCalendar)
+check(countdown.map(\.days) == [0, 1, 4], "Countdown counts local dates across DST, filters done, past, and invalid dates")
+check(countdown.map(\.label) == ["Сегодня", "Завтра", "Через 4 дня"], "Countdown labels use Russian relative dates")
+
 check(notes.shortcutMenuItems["dateBoard"] != nil && notes.shortcutMenuItems["noteToDateBoard"] != nil, "Menu entries available")
 board.addCard(); spin()
-check(board.editor != nil, "New record sheet")
+check(board.editor?.window?.sheetParent === notes.window, "New record sheet attaches to the actual workspace")
 board.editor?.text.string = "   "
 board.editor?.saveEditor()
 check(board.editor != nil && !(board.editor?.errorLabel.stringValue.isEmpty ?? true), "Empty record prevented")
 board.editor?.priority.selectItem(at: 2)
+check(board.editor?.opacityValue.stringValue == "Авто", "Existing appearances use automatic opacity")
+board.editor?.opacitySlider.doubleValue = 37
+if let editor = board.editor { editor.changeOpacity(editor.opacitySlider) }
+check(board.editor?.opacityValue.stringValue == "37%", "Slider shows selected opacity")
+
 board.editor?.text.string = "Забрать заказ"
 board.editor?.saveEditor(); spin()
 check(board.cards.count == 2 && board.cards.last?.priority == 2, "Create record with priority")
 let second = board.cards.last!
+check(second.backgroundOpacity == 0.37, "Create persists opacity")
+if let translucent = board.canvas.subviews.last as? DateBoardCardView {
+  check(abs((translucent.layer?.backgroundColor?.alpha ?? 1) - 0.37) < 0.001
+        && translucent.alphaValue == 1 && translucent.body.alphaValue == 1,
+        "Opacity only affects the fill, not text or the entire card")
+} else { check(false, "Missing rendered translucent card") }
+
 board.edit(second); spin()
 board.editor?.text.string = "Забрать заказ после 18:00"
 board.editor?.saveEditor(); spin()
 check(board.cards.last?.text == "Забрать заказ после 18:00", "Edit record")
+check(board.cards.last?.backgroundOpacity == 0.37, "Editing only the title preserves the card opacity")
+board.edit(board.cards.last!); spin()
+board.editor?.resetOpacity()
+check(board.editor?.opacityValue.stringValue == "Авто", "Reset returns to automatic appearance")
+board.editor?.saveEditor(); spin()
+check(board.cards.last?.backgroundOpacity == nil, "Reset persists automatic opacity")
+
 board.delete(second.id)
 check(board.cards.count == 1 && !board.undoDelete.isHidden, "Delete with recovery")
 board.restoreDeleted()
@@ -136,7 +202,9 @@ var preview = [first,
   DateBoardCard(day: DateBoardCard.day(Calendar.current.date(byAdding: .day, value: 3, to: Date())!), text: "Ужин с друзьями\nВстречаемся в 19:00", x: 18, y: 224),
   DateBoardCard(day: DateBoardCard.day(Calendar.current.date(byAdding: .day, value: 7, to: Date())!), text: "Отправить готовый проект", notePath: "Макет.md", x: 250, y: 224)]
 try board.persist(preview)
-board.window?.makeKeyAndOrderFront(nil); spin(0.2)
+notes.floatingWorkspace?.openIndependentPanel("board")
+board.window?.setContentSize(NSSize(width: 520, height: 480)); spin(0.2)
+check(board.scroll.window === board.window && board.window?.isVisible == true, "Detached board hosts the original canvas")
 board.scroll.contentView.scroll(to: .zero); board.scroll.reflectScrolledClipView(board.scroll.contentView); spin()
 try snapshot(board.window!.contentView!, name: "Виджет — 520.png")
 board.window?.setContentSize(NSSize(width: 350, height: 480)); spin(); board.arrangeCards(); spin()
@@ -151,10 +219,7 @@ check(ModernPalette.dark && abs(neutral.redComponent - neutral.greenComponent) <
 check(accent.blueComponent > accent.greenComponent && accent.blueComponent > accent.redComponent, "Accent is blue")
 notes.setMenuVisible(true); notes.window.setContentSize(NSSize(width: 1060, height: 680)); spin()
 try snapshot(notes.window.contentView!, name: "Тёмная тема — редактор.png")
-notes.presentNotesLibrary(); spin(0.2)
-try snapshot(notes.libraryController!.window!.contentView!, name: "Тёмная тема — библиотека.png")
 notes.defaults.set("light", forKey: "appearance"); notes.applyTheme(); spin()
-try snapshot(notes.libraryController!.window!.contentView!, name: "SimpleNotes — библиотека.png")
 board.window?.makeKeyAndOrderFront(nil); board.addCard(); spin()
 board.editor?.text.string = "Подготовить материалы к встрече"
 board.editor?.text.needsDisplay = true; spin(0.3)
@@ -169,5 +234,19 @@ do { try board.persist([]); check(false, "Corrupt library cannot be overwritten 
 check(try! store.load(fixture) == before, "Other library untouched")
 notes.root = fixture; board.reloadLibrary()
 check(board.cards == before, "Original library restored")
-board.close(); notes.libraryController?.close(); notes.window?.orderOut(nil)
+board.close(); notes.window?.orderOut(nil)
+let cardsBeforeResizeRegression = board.cards
+var remoteCard = first
+remoteCard.x = 1700
+remoteCard.y = 1100
+try board.persist([remoteCard])
+board.scroll.contentView.scroll(to: .zero)
+board.scroll.reflectScrolledClipView(board.scroll.contentView)
+if let card = board.canvas.subviews.first as? DateBoardCardView {
+  check(!board.scroll.documentVisibleRect.intersects(card.frame), "Fixture starts with blank viewport")
+  board.refreshHostedLayout()
+  check(board.scroll.documentVisibleRect.intersects(card.frame), "Resize recovers the nearest card from a blank viewport")
+  check(board.cards == [remoteCard], "Resize repair never moves or rewrites a card")
+} else { check(false, "Resize repair keeps its card view") }
+try board.persist(cardsBeforeResizeRegression)
 print("PASS: \(checks) DateBoard checks (storage, isolation, CRUD, links, arrangement, corruption, snapshots)")

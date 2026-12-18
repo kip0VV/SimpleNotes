@@ -2,6 +2,27 @@ import Cocoa
 import WebKit
 
 extension NotesApp {
+  private var previewNoteIdentity: String { currentURL?.standardizedFileURL.path ?? "draft" }
+
+  func jumpToReadingHeading(line: Int) {
+    guard mode.selectedSegment == 1, line >= 0 else { return }
+    pendingPreviewHeading = (line, previewNoteIdentity)
+    renderMarkdown()
+  }
+
+  private func jumpInRenderedPreview() {
+    guard let target = pendingPreviewHeading else { return }
+    guard target.identity == previewNoteIdentity else { pendingPreviewHeading = nil; return }
+    guard previewReady, mode.selectedSegment == 1, let view = preview else { return }
+    let generation = previewRenderGeneration
+    view.evaluateJavaScript("window.jumpToSourceHeading(\(target.line))") { [weak self] result, error in
+      guard let self, error == nil, result as? Bool == true,
+        self.preview === view, generation == self.previewRenderGeneration,
+        self.pendingPreviewHeading?.identity == target.identity,
+        self.pendingPreviewHeading?.line == target.line else { return }
+      self.pendingPreviewHeading = nil
+    }
+  }
   func scheduleMarkdownRender() {
     previewRenderWork?.cancel()
     guard mode.selectedSegment == 1 else { return }
@@ -63,6 +84,7 @@ extension NotesApp {
         \(colorsCSS)
         .katex-display{overflow-x:auto;overflow-y:hidden;padding:.25em 0}.katex{overflow-wrap:normal}.math-error{color:var(--note-accent);white-space:pre-wrap}
         body.reading-focus{padding-bottom:44px}
+        #title[hidden]{display:none}#body :is(h1,h2,h3,h4,h5,h6){scroll-margin-top:12px}
         html{background:\(editorBackgroundHex);color-scheme:dark light}
         body{font:16px -apple-system,BlinkMacSystemFont,sans-serif;line-height:1.65;margin:24px;overflow-wrap:anywhere}h1,h2,h3{line-height:1.25}h1{font-size:28px}h2{font-size:23px}h3{font-size:19px}pre{padding:16px;background:rgba(128,128,128,.15);border-radius:8px;overflow:auto}code{font-family:ui-monospace,monospace;font-size:.9em}blockquote{border-left:3px solid #888;margin-left:0;padding-left:16px;color:#888}table{border-collapse:collapse;display:block;overflow:auto}th,td{border:1px solid #888;padding:7px 12px}a{color:var(--note-accent,#609bff)}.task-item{list-style:none}.task-item input{margin-left:-1.4em;margin-right:.45em;accent-color:var(--note-accent,#ff575f);cursor:pointer}.date{color:#888;font-size:12px}hr{border:0;border-top:1px solid #888}
         </style></head><body><h1 id="title"></h1><div class="date" id="date"></div><main id="body"></main><script>\(script)
@@ -71,13 +93,23 @@ extension NotesApp {
         \(findScript)
         \(colorsScript)
         const parser=markdownit({html:false,linkify:true,breaks:true}).use(noteMath).use(noteColors);
+        let renderedIdentity;
+        window.jumpToSourceHeading=line=>{
+          const target=document.querySelector('#body [data-source-heading="'+line+'"]');
+          if(!target)return false;
+          target.scrollIntoView({block:'start',behavior:'instant'});
+          return true;
+        };
         window.renderNote=(note,theme,revision)=>{
+          const position=renderedIdentity===note[3]?window.scrollY:0;
+          renderedIdentity=note[3];
           document.documentElement.style.colorScheme=theme;
           document.documentElement.dataset.noteTheme=theme;
-          document.getElementById('title').textContent=note[1];
+          const title=document.getElementById('title'); title.textContent=note[1];
           document.getElementById('date').textContent=note[2];
           const tokens=parser.parse(note[0],{});
           for(let i=0;i<tokens.length;i++){
+            if(tokens[i].type==='heading_open'&&tokens[i].map)tokens[i].attrSet('data-source-heading',String(tokens[i].map[0]));
             if(tokens[i].type!=='list_item_open')continue;
             const inline=tokens[i+2];
             if(!inline||inline.type!=='inline'||!inline.children)continue;
@@ -90,7 +122,12 @@ extension NotesApp {
             inline.children.unshift({type:'html_inline',content:'<input type="checkbox" data-line="'+line+'"'+(match[1].toLowerCase()==='x'?' checked':'')+'>'});
             tokens[i].attrJoin('class','task-item');
           }
-          document.getElementById('body').innerHTML=parser.renderer.render(tokens,parser.options,{});
+          const body=document.getElementById('body');
+          body.innerHTML=parser.renderer.render(tokens,parser.options,{});
+          const first=body.firstElementChild;
+          const norm=value=>value.trim().normalize('NFC').toLowerCase();
+          title.hidden=!note[1].trim()||Boolean(first&&first.tagName.match(/^H[1-6]$/)&&norm(first.textContent)===norm(note[1]));
+          window.scrollTo(0,position);
           document.querySelectorAll('#body a[href^="#"]').forEach(link=>{
             link.addEventListener('click',event=>{
               event.preventDefault();
@@ -118,7 +155,7 @@ extension NotesApp {
     do {
       let data = try JSONSerialization.data(withJSONObject: [
         editor.string, titleField.stringValue,
-        showDates ? noteDate : "",
+        showDates ? noteDate : "", previewNoteIdentity,
       ])
       let json = String(decoding: data, as: UTF8.self).replacingOccurrences(
         of: "<", with: "\\u003c")
@@ -137,7 +174,7 @@ extension NotesApp {
       let styleData = try JSONSerialization.data(withJSONObject: styleValues, options: [.sortedKeys])
       let styleJSON = String(decoding: styleData, as: UTF8.self).replacingOccurrences(of: "<", with: "\\u003c")
       let contentKey = styleJSON + json + theme + (currentURL?.path ?? "draft")
-      guard contentKey != lastPreviewPayload else { return }
+      guard contentKey != lastPreviewPayload else { jumpInRenderedPreview(); return }
       lastPreviewPayload = contentKey
       previewRenderGeneration += 1
       let generation = previewRenderGeneration
@@ -156,6 +193,7 @@ extension NotesApp {
         } else {
           self.previewRecoveryAttempts = 0
           self.updateNoteFind()
+          self.jumpInRenderedPreview()
           if let renderingView = renderingView {
             self.finishRenderedPreview(generation: generation, in: renderingView)
           }

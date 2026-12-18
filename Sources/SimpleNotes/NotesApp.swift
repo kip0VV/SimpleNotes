@@ -30,6 +30,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   let defaults = UserDefaults.standard
   var quickHotKey: EventHotKeyRef?
   var quickHotKeyHandler: EventHandlerRef?
+  var quickNoteLocalKeyMonitor: Any?
+  var lastQuickNoteShortcutTime = -Double.infinity
   lazy var noteNotifications = UNUserNotificationCenter.current()
   var window: NSWindow!
   var sidebarView: NSView!
@@ -47,17 +49,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   var topicControls: [NSControl] = []
   let topicHandle = ResizeHandle()
   let recentButton = NSPopUpButton(frame: .zero, pullsDown: true)
-  var swipe = HorizontalSwipe()
-  var gestureMonitor: Any?
   var actionKeyMonitor: Any?
-  var lastGestureEvent: NSEvent?
-  var lastGestureResult = false
-  var touchOrigin: NSPoint?
-  var touchSwipeRecognized = false
   var settingsController: NotesSettingsController?
   var historyController: NoteHistoryController?
-  var libraryController: NotesLibraryController?
-  let libraryButton = ModernButton()
   let dateBoardButton = ModernButton(title: "Полотно дат", target: nil, action: nil)
   var notesActionsMenu: NSMenu?
   var floatingWorkspace: FloatingWorkspace?
@@ -65,7 +59,6 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   var workspaceFormattingHeight: NSLayoutConstraint?
   var workspaceQuietViews: [NSView] = []
   var workspaceSidebarHeading: NSTextField?
-  var sidebarResizeArmed = false
   var sidebarResizeActive = false
   var calendarBackend: NoteCalendarBackend = SystemNoteCalendar()
   var calendarEditor: NoteCalendarEditor?
@@ -91,7 +84,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   var reminderListTimer: Timer?
   let newNoteButton = ModernButton(title: "+ Новая заметка", target: nil, action: nil)
   var suppressHoverUntil = Date.distantPast
-  var groupingJob: SemanticGroupingJob? { didSet { libraryController?.refreshActions() } }
+  var groupingJob: SemanticGroupingJob?
   let groupingButton = ModernButton(title: "Группировать по смыслу", target: nil, action: nil)
   let groupingStatus = NSTextField(labelWithString: "")
   let refreshButton = ModernButton(title: "Обновить список", target: nil, action: nil)
@@ -142,6 +135,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   var previewRenderGeneration = 0
   var previewRecoveryAttempts = 0
   var lastPreviewPayload: String?
+  var pendingPreviewHeading: (line: Int, identity: String)?
   var previewRevision = ""
   var updatingTask = false
   lazy var markdownScript: String? = Bundle.main.url(
@@ -456,7 +450,6 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     applyNoteZoom()
     applyTheme()
     configureResizing(outer: outer, main: view)
-    installGestures()
     installActionKeyMonitor()
     topicHandle.toolTip = "Потяни вправо, чтобы увеличить выбор темы и кнопку"
     var startTopicScale: CGFloat = 1
@@ -482,11 +475,13 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     prepareQuickNoteService()
     startExternalNoteUpdates()
     startupComplete = true
+    publishDateWidgets()
     floatingWorkspace = FloatingWorkspace.install(app: self)
     floatingWorkspace?.layout()
     refreshCalendarControls()
     if let link = pendingCalendarNoteURL {
       pendingCalendarNoteURL = nil
+      if Self.isUtilityWidgetLink(link) { pendingRegularWindow = false }
       openCalendarNoteURL(link)
     }
     if pendingQuickNote {
@@ -501,6 +496,19 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
 
   var selectedTopicPath: String {
     topics.selectedItem?.representedObject as? String ?? ""
+  }
+  @objc func refreshDesktopWidgets() {
+    guard defaults.bool(forKey: "widgetEnabled"), WidgetBoardBridge.available else { return }
+    publishDateWidgets()
+    publishFavoriteNotes()
+    WidgetBoardBridge.requestRefresh()
+  }
+  private func publishDateWidgets() {
+    guard defaults.bool(forKey: "widgetEnabled"), WidgetBoardBridge.available else { return }
+    // Never leave a snapshot from the previous library visible if the new one cannot be read.
+    WidgetBoardBridge.publish((try? DateBoardStore(defaults: defaults).load(root)) ?? [])
+    do { try DateDayPlanStore(defaults: defaults).publish(root) }
+    catch { WidgetBoardBridge.publishDayPlan([], library: root) }
   }
   func configureStorage() -> Bool {
     if let path = defaults.string(forKey: "notesDirectory") {
@@ -545,6 +553,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     dateBoardController?.close()
     storeLibraryState(at: oldRoot)
     restoreLibraryState(at: root)
+    publishDateWidgets()
     noteBodyCache.removeAll()
     noteNotifications.removeAllPendingNotificationRequests()
     if notificationsEnabled { rescheduleReminders() }
@@ -575,7 +584,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
 
   func configureResizing(outer: NSView, main: NSView) {
     sideHandle.translatesAutoresizingMaskIntoConstraints = false
-    sideHandle.toolTip = "Потяни для изменения ширины. Продолжи тянуть влево и отпусти — библиотека в отдельном окне."
+    sideHandle.toolTip = "Потяни для изменения ширины"
     outer.addSubview(sideHandle)
     NSLayoutConstraint.activate([
       sideHandle.centerXAnchor.constraint(equalTo: sidebarView.leadingAnchor),
@@ -584,17 +593,13 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       sideHandle.bottomAnchor.constraint(equalTo: outer.bottomAnchor),
     ])
     var initialWidth: CGFloat = 280
-    var previousGroupingStatus = ""
     sideHandle.beginResize = { [weak self] in
       initialWidth = self?.sidebarWidth.constant ?? 280
-      previousGroupingStatus = self?.groupingStatus.stringValue ?? ""
       self?.sidebarResizeActive = true
     }
     sideHandle.resize = { [weak self] delta in
       guard let self = self else { return }
       let maximumWidth = max(210, outer.bounds.width - 520)
-      self.sidebarResizeArmed = LibraryExpansionGesture.isArmed(requestedWidth: initialWidth - delta, maximumWidth: maximumWidth)
-      self.groupingStatus.stringValue = self.sidebarResizeArmed ? "Отпусти — открыть библиотеку" : previousGroupingStatus
       let width = min(max(210, initialWidth - delta), maximumWidth)
       self.savedSidebarWidth = width
       self.sidebarWidth.constant = width
@@ -605,21 +610,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     }
     sideHandle.endResize = { [weak self] _ in
       guard let self = self else { return }
-      let expand = self.sidebarResizeArmed
-      self.sidebarResizeArmed = false
       self.sidebarResizeActive = false
-      if self.groupingStatus.stringValue == "Отпусти — открыть библиотеку" { self.groupingStatus.stringValue = previousGroupingStatus }
       self.manualRevealUntil = Date().addingTimeInterval(2)
-      if expand {
-        let restoredWidth = min(max(210, initialWidth), max(210, outer.bounds.width - 520))
-        self.savedSidebarWidth = restoredWidth
-        self.sidebarWidth.constant = restoredWidth
-        self.mainTrailing.constant = -restoredWidth
-        self.outline.tableColumns.first?.width = max(80, restoredWidth - 38)
-        self.defaults.set(Double(restoredWidth), forKey: "sidebarWidth")
-        outer.layoutSubtreeIfNeeded()
-        DispatchQueue.main.async { self.presentNotesLibrary() }
-      }
     }
     headerHandle.vertical = false
     headerHandle.toolTip = "Потяни вверх или вниз, чтобы изменить верхнюю панель"
@@ -658,92 +650,6 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     rowHeight.constant = 26 * combined
     headerHeight.constant = 148 * headerScale + max(0, 26 * headerScale * (scale - 1))
     defaults.set(Double(scale), forKey: "topicScale")
-  }
-  func handleHorizontalGesture(delta: CGFloat) {
-    guard !defaults.bool(forKey: "disableSidebarSwipe") else { return }
-    suppressHoverUntil = Date().addingTimeInterval(1.5)
-    manualRevealUntil = Date().addingTimeInterval(1.5)
-    let reveal = delta > 0
-    setMenuVisible(defaults.bool(forKey: "reverseSidebarSwipe") ? !reveal : reveal, animated: true)
-  }
-  func installGestures() {
-    editor.gestureHandler = { [weak self] event in
-      self?.processWindowGesture(event) ?? false
-    }
-    func acceptTouches(_ view: NSView) {
-      view.allowedTouchTypes = [.indirect]
-      for child in view.subviews { acceptTouches(child) }
-    }
-    if let content = window.contentView { acceptTouches(content) }
-    if let monitor = gestureMonitor { NSEvent.removeMonitor(monitor) }
-    gestureMonitor = NSEvent.addLocalMonitorForEvents(matching: [
-      .scrollWheel, .swipe, .gesture, .beginGesture, .endGesture,
-    ]) {
-      [weak self] event in
-      guard let self = self,
-        event.window === self.window || (event.window == nil && self.window.isKeyWindow)
-      else { return event }
-      return self.processWindowGesture(event) ? nil : event
-    }
-  }
-  func processWindowGesture(_ event: NSEvent) -> Bool {
-    if readingFocus.isActive || defaults.bool(forKey: "disableSidebarSwipe") {
-      swipe = HorizontalSwipe()
-      touchOrigin = nil
-      touchSwipeRecognized = false
-      lastGestureEvent = nil
-      lastGestureResult = false
-      return false
-    }
-    if event === lastGestureEvent { return lastGestureResult }
-    lastGestureEvent = event
-    lastGestureResult = updateWindowGesture(event)
-    return lastGestureResult
-  }
-  func updateWindowGesture(_ event: NSEvent) -> Bool {
-    guard !menuTracking else { return false }
-    if event.type == .gesture || event.type == .beginGesture || event.type == .endGesture {
-      let touches = event.touches(matching: .touching, in: nil).filter { $0.type == .indirect }
-      guard touches.count == 2 else {
-        touchOrigin = nil
-        touchSwipeRecognized = false
-        return false
-      }
-      let center = NSPoint(
-        x: touches.reduce(0) { $0 + $1.normalizedPosition.x } / 2,
-        y: touches.reduce(0) { $0 + $1.normalizedPosition.y } / 2)
-      guard let origin = touchOrigin else {
-        touchOrigin = center
-        return false
-      }
-      let x = center.x - origin.x
-      let y = center.y - origin.y
-      if !touchSwipeRecognized && abs(x) > 0.045 && abs(x) > abs(y) * 1.5 {
-        touchSwipeRecognized = true
-        if !swipe.recognized { handleHorizontalGesture(delta: -x) }
-      }
-      return false
-    }
-    if touchSwipeRecognized && event.type == .scrollWheel { return true }
-    if event.type == .swipe {
-      guard abs(event.deltaX) > abs(event.deltaY), event.deltaX != 0 else { return false }
-      handleHorizontalGesture(delta: event.deltaX)
-      return true
-    }
-    guard event.type == .scrollWheel, event.momentumPhase.isEmpty else { return false }
-    let ended = event.phase.contains(.ended) || event.phase.contains(.cancelled)
-    let alreadyHandled = swipe.recognized
-    let rawX = event.scrollingDeltaX != 0 ? event.scrollingDeltaX : event.deltaX
-    let rawY = event.scrollingDeltaY != 0 ? event.scrollingDeltaY : event.deltaY
-    let physicalX = event.isDirectionInvertedFromDevice ? -rawX : rawX
-    if let direction = swipe.update(
-      x: physicalX, y: rawY, time: event.timestamp, began: event.phase.contains(.began),
-      ended: ended)
-    {
-      handleHorizontalGesture(delta: direction)
-      return true
-    }
-    return ended ? alreadyHandled : swipe.recognized
   }
   func handleHover(_ point: NSPoint, in outer: NSView) {
     guard !sidebarResizeActive, floatingWorkspace?.groupedPanels.contains("sidebar") != true else { return }
@@ -846,6 +752,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     updateReadingFocusButton()
     applyModernChrome()
     floatingWorkspace?.applyStyle()
+    if startupComplete { publishDateWidgets() }
   }
   func windowDidResize(_ notification: Notification) {
     floatingWorkspace?.layout()
@@ -1014,8 +921,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
 
   @objc func addTopic() {
     let alert = NSAlert()
-    alert.messageText = "Новая тема"
-    alert.informativeText = "Папка появится автоматически."
+    alert.messageText = "Новая папка"
     let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 26))
     alert.accessoryView = input
     alert.addButton(withTitle: "Создать")
@@ -1157,21 +1063,18 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         if titleField.stringValue == originalTitle { titleField.stringValue = title }
         dirty = !unchanged
         if quickMode {
-          quickStatus.stringValue = dirty ? "Сохранение…" : "✓ Сохранено"
+          quickStatus.stringValue = dirty ? "Сохранение…" : "✓ Сохранено: " + destination.lastPathComponent
           if dirty { scheduleQuickSave() } else { quickTopicChanged = false }
         }
         persistDraft()
         noteBodyCache.removeValue(forKey: destination)
         savedNoteToReveal = destination
         refreshTree()
-        status.stringValue =
-          "Сохранено в «\(topic.isEmpty ? "Без папки" : topic)»"
-          + (showDates && !date.isEmpty ? " · \(date)" : "")
+        status.stringValue = "Сохранено: " + destination.lastPathComponent
         if let warning = versionWarning {
           status.stringValue = "Заметка сохранена, но история недоступна: " + warning
         }
         if mode.selectedSegment == 1 { renderMarkdown() }
-        synchronizeCalendarNote(at: destination, title: title, body: body)
         refreshCalendarControls()
         return true
       }
@@ -1192,13 +1095,6 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     let label = NSTextField(labelWithString: "Заметки")
     workspaceSidebarHeading = label
     label.font = .systemFont(ofSize: 16, weight: .semibold)
-    libraryButton.image = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: "Библиотека заметок")
-    libraryButton.imagePosition = .imageOnly
-    libraryButton.bezelStyle = .inline
-    libraryButton.setAccessibilityLabel("Библиотека заметок")
-    libraryButton.target = self
-    libraryButton.action = #selector(showNotesLibrary)
-    libraryButton.toolTip = "Открыть большое окно библиотеки: папки, список и предпросмотр. Двойное нажатие по заметке — редактор."
     let boardShortcut = ModernButton(title: "Полотно дат", target: self, action: #selector(showDateBoard))
     boardShortcut.role = .secondary
     boardShortcut.image = NSImage(systemSymbolName: "calendar", accessibilityDescription: nil)
@@ -1248,8 +1144,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     outline.delegate = self
     outline.dataSource = self
     outline.target = self
-    outline.action = nil
-    outline.doubleAction = #selector(openSelection)
+    outline.action = #selector(openClickedNote)
+    outline.doubleAction = nil
     outline.registerForDraggedTypes([noteDragType])
     outline.setDraggingSourceOperationMask(.move, forLocal: true)
     outline.draggingDestinationFeedbackStyle = .regular
@@ -1259,18 +1155,14 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     outline.toolTip =
       "Потяни между строками для перестановки. Option + перетаскивание — перенос в папку. Правая кнопка или два пальца — действия и флаг «Не группировать»."
     scroll.documentView = outline
-    for item in [label, libraryButton, boardShortcut, newButton, groupingButton, groupingStatus, searchField, searchStatus, scroll, reminders, refresh, settingsButton] {
+    for item in [label, boardShortcut, newButton, groupingButton, groupingStatus, searchField, searchStatus, scroll, reminders, refresh, settingsButton] {
       item.translatesAutoresizingMaskIntoConstraints = false
       sidebar.addSubview(item)
     }
     NSLayoutConstraint.activate([
       label.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 26),
       label.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 14),
-      label.trailingAnchor.constraint(lessThanOrEqualTo: libraryButton.leadingAnchor, constant: -6),
-      libraryButton.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -14),
-      libraryButton.centerYAnchor.constraint(equalTo: label.centerYAnchor),
-      libraryButton.widthAnchor.constraint(equalToConstant: 24),
-      libraryButton.heightAnchor.constraint(equalToConstant: 24),
+      label.trailingAnchor.constraint(lessThanOrEqualTo: sidebar.trailingAnchor, constant: -14),
       boardShortcut.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 12),
       boardShortcut.leadingAnchor.constraint(equalTo: label.leadingAnchor),
       boardShortcut.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -14),
@@ -1349,7 +1241,6 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       noteBodyCache.removeAll()
       applySearch()
     }
-    flushPendingCalendarPaths()
     indexGeneration += 1
     let generation = indexGeneration
     let directory = root
@@ -1390,6 +1281,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
               }
             }
           }
+          try? DateDayPlanStore(defaults: self.defaults).publish(self.root)
           self.finishManualRefresh(generation: generation, directory: directory, succeeded: issues.isEmpty)
         case .failure(let error):
           self.loadingTree = false
@@ -1404,16 +1296,19 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     let selectedURLs = outline.selectedRowIndexes.compactMap {
       (outline.item(atRow: $0) as? NoteNode)?.url
     }
-    let query = searchQuery
+    let favoritesOnly = searchQuery.lowercased() == "is:favorite"
+    let favorites = favoritesOnly ? Set(favoritePaths) : []
+    let query = favoritesOnly ? "" : searchQuery
     var count = 0
     func filter(_ nodes: [NoteNode]) -> [NoteNode] {
       nodes.compactMap { node in
         if node.isFolder {
           let children = filter(node.children)
-          return query.isEmpty || !children.isEmpty
+          return (!favoritesOnly && query.isEmpty) || !children.isEmpty
             ? NoteNode(url: node.url, children: children, isFolder: true, count: node.noteCount)
             : nil
         }
+        if favoritesOnly && !favorites.contains(relativePath(node.url)) { return nil }
         let bodyMatch =
           query.isEmpty
           ? nil
@@ -1443,8 +1338,35 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         return node
       }
     }
-    tree = filter(allNotes)
+    let priorities = libraryPriorityPaths
+    let sort = librarySortOrder
+    func arranged(_ nodes: [NoteNode]) -> [NoteNode] {
+      let folders = nodes.filter(\.isFolder).map {
+        NoteNode(url: $0.url, children: arranged($0.children), isFolder: true, count: $0.noteCount)
+      }
+      let notes = nodes.filter { !$0.isFolder }
+      let rows = notes.enumerated().map { index, node in
+        let dates = sort == .modified || sort == .added
+          ? try? FileManager.default.attributesOfItem(atPath: node.url.path) : nil
+        return (node: node, index: index, path: relativePath(node.url),
+          modified: dates?[.modificationDate] as? Date ?? .distantPast, added: dates?[.creationDate] as? Date ?? .distantPast)
+      }.sorted { lhs, rhs in
+        sort.precedes(lhs.path, rhs.path, lhs.modified, rhs.modified,
+          lhs.added, rhs.added, lhs.index, rhs.index, priorities)
+      }
+      let pinned = rows.filter { priorities[$0.path] != nil }.map(\.node)
+      var regular = rows.lazy.filter { priorities[$0.path] == nil }.map(\.node).makeIterator()
+      var folderIterator = folders.makeIterator()
+      // Preserve existing folder slots; only notes participate in the note sort.
+      let siblings = nodes.compactMap { node -> NoteNode? in
+        if node.isFolder { return folderIterator.next() }
+        return priorities[relativePath(node.url)] == nil ? regular.next() : nil
+      }
+      return pinned + siblings
+    }
+    tree = arranged(filter(allNotes))
     searchStatus.stringValue =
+      favoritesOnly ? "Избранное — \(count)" :
       query.isEmpty ? "" : (count == 0 ? "Ничего не найдено" : "Найдено заметок — \(count)")
     if !indexIssues.isEmpty {
       searchStatus.stringValue += " · Не прочитано: \(indexIssues.count)"
@@ -1453,7 +1375,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     loadingTree = true
     outline.reloadData()
     outline.expandItem(nil, expandChildren: true)
-    if query.isEmpty {
+    if query.isEmpty && !favoritesOnly {
       let collapsed = Set(defaults.stringArray(forKey: "collapsedFolders") ?? [])
       for path in collapsed.sorted(by: { $0.count > $1.count }) {
         if let node = findNode(root.appendingPathComponent(path), in: tree) {
@@ -1469,7 +1391,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       })
     outline.selectRowIndexes(selection, byExtendingSelection: false)
     loadingTree = false
-    libraryController?.reload(nodes: allNotes, root: root)
+    publishFavoriteNotes()
   }
   func outlineViewItemDidExpand(_ notification: Notification) {
     saveFolderExpansion(notification, collapsed: false)
@@ -1737,7 +1659,15 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         field.trailingAnchor.constraint(equalTo: count.leadingAnchor, constant: -8),
       ])
     } else {
-      field.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4).isActive = true
+      let star = favoriteButton(for: node.url)
+      star.translatesAutoresizingMaskIntoConstraints = false
+      cell.addSubview(star)
+      NSLayoutConstraint.activate([
+        star.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
+        star.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        star.widthAnchor.constraint(equalToConstant: 24),
+        field.trailingAnchor.constraint(equalTo: star.leadingAnchor, constant: -4),
+      ])
     }
     if node.snippet.isEmpty {
       field.centerYAnchor.constraint(equalTo: cell.centerYAnchor).isActive = true
@@ -1826,6 +1756,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     var colors = itemColors
     let oldKey = relativePath(source)
     let newKey = relativePath(target)
+    remapFavoritePaths(from: oldKey, to: newKey)
     for key in Array(colors.keys) where key == oldKey || key.hasPrefix(oldKey + "/") {
       colors[newKey + key.dropFirst(oldKey.count)] = colors.removeValue(forKey: key)
     }
@@ -1916,9 +1847,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       add("Не группировать", #selector(contextToggleGroupingExclusion(_:)), "hand.raised")
       menu.items.last?.state = groupingExclusions.contains(relativePath(node.url)) ? .on : .off
       menu.items.last?.toolTip = "Оставлять заметку на месте при автоматической группировке по смыслу"
-      if calendarIntegrationAvailable {
-        add(calendarLink(for: relativePath(node.url)) == nil ? "В календарь…" : "Событие в календаре…", #selector(contextCalendar(_:)), "calendar")
-      }
+      add(isFavorite(node.url) ? "Убрать из избранного" : "В избранное", #selector(contextFavorite(_:)), "star")
+      let pinned = pinnedNotePaths.contains(relativePath(node.url))
+      add(pinned ? "Открепить заметку" : "Закрепить заметку", #selector(contextPinNote(_:)), pinned ? "pin.slash" : "pin")
       add("Напомнить…", #selector(contextReminder(_:)), "bell")
       if reminderRecords[relativePath(node.url)] != nil {
         add("Отменить напоминание", #selector(contextCancelReminder(_:)), "bell.slash")
@@ -2145,7 +2076,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       }
     }
     refreshAfterFileOperation()
-    status.stringValue = "Сохранено — " + target.deletingPathExtension().lastPathComponent
+    status.stringValue = "Сохранено: " + target.lastPathComponent
   }
   @objc func contextDuplicate(_ sender: NSMenuItem) {
     guard let source = preparedContextURL(sender) else { return }
@@ -2207,6 +2138,10 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   }
   @objc func contextTrash(_ sender: NSMenuItem) {
     guard let source = preparedContextURL(sender) else { return }
+    trashLibraryEntry(source, confirm: true)
+  }
+  @discardableResult
+  func trashLibraryEntry(_ source: URL, confirm: Bool) -> Bool {
     let alert = NSAlert()
     alert.messageText = "Переместить «\(source.lastPathComponent)» в Корзину?"
     let isFolder = (try? source.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
@@ -2216,9 +2151,10 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       : "Заметку можно будет восстановить из Корзины."
     alert.addButton(withTitle: "В Корзину")
     alert.addButton(withTitle: "Отмена")
-    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    guard !confirm || alert.runModal() == .alertFirstButtonReturn else { return false }
     do {
       try FileManager.default.trashItem(at: source, resultingItemURL: nil)
+      floatingWorkspace?.noteTabs?.removeDeletedEntries(in: source)
       removeEntryPreferences(source)
       if let opened = currentURL, opened == source || opened.path.hasPrefix(source.path + "/") {
         dirty = false
@@ -2227,12 +2163,14 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       refreshAfterFileOperation()
       persistDraft()
       status.stringValue = "Перемещено в Корзину"
-    } catch { showError(error.localizedDescription) }
+      return true
+    } catch { showError(error.localizedDescription); return false }
   }
   func removeEntryPreferences(_ source: URL) {
     removeCalendarLinks(in: source)
     cancelReminders(in: source)
     let excludedPath = relativePath(source)
+    remapFavoritePaths(from: excludedPath, to: nil)
     defaults.set(groupingExclusions.filter { $0 != excludedPath && !$0.hasPrefix(excludedPath + "/") }.sorted(), forKey: "groupingExclusions")
     let path = relativePath(source)
     func belongs(_ key: String) -> Bool { key == path || key.hasPrefix(path + "/") }
@@ -2276,6 +2214,12 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     default: return false
     }
   }
+  @objc func openClickedNote() {
+    guard !loadingTree, outline.clickedRow >= 0,
+      let node = outline.item(atRow: outline.clickedRow) as? NoteNode, !node.isFolder else { return }
+    openNote(node.url)
+  }
+
   @objc func openSelection() {
     guard !loadingTree, outline.selectedRow >= 0,
       let node = outline.item(atRow: outline.selectedRow) as? NoteNode
