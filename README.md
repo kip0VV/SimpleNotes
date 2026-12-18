@@ -6,7 +6,9 @@
 [![Quality CI](https://github.com/kip0VV/SimpleNotes/actions/workflows/quality.yml/badge.svg)](https://github.com/kip0VV/SimpleNotes/actions/workflows/quality.yml)
 [![Project CI](https://github.com/kip0VV/SimpleNotes/actions/workflows/project.yml/badge.svg)](https://github.com/kip0VV/SimpleNotes/actions/workflows/project.yml)
 
-![Редактор с боковыми вкладками](docs/images/tabs.png)
+![Редактор SimpleNotes 0.9.0 с боковой библиотекой и вкладками](docs/images/editor-v090.png)
+
+Скриншоты сняты в SimpleNotes 0.9.0 на демонстрационных записях.
 
 ## Установка
 
@@ -28,15 +30,14 @@
 
 ## Напоминания и полотно дат
 
-![Напоминания, сгруппированные по дням](docs/images/reminders.png)
+![Панель напоминаний внутри рабочего пространства SimpleNotes 0.9.0](docs/images/reminders-v090.png)
 
-Выбери «Добавить», укажи заметку, время и повтор. Справа можно изменить расписание или открыть заметку.
+В секции «Напоминания» боковой панели нажми «Все…». Откроется панель рабочего пространства. Нажми «Добавить», выбери заметку, время и повтор. Справа можно изменить расписание или открыть заметку.
 
-<img align="right" src="docs/images/form.png" width="260" alt="Добавление даты">
+![Полотно дат с приоритетами и отсчётом до ближайшего события](docs/images/date-board-v090.png)
 
 **⇧⌘D** открывает полотно. Добавь дату, текст и приоритет. При желании свяжи карточку с файлом. Синий обозначает низкий приоритет, оранжевый — средний, красный — высокий. Карточки можно двигать и менять их размер, шрифт и прозрачность фона. Полотно показывает ближайшую дату. Удаление карточки не удаляет связанную заметку.
 
-<br clear="right">
 
 ## План на день
 
