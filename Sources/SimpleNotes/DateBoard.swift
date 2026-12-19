@@ -689,9 +689,10 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
       let fullTitle = entry.card.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
       let shortTitle = fullTitle.count > 14 ? String(fullTitle.prefix(13)) + "…" : fullTitle
       let button = ModernButton(title: entry.label + " · " + shortTitle, target: self, action: #selector(revealCountdownCard(_:)))
-      button.role = .plain
+      button.role = .secondary
       button.controlSize = .small
-      button.font = .systemFont(ofSize: 11)
+      button.font = .systemFont(ofSize: 11, weight: .semibold)
+      button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
       button.toolTip = entry.label + ": " + fullTitle
       button.setAccessibilityLabel(button.toolTip)
       countdownItems.addArrangedSubview(button)
@@ -890,13 +891,14 @@ enum DayPlanTextColor: String, Codable, CaseIterable {
   }
 }
 
-struct DayPlanTask: Codable, Equatable, Identifiable {
+struct DayPlanTask: Codable, Equatable, Identifiable, DayPlanCarryItem {
   var id = UUID()
   var day: String
   var text: String
   var time = ""
   var completed = false
   var appliedWidgetCompletion: UUID? = nil
+  var appliedWidgetCarryDay: String? = nil
   var manuallyOrdered: Bool? = nil
   var fontSize: Double = 15
   var textColor: DayPlanTextColor? = nil
@@ -949,10 +951,14 @@ struct DateDayPlanStore {
   let defaults: UserDefaults
   private let storageKey = "simpleNotesDayPlans"
   private let readCompletions: (URL) -> [UUID: WidgetBoardBridge.DayCompletion]
+  private let readCarryDecisions: (URL) -> [DayPlanCarryDecision]
 
   init(defaults: UserDefaults, readCompletions: @escaping (URL) -> [UUID: WidgetBoardBridge.DayCompletion] =
-    WidgetBoardBridge.dayPlanCompletions(library:)) {
-    self.defaults = defaults; self.readCompletions = readCompletions
+    WidgetBoardBridge.dayPlanCompletions(library:),
+    readCarryDecisions: @escaping (URL) -> [DayPlanCarryDecision] = WidgetBoardBridge.dayPlanCarryDecisions(library:)) {
+    self.defaults = defaults
+    self.readCompletions = readCompletions
+    self.readCarryDecisions = readCarryDecisions
   }
 
   private func key(_ library: URL) -> String { DateBoardStore(defaults: defaults).key(library) }
@@ -979,13 +985,14 @@ struct DateDayPlanStore {
     let saved = try read(library)
     guard !saved.isEmpty else { return [] }
     let completions = readCompletions(library)
-    let merged = saved.map { task -> DayPlanTask in
+    let completed = saved.map { task -> DayPlanTask in
       guard let override = completions[task.id], override.generation != task.appliedWidgetCompletion else { return task }
       var updated = task
       updated.completed = override.completed
       updated.appliedWidgetCompletion = override.generation
       return updated
     }
+    let merged = DayPlanCarry.applied(readCarryDecisions(library), to: completed)
     if merged != saved {
       try write(merged, library: library)
       publishTasks(merged, library: library)
@@ -1003,6 +1010,10 @@ struct DateDayPlanStore {
       var updated = task
       if let previous = saved[task.id] {
         updated.appliedWidgetCompletion = previous.appliedWidgetCompletion
+        if task.appliedWidgetCarryDay != previous.appliedWidgetCarryDay {
+          updated.day = previous.day // Preserve a widget move over an edit opened before it.
+          updated.appliedWidgetCarryDay = previous.appliedWidgetCarryDay
+        }
         if task.id != appCompletion { updated.completed = previous.completed }
       }
       return updated
@@ -1021,6 +1032,8 @@ struct DateDayPlanStore {
       var item = WidgetBoardBridge.DayTask(id: $0.id, day: $0.day, text: $0.text, time: $0.time,
         completed: $0.completed, priority: nil, fontSize: $0.fontSize)
       item.appliedWidgetCompletion = $0.appliedWidgetCompletion
+      item.appliedWidgetCarryDay = $0.appliedWidgetCarryDay
+      item.manuallyOrdered = $0.manuallyOrdered
       item.textSwatches = $0.textColor?.swatches
       return item
     }, library: library)

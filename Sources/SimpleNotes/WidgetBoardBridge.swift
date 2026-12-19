@@ -33,6 +33,8 @@ enum WidgetBoardBridge {
     let priority: Int?
     let fontSize: Double?
     var appliedWidgetCompletion: UUID? = nil
+    var appliedWidgetCarryDay: String? = nil
+    var manuallyOrdered: Bool? = nil
     var textSwatches: [UInt32]? = nil
   }
 
@@ -125,6 +127,13 @@ enum WidgetBoardBridge {
 
   static func publishDayPlan(_ tasks: [DayTask], library: URL) {
     write(DayPlanSnapshot(libraryKey: libraryKey(library), tasks: tasks), snapshot: .dayPlan)
+  }
+
+  static func dayPlanCarryDecisions(library: URL) -> [DayPlanCarryDecision] {
+    guard available, let directory else { return [] }
+    let folder = directory.appendingPathComponent("day-plan-carry", isDirectory: true)
+      .appendingPathComponent(libraryKey(library), isDirectory: true)
+    return DayPlanCarryFiles.decisions(in: folder)
   }
 
   static func dayPlanCompletions(library: URL) -> [UUID: DayCompletion] {

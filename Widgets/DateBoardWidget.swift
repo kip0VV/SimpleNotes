@@ -595,15 +595,17 @@ private struct FavoritesWidget: Widget {
   }
 }
 
-private struct WidgetDayTask: Decodable, Identifiable {
+private struct WidgetDayTask: Decodable, Identifiable, DayPlanCarryItem {
   let id: UUID
-  let day: String
+  var day: String
   let text: String
   let time: String
   var completed: Bool
   let priority: Int?
   let fontSize: Double?
   var appliedWidgetCompletion: UUID? = nil
+  var appliedWidgetCarryDay: String? = nil
+  var manuallyOrdered: Bool? = nil
   var textSwatches: [UInt32]? = nil
 
   func taskTextColor(dark: Bool, fullColor: Bool) -> Color {
@@ -646,6 +648,22 @@ private enum DayPlanWidgetFiles {
 
   static func completionFile(_ key: String, _ taskID: UUID) -> URL? {
     libraryDirectory(key, folder: "day-plan-completions")?.appendingPathComponent(taskID.uuidString + ".json")
+  }
+
+  static func carryFolder(_ key: String) -> URL? {
+    libraryDirectory(key, folder: "day-plan-carry")
+  }
+
+  static func effectiveTasks(_ snapshot: DayPlanSnapshot, carry: [DayPlanCarryDecision]) -> [WidgetDayTask] {
+    let updated = snapshot.tasks.map { original -> WidgetDayTask in
+      var task = original
+      if let edit = read(DayPlanCompletion.self, from: completionFile(snapshot.libraryKey, task.id)),
+         edit.generation != task.appliedWidgetCompletion {
+        task.completed = edit.completed
+      }
+      return task
+    }
+    return DayPlanCarry.applied(carry, to: updated)
   }
 
   static func navigationFile(_ key: String) -> URL? {
@@ -716,6 +734,34 @@ struct MoveDayPlanIntent: AppIntent {
   }
 }
 
+struct DecideDayPlanCarryIntent: AppIntent {
+  static var title: LocalizedStringResource = "Перенос вчерашних дел"
+  static var isDiscoverable: Bool { false }
+
+  @Parameter(title: "Библиотека") var libraryKey: String
+  @Parameter(title: "День") var shownDay: String
+  @Parameter(title: "Перенести") var accept: Bool
+
+  init() {}
+  init(libraryKey: String, day: String, accept: Bool) {
+    self.libraryKey = libraryKey
+    self.shownDay = day
+    self.accept = accept
+  }
+
+  func perform() async throws -> some IntentResult {
+    guard let days = DayPlanCarry.days(at: .now), days.today == shownDay,
+      let snapshot = DayPlanWidgetFiles.snapshot(), snapshot.libraryKey == libraryKey,
+      let folder = DayPlanWidgetFiles.carryFolder(libraryKey),
+      DayPlanCarryFiles.decision(in: folder, day: shownDay) == nil else { return .result() }
+    let tasks = DayPlanWidgetFiles.effectiveTasks(snapshot, carry: DayPlanCarryFiles.decisions(in: folder))
+    let ids = accept ? DayPlanCarry.pendingIDs(tasks, yesterday: days.yesterday) : []
+    try DayPlanCarryFiles.record(.init(id: UUID(), fromDay: days.yesterday, toDay: days.today, taskIDs: ids), in: folder)
+    WidgetCenter.shared.reloadTimelines(ofKind: "SimpleNotesDayPlan")
+    return .result()
+  }
+}
+
 private struct DayPlanEntry: TimelineEntry {
   var date: Date
   let tasks: [WidgetDayTask]
@@ -723,6 +769,7 @@ private struct DayPlanEntry: TimelineEntry {
   var libraryKey: String? = nil
   var shownDate: Date? = nil
   var showsTomorrow = false
+  var carryCount = 0
 
   var url: URL? {
     var components = URLComponents()
@@ -820,18 +867,26 @@ private struct DayPlanProvider: TimelineProvider {
     let tomorrow = navigation?.baseDay == baseDay && navigation?.tomorrow == true
     let requested = tomorrow ? (Calendar.current.date(byAdding: .day, value: 1, to: date) ?? date) : date
     let shownDay = DayPlanEntry.day(requested)
-    let all = snapshot?.tasks ?? widgetSnapshot("day-plan.json", as: [WidgetDayTask].self) ?? []
-    // Host publishes the exact per-day order (timed tasks remain chronological within it).
-    let tasks = all.filter { $0.day == shownDay }.map { item -> WidgetDayTask in
-      var task = item
-      if let library, let edit = DayPlanWidgetFiles.read(DayPlanCompletion.self,
-        from: DayPlanWidgetFiles.completionFile(library, task.id)),
-        edit.generation != task.appliedWidgetCompletion {
-        task.completed = edit.completed
-      }
-      return task
-    }
-    return DayPlanEntry(date: date, tasks: tasks, libraryKey: library, shownDate: requested, showsTomorrow: tomorrow)
+    let folder = library.flatMap(DayPlanWidgetFiles.carryFolder)
+    let carry = folder.map(DayPlanCarryFiles.decisions) ?? []
+    let all = snapshot.map { DayPlanWidgetFiles.effectiveTasks($0, carry: carry) }
+      ?? widgetSnapshot("day-plan.json", as: [WidgetDayTask].self) ?? []
+    // Keep the host's per-day slots, including manually placed untimed rows.
+    // Any carried timed tasks join the chronological timed subsequence.
+    let onDay = all.filter { $0.day == shownDay }
+    let timings = onDay.enumerated().filter { !$0.element.time.isEmpty }
+      .sorted { a, b in a.element.time == b.element.time ? a.offset < b.offset : a.element.time < b.element.time }
+      .map(\.element)
+    var orderedTimes = timings.makeIterator()
+    let tasks = onDay.contains(where: { $0.manuallyOrdered == true })
+      ? onDay.map { $0.time.isEmpty ? $0 : orderedTimes.next() ?? $0 }
+      : (onDay.contains(where: { $0.appliedWidgetCarryDay == shownDay }) ? timings + onDay.filter { $0.time.isEmpty } : onDay)
+    let count: Int
+    if !tomorrow, folder != nil, let days = DayPlanCarry.days(at: date), !carry.contains(where: { $0.toDay == days.today }) {
+      count = DayPlanCarry.pendingIDs(all, yesterday: days.yesterday).count
+    } else { count = 0 }
+    return DayPlanEntry(date: date, tasks: tasks, libraryKey: library, shownDate: requested, showsTomorrow: tomorrow,
+      carryCount: count)
   }
 }
 
@@ -885,9 +940,52 @@ private struct DayPlanWidgetView: View {
           content(height: area.size.height, completed: complete)
         }
       }
+      if entry.carryCount > 0, let libraryKey = entry.libraryKey, !entry.isPlaceholder, !entry.showsTomorrow {
+        carryFooter(libraryKey)
+      }
     }
     .widgetURL(entry.url)
     .simpleNotesWidgetBackground()
+  }
+
+  private func carryFooter(_ library: String) -> some View {
+    let small = family == .systemSmall
+    let day = DayPlanEntry.day(entry.date)
+    let count = entry.carryCount
+    let lastTwo = count % 100
+    let unit = (11...14).contains(lastTwo) ? "дел" :
+      count % 10 == 1 ? "дело" : (2...4).contains(count % 10) ? "дела" : "дел"
+    let label = small ? "Со вчера: \(count)" : "Со вчера: \(count) \(unit)"
+    return HStack(spacing: 3) {
+      Text(label)
+        .font(.system(size: small ? 9 : 10, weight: .medium).monospacedDigit())
+        .foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+        .accessibilityLabel("Невыполненные дела со вчера: \(entry.carryCount)")
+      Spacer(minLength: 0)
+      Button(intent: DecideDayPlanCarryIntent(libraryKey: library, day: day, accept: true)) {
+        Group {
+          if small { Image(systemName: "arrow.turn.down.right") }
+          else { Text("Перенести") }
+        }
+        .font(.system(size: 10, weight: .semibold))
+        .padding(.horizontal, small ? 4 : 7)
+        .frame(minWidth: 21, minHeight: 21)
+        .foregroundStyle(accent)
+        .background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain).accessibilityLabel("Перенести на сегодня")
+      Button(intent: DecideDayPlanCarryIntent(libraryKey: library, day: day, accept: false)) {
+        Image(systemName: "xmark")
+          .font(.system(size: 9, weight: .semibold))
+          .frame(width: 21, height: 21)
+          .foregroundStyle(.secondary)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain).accessibilityLabel("Не предлагать перенос сегодня")
+    }
+    .padding(.leading, 6).padding(.trailing, 1).padding(.vertical, 1)
+    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
   }
 
   private func emptyCard(placeholder: Bool) -> some View {
@@ -1049,4 +1147,25 @@ struct SimpleNotesWidgets: WidgetBundle {
   DayPlanWidget()
 } timeline: {
   DayPlanEntry.sample
+}
+
+
+// Design fixture for the carry prompt, without connecting to a real library.
+private var dayPlanCarryPreview: DayPlanEntry {
+  var entry = DayPlanEntry.sample
+  entry.carryCount = 2
+  entry.libraryKey = String(repeating: "0", count: 64)
+  return entry
+}
+
+#Preview("Перенос дел · Small", as: .systemSmall) {
+  DayPlanWidget()
+} timeline: {
+  dayPlanCarryPreview
+}
+
+#Preview("Перенос дел · Medium", as: .systemMedium) {
+  DayPlanWidget()
+} timeline: {
+  dayPlanCarryPreview
 }

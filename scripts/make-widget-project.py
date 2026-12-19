@@ -22,6 +22,9 @@ for p in sorted((root/'Sources').rglob('*.swift')):
 widgetRef=ref('Widgets/DateBoardWidget.swift','sourcecode.swift')
 widgetSource=add('build:widget','PBXBuildFile',fileRef=widgetRef)
 daySource=add('build:day','PBXBuildFile',fileRef=widgetRef)
+carryRef=ref('Sources/SimpleNotes/DayPlanCarry.swift','sourcecode.swift')
+widgetCarry=add('build:widgetCarry','PBXBuildFile',fileRef=carryRef)
+dayCarry=add('build:dayCarry','PBXBuildFile',fileRef=carryRef)
 resourceRefs=[]; resources=[]
 for p in sorted((root/'Resources').iterdir()):
     if p.name in ('Info.plist', 'AppIcon.icns'): continue
@@ -54,8 +57,8 @@ widgetConfigs=configs('widget',{'PRODUCT_NAME':'SimpleNotesDateBoard','PRODUCT_B
 dayConfigs=configs('day',{'PRODUCT_NAME':'SimpleNotesDayPlan','PRODUCT_BUNDLE_IDENTIFIER':'io.github.kip0vv.SimpleNotes.DayPlanWidget','INFOPLIST_FILE':'Widgets/DayPlanInfo.plist','CODE_SIGN_ENTITLEMENTS':'Widgets/Widget.entitlements','SKIP_INSTALL':'YES','APPLICATION_EXTENSION_API_ONLY':'YES','ENABLE_HARDENED_RUNTIME':'YES','SWIFT_ACTIVE_COMPILATION_CONDITIONS':'$(inherited) DAY_PLAN_EXTENSION'})
 projectConfigs=configs('project',{})
 objects[appID]=dict(isa='PBXNativeTarget',buildConfigurationList=appConfigs,buildPhases=[phase('appSources','PBXSourcesBuildPhase',sources),phase('appResources','PBXResourcesBuildPhase',resources),phase('appFrameworks','PBXFrameworksBuildPhase',[]),embedPhase],buildRules=[],dependencies=[dep,dayDep],name='SimpleNotes',productName='SimpleNotes',productReference=appProduct,productType='com.apple.product-type.application')
-objects[widgetID]=dict(isa='PBXNativeTarget',buildConfigurationList=widgetConfigs,buildPhases=[phase('widgetSources','PBXSourcesBuildPhase',[widgetSource]),phase('widgetFrameworks','PBXFrameworksBuildPhase',[])],buildRules=[],dependencies=[],name='SimpleNotesDateBoard',productName='SimpleNotesDateBoard',productReference=widgetProduct,productType='com.apple.product-type.app-extension')
-objects[dayID]=dict(isa='PBXNativeTarget',buildConfigurationList=dayConfigs,buildPhases=[phase('daySources','PBXSourcesBuildPhase',[daySource]),phase('dayFrameworks','PBXFrameworksBuildPhase',[])],buildRules=[],dependencies=[],name='SimpleNotesDayPlan',productName='SimpleNotesDayPlan',productReference=dayProduct,productType='com.apple.product-type.app-extension')
+objects[widgetID]=dict(isa='PBXNativeTarget',buildConfigurationList=widgetConfigs,buildPhases=[phase('widgetSources','PBXSourcesBuildPhase',[widgetSource,widgetCarry]),phase('widgetFrameworks','PBXFrameworksBuildPhase',[])],buildRules=[],dependencies=[],name='SimpleNotesDateBoard',productName='SimpleNotesDateBoard',productReference=widgetProduct,productType='com.apple.product-type.app-extension')
+objects[dayID]=dict(isa='PBXNativeTarget',buildConfigurationList=dayConfigs,buildPhases=[phase('daySources','PBXSourcesBuildPhase',[daySource,dayCarry]),phase('dayFrameworks','PBXFrameworksBuildPhase',[])],buildRules=[],dependencies=[],name='SimpleNotesDayPlan',productName='SimpleNotesDayPlan',productReference=dayProduct,productType='com.apple.product-type.app-extension')
 objects[projectID]=dict(isa='PBXProject',attributes={'LastUpgradeCheck':'1600'},buildConfigurationList=projectConfigs,compatibilityVersion='Xcode 14.0',developmentRegion='ru',hasScannedForEncodings=0,knownRegions=['ru','en','Base'],mainGroup=mainGroup,productRefGroup=productGroup,projectDirPath='',projectRoot='',targets=[appID,widgetID,dayID])
 def encode(x):
     if isinstance(x,dict): return '{\n'+'\n'.join(json.dumps(str(k))+ ' = '+encode(v)+';' for k,v in x.items())+'\n}'

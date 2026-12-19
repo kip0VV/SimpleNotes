@@ -127,6 +127,60 @@ try check(widgetStore.load(widgetRoot).first?.completed == false, "app toggle wi
 completion = .init(generation: UUID(), completed: true)
 widgetModel.refreshCompletions()
 try check(widgetModel.dayTasks.first?.completed == true, "new widget generation refreshes open plan")
+let carryRoot = temporary.appendingPathComponent("Carry")
+let journal = temporary.appendingPathComponent("CarryJournal")
+let dates = DayPlanCarry.days(at: Date())!
+let yesterday = dates.yesterday
+let earlierDate = DayPlanCalendar.shifted(Date(), by: -2, unit: .day)
+let earlier = DateBoardCard.day(earlierDate)
+let old = DayPlanTask(day: yesterday, text: "Проверить счёт", time: "08:17", manuallyOrdered: true,
+                      fontSize: 23, textColor: .purple)
+let finished = DayPlanTask(day: yesterday, text: "Уже сделано", completed: true)
+let markedFromWidget = DayPlanTask(day: yesterday, text: "Отмечено на рабочем столе")
+let outside = DayPlanTask(day: earlier, text: "Позавчера")
+let openToday = DayPlanTask(day: today, text: "Уже в плане", time: "17:45")
+let move = DayPlanCarryDecision(id: UUID(), fromDay: yesterday, toDay: today, taskIDs: [old.id])
+let widgetDone = WidgetBoardBridge.DayCompletion(generation: UUID(), completed: true)
+let carryStore = DateDayPlanStore(defaults: defaults, readCompletions: { _ in [markedFromWidget.id: widgetDone] },
+                                readCarryDecisions: { $0 == carryRoot ? DayPlanCarryFiles.decisions(in: journal) : [] })
+try carryStore.save([old, finished, outside, openToday, markedFromWidget], library: carryRoot)
+try check(DayPlanCarry.pendingIDs(carryStore.load(carryRoot), yesterday: yesterday) == [old.id],
+          "counts only unfinished items from yesterday, including widget completion")
+try DayPlanCarryFiles.record(move, in: journal)
+try DayPlanCarryFiles.record(.init(id: UUID(), fromDay: yesterday, toDay: today, taskIDs: []), in: journal)
+try check(DayPlanCarryFiles.decision(in: journal, day: today)?.id == move.id, "a second tap cannot replace today's decision")
+let carried = try carryStore.load(carryRoot)
+var moved = old
+moved.day = today
+moved.appliedWidgetCarryDay = today
+try check(carried.contains(moved) && carried.count == 5 && !carried.contains(old),
+          "moving preserves the same identity, time, color, size and custom placement")
+try check(carried.contains(finished) && carried.contains(outside) && carried.contains(openToday),
+          "leaves completed tasks, older tasks and today's existing work alone")
+try check(try carryStore.load(carryRoot) == carried, "reopening does not duplicate tasks")
+var stale = old
+stale.text = "Изменено в открытом редакторе"
+let savedAfterStaleEdit = try carryStore.save(carried.map { $0.id == stale.id ? stale : $0 }, library: carryRoot)
+try check(savedAfterStaleEdit.contains(where: { $0.id == old.id && $0.day == today && $0.text == stale.text }),
+          "a stale editor cannot undo the move")
+var manuallyMovedBack = moved
+manuallyMovedBack.day = yesterday
+try check(DayPlanCarry.applied([move], to: [manuallyMovedBack]) == [manuallyMovedBack],
+          "an already applied decision never repeats even if a task is moved back")
+let dismissalFolder = temporary.appendingPathComponent("Dismiss")
+let dismiss = DayPlanCarryDecision(id: UUID(), fromDay: yesterday, toDay: today, taskIDs: [])
+try DayPlanCarryFiles.record(dismiss, in: dismissalFolder)
+try DayPlanCarryFiles.record(move, in: dismissalFolder)
+let dismissed = DayPlanCarryFiles.decisions(in: dismissalFolder)
+try check(dismissed.count == 1 && dismissed[0].id == dismiss.id &&
+          DayPlanCarry.applied(dismissed, to: [old]) == [old], "dismissal is durable and never changes tasks")
+try check(DayPlanCarryFiles.decision(in: dismissalFolder, day: tomorrow) == nil, "dismissal expires for the next local day")
+let chain = DayPlanCarryDecision(id: UUID(), fromDay: today, toDay: tomorrow, taskIDs: [old.id])
+try check(DayPlanCarry.applied([chain, move], to: [old]).first?.day == tomorrow,
+          "consecutive moves made with the app closed reconcile chronologically")
+try check(carryStore.load(secondary).isEmpty, "moves never cross the library boundary")
+
+
 let app = NotesApp()
 app.root = root
 app.showDayPlan()
