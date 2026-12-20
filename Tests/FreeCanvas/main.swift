@@ -33,10 +33,24 @@ do {
     $0.identifier?.rawValue == "editorOpenFreeCanvas"
   }!
   precondition(openCanvas.image != nil && openCanvas.toolTip == nil && openCanvas.accessibilityLabel() == "Открыть полотно")
+  let sidebarItem = mode!.item(withTitle: "Библиотека в основном окне")!
+  let outer = notes.window.contentView!
+  let edge = NSPoint(x: 8, y: outer.bounds.midY)
+  workspace.setVisible("sidebar", false)
+  notes.suppressHoverUntil = .distantPast
+  notes.handleHover(edge, in: outer)
+  precondition(notes.pendingVisibility == true, "The editor still schedules edge reveal")
   openCanvas.performClick(nil)
   precondition(workspace.canvasBoard != nil && notes.currentURL == originalURL,
                "The header shortcut opens the canvas of the current note")
-  workspace.setVisible("sidebar", true)
+  precondition(notes.pendingVisibility == nil, "Opening the canvas cancels the queued edge reveal")
+  notes.handleHover(edge, in: outer)
+  RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+  precondition(notes.pendingVisibility == nil && !workspace.isVisible("sidebar"),
+               "The library stays closed while using the canvas near the edge")
+  precondition(NSApp.sendAction(sidebarItem.action!, to: sidebarItem.target, from: sidebarItem))
+  precondition(workspace.isVisible("sidebar"), "The View menu still opens the library on the canvas")
+  print("Canvas sidebar: queued hover canceled, edge reveal blocked, manual opening preserved")
   let deadline = Date().addingTimeInterval(4)
   while notes.outline.numberOfRows < 30 && Date() < deadline {
     RunLoop.current.run(until: Date().addingTimeInterval(0.02))
@@ -471,6 +485,10 @@ do {
   notes.dirty = false
   precondition(workspace.canvasDragHandle.isHidden)
   precondition(workspace.canvasBoard == nil && !workspace.main.body.isHidden && !workspace.main.header.isHidden && notes.editor.string == math)
+  workspace.setVisible("sidebar", false)
+  notes.handleHover(edge, in: outer)
+  precondition(notes.pendingVisibility == true, "Edge reveal is restored when returning to the editor")
+  notes.cancelSidebarHover()
   print("Free canvas runtime: View menu, text, pen, eraser, deselection, figures, image paste and resizing, lock and undo passed")
 
   precondition(NSApp.sendAction(canvasItem!.action!, to: canvasItem!.target, from: canvasItem))

@@ -687,7 +687,15 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     headerHeight.constant = 148 * headerScale + max(0, 26 * headerScale * (scale - 1))
     defaults.set(Double(scale), forKey: "topicScale")
   }
+  func cancelSidebarHover() {
+    hoverTimer?.invalidate()
+    hoverTimer = nil
+    pendingVisibility = nil
+  }
   func handleHover(_ point: NSPoint, in outer: NSView) {
+    // The full canvas shares the window edge with the library hot zone.
+    // While drawing, keep the library under explicit user control.
+    guard floatingWorkspace?.canvasBoard == nil else { return }
     guard !sidebarResizeActive, floatingWorkspace?.groupedPanels.contains("sidebar") != true else { return }
     guard !quickMode, !readingFocus.isActive, !menuTracking, Date() >= suppressHoverUntil else { return }
     if menuVisible && Date() < manualRevealUntil { return }
@@ -702,9 +710,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       ? true
       : (menuVisible && autoHide.state == .on && outsideHoldZone && !editingSearch ? false : nil)
     guard let desired = desired else {
-      hoverTimer?.invalidate()
-      hoverTimer = nil
-      pendingVisibility = nil
+      cancelSidebarHover()
       return
     }
     if pendingVisibility == desired { return }
@@ -712,10 +718,12 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     pendingVisibility = desired
     hoverTimer = Timer.scheduledTimer(withTimeInterval: desired ? 0.12 : 0.5, repeats: false) {
       [weak self] _ in
-      self?.pendingVisibility = nil
-      self?.hoverTimer = nil
-      guard self?.menuTracking == false, NSEvent.pressedMouseButtons == 0 else { return }
-      self?.setMenuVisible(desired, animated: true)
+      guard let self else { return }
+      self.pendingVisibility = nil
+      self.hoverTimer = nil
+      guard self.floatingWorkspace?.canvasBoard == nil,
+            !self.menuTracking, NSEvent.pressedMouseButtons == 0 else { return }
+      self.setMenuVisible(desired, animated: true)
     }
   }
   func setMenuVisible(_ visible: Bool, animated: Bool = false) {

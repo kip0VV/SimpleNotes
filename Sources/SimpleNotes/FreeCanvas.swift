@@ -494,6 +494,7 @@ extension FloatingWorkspace {
         board.leadingAnchor.constraint(equalTo: body.leadingAnchor),
         board.trailingAnchor.constraint(equalTo: body.trailingAnchor),
       ])
+      app.cancelSidebarHover()
       canvasBoard = board
       canvasBoardID = id
       updateEditorChrome()
