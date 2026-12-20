@@ -328,3 +328,408 @@ final class NotesTextView: NSTextView {
     super.touchesCancelled(with: event)
   }
 }
+
+// Keeps NSPopUpButton's item model and public selection/action API; only the
+// transient menu presentation is replaced.
+final class ModernPopUpButton: NSPopUpButton {
+  override func mouseDown(with event: NSEvent) {
+    guard isEnabled else { return }
+    performClick(nil)
+  }
+
+  override func performClick(_ sender: Any?) {
+    guard isEnabled, let menu else { return }
+    ModernDropdown.present(menu: menu, anchor: self, owner: self)
+  }
+
+  override func keyDown(with event: NSEvent) {
+    if [36, 49, 76, 125, 126].contains(event.keyCode) {
+      performClick(nil)
+    } else { super.keyDown(with: event) }
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    guard isEnabled else { return false }
+    performClick(nil)
+    return true
+  }
+}
+
+final class ModernDropdown: NSObject, NSPopoverDelegate {
+  private static var current: ModernDropdown?
+  private let popover = NSPopover()
+  private weak var anchor: NSView?
+  private weak var owner: ModernPopUpButton?
+  private weak var previousResponder: NSResponder?
+  private var stack: [NSMenu] = []
+  private var skipsFirst = false
+  private var items: [NSMenuItem?] = []
+  private var rows: [DropdownRow] = []
+  private var focused: Int?
+  private var search = ""
+  private var lastTyped: TimeInterval = 0
+  private let body = DropdownBody()
+  private let scroll = NSScrollView()
+  private let document = DropdownBody()
+  private var localMonitor: Any?
+
+  static func present(menu: NSMenu, anchor: NSView, skipFirst: Bool = false,
+                      appearance: NSAppearance? = nil, preferredEdge: NSRectEdge? = nil) {
+    present(menu: menu, anchor: anchor, owner: nil, skipFirst: skipFirst,
+            appearance: appearance, preferredEdge: preferredEdge)
+  }
+
+  static func dismiss(anchoredAt anchor: NSView) {
+    if let current, current.anchor === anchor { current.popover.close() }
+  }
+
+  fileprivate static func present(menu: NSMenu, anchor: NSView, owner: ModernPopUpButton?,
+                                  skipFirst: Bool = false, appearance: NSAppearance? = nil,
+                                  preferredEdge: NSRectEdge? = nil) {
+    if let current {
+      let same = current.anchor === anchor
+      current.popover.close()
+      if same { return }
+    }
+    guard let window = anchor.window, anchor.bounds.width > 0 else { return }
+    let dropdown = ModernDropdown()
+    (anchor as? ModernButton)?.resetTransientHighlight()
+    dropdown.anchor = anchor
+    dropdown.owner = owner
+    dropdown.skipsFirst = skipFirst
+    dropdown.previousResponder = window.firstResponder
+    dropdown.show(menu, at: anchor, appearance: appearance ?? anchor.effectiveAppearance,
+                  preferredEdge: preferredEdge ?? (anchor.isFlipped ? .maxY : .minY))
+  }
+
+  private func show(_ menu: NSMenu, at anchor: NSView, appearance: NSAppearance, preferredEdge: NSRectEdge) {
+    popover.behavior = .transient
+    popover.animates = false
+    popover.delegate = self
+    popover.appearance = appearance
+    body.appearance = appearance
+    body.setAccessibilityElement(false)
+    body.drawsPanel = true
+    body.handleKey = { [weak self] in self?.key($0) == true }
+    scroll.drawsBackground = false
+    scroll.borderType = .noBorder
+    scroll.scrollerStyle = .overlay
+    scroll.autohidesScrollers = true
+    scroll.documentView = document
+    document.setAccessibilityElement(false)
+    body.addSubview(scroll)
+    let controller = NSViewController()
+    controller.view = body
+    popover.contentViewController = controller
+    open(menu)
+    guard !rows.isEmpty else { closeMenus(); return }
+    Self.current = self
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: preferredEdge)
+    guard popover.isShown else { Self.current = nil; closeMenus(); return }
+    // A settings sheet or utility window may keep the parent as key window.
+    // Scope navigation to this transient menu and its parent; no global hotkeys.
+    localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, event.window === self.body.window || event.window === self.anchor?.window else { return event }
+      return self.key(event) ? nil : event
+    }
+    body.window?.makeFirstResponder(body)
+  }
+
+  private func open(_ menu: NSMenu) {
+    if owner == nil || !stack.isEmpty {
+      menu.update()
+    } else {
+      // Selection items can deliberately have no action/target: the control
+      // itself owns the action and AppKit auto-enable can't validate those rows.
+      menu.delegate?.menuNeedsUpdate?(menu)
+    }
+    menu.delegate?.menuWillOpen?(menu)
+    stack.append(menu)
+    rebuild()
+  }
+
+  private func closeMenus() {
+    for menu in stack.reversed() { menu.delegate?.menuDidClose?(menu) }
+    stack.removeAll()
+  }
+
+  func popoverDidClose(_ notification: Notification) {
+    if let localMonitor { NSEvent.removeMonitor(localMonitor); self.localMonitor = nil }
+    (anchor as? ModernButton)?.resetTransientHighlight()
+    closeMenus()
+    if Self.current === self { Self.current = nil }
+  }
+
+  private func rebuild(returningTo priorItem: NSMenuItem? = nil) {
+    guard let menu = stack.last else { return }
+    let root = stack.count == 1
+    let visible = ((root && (skipsFirst || owner?.pullsDown == true)) ? Array(menu.items.dropFirst()) : menu.items)
+      .filter { !$0.isHidden }
+    items = root ? visible.map(Optional.some) : [nil] + visible.map(Optional.some)
+    focused = nil
+    search = ""
+    rows.forEach { $0.removeFromSuperview() }
+    let font = NSFont.systemFont(ofSize: 13)
+    let hasIcons = visible.contains { $0.image != nil }
+    let imageWidth: CGFloat = hasIcons ? 29 : 9
+    let contentWidth = visible.map { item -> CGFloat in
+      let titleWidth = ceil((item.title as NSString).size(withAttributes: [.font: font]).width)
+      let shortcutWidth: CGFloat = item.keyEquivalent.isEmpty ? 0 : 55
+      return titleWidth + imageWidth + 35 + shortcutWidth
+    }.max() ?? 0
+    let width: CGFloat = min(390, max(168, max(anchor?.bounds.width ?? 0, contentWidth)))
+    let maxHeight = min(390, max(90, (anchor?.window?.screen?.visibleFrame.height ?? 640) - 100))
+    var y: CGFloat = 0
+    rows = items.enumerated().map { index, item in
+      let row = DropdownRow(item, reservesImage: hasIcons, chosen: item.map {
+        owner?.pullsDown == false && owner?.selectedItem === $0
+      } ?? false)
+      row.frame = NSRect(x: 0, y: y, width: width - 10, height: item?.isSeparatorItem == true ? 9 : 27)
+      y += row.frame.height
+      row.target = self
+      row.action = #selector(rowClicked(_:))
+      row.tag = index
+      row.onHover = { [weak self] in self?.setFocus(index, reveal: false) }
+      document.addSubview(row)
+      return row
+    }
+    let height = min(maxHeight, y + 10)
+    body.frame.size = NSSize(width: width, height: height)
+    popover.contentSize = body.frame.size
+    scroll.frame = NSRect(x: 5, y: 5, width: width - 10, height: height - 10)
+    scroll.hasVerticalScroller = y > height - 10
+    document.frame = NSRect(x: 0, y: 0, width: width - 10, height: y)
+    scroll.contentView.scroll(to: .zero)
+    scroll.reflectScrolledClipView(scroll.contentView)
+    let desired = priorItem ?? (root && owner?.pullsDown == false ? owner?.selectedItem : nil)
+    setFocus(desired.flatMap { selection in items.firstIndex { $0 === selection } }, reveal: true)
+  }
+
+  private func setFocus(_ index: Int?, reveal: Bool) {
+    let candidate = index.flatMap { rows.indices.contains($0) && rows[$0].isEnabled ? $0 : nil }
+    if let focused { rows[focused].hasMenuFocus = false }
+    focused = candidate
+    if let candidate {
+      rows[candidate].hasMenuFocus = true
+      if reveal { document.scrollToVisible(rows[candidate].frame) }
+    }
+  }
+
+  private func move(_ step: Int) {
+    let indices = rows.indices.filter { rows[$0].isEnabled }
+    guard !indices.isEmpty else { return }
+    let currentIndex = focused.flatMap { indices.firstIndex(of: $0) } ?? (step == 1 ? -1 : 0)
+    setFocus(indices[(currentIndex + step + indices.count) % indices.count], reveal: true)
+  }
+
+  @objc private func rowClicked(_ row: NSButton) { choose(row.tag) }
+
+  private func back() {
+    guard stack.count > 1, let removed = stack.popLast() else { return }
+    removed.delegate?.menuDidClose?(removed)
+    rebuild(returningTo: removed.supermenu?.items.first { $0.submenu === removed })
+  }
+
+  private func dismiss(restore: Bool) {
+    let window = anchor?.window
+    let responder = previousResponder
+    popover.close()
+    if restore, let window, let responder { window.makeFirstResponder(responder) }
+  }
+
+  private func choose(_ index: Int) {
+    guard items.indices.contains(index), rows[index].isEnabled else { return }
+    guard let item = items[index] else { back(); return }
+    if let submenu = item.submenu {
+      // NSMenu owns its hierarchy, but never let a malformed recursive menu
+      // keep building views forever.
+      guard !stack.contains(where: { $0 === submenu }) else { return }
+      open(submenu)
+      return
+    }
+    let control = owner
+    if let control, item.menu === control.menu { control.select(item) }
+    dismiss(restore: true)
+    if let control, !control.pullsDown, let action = control.action {
+      NSApp.sendAction(action, to: control.target, from: control)
+    } else if let action = item.action {
+      NSApp.sendAction(action, to: item.target, from: item)
+    } else if let control, let action = control.action {
+      NSApp.sendAction(action, to: control.target, from: control)
+    }
+  }
+
+  private func key(_ event: NSEvent) -> Bool {
+    guard popover.isShown else { return false }
+    let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+    let typed = event.charactersIgnoringModifiers ?? ""
+    let hasShortcutModifier = !flags.intersection([.command, .option, .control]).isEmpty
+    if !typed.isEmpty, let index = items.indices.first(where: { index in
+      guard let item = items[index], rows[index].isEnabled else { return false }
+      let required = item.keyEquivalentModifierMask.intersection([.command, .option, .control, .shift])
+      return !item.keyEquivalent.isEmpty && item.keyEquivalent.caseInsensitiveCompare(typed) == .orderedSame && required == flags
+    }) {
+      choose(index)
+      return true
+    }
+    guard !hasShortcutModifier else { return false }
+    switch event.keyCode {
+    case 53: dismiss(restore: true)
+    case 36, 49, 76:
+      if focused == nil { move(1) }
+      if let focused { choose(focused) }
+    case 123: back()
+    case 124:
+      if let focused, items[focused]?.submenu != nil { choose(focused) }
+    case 125: move(1)
+    case 126: move(-1)
+    case 115: setFocus(rows.firstIndex(where: { $0.isEnabled }), reveal: true)
+    case 119: setFocus(rows.lastIndex(where: { $0.isEnabled }), reveal: true)
+    case 48: dismiss(restore: true); return false
+    default:
+      guard let characters = event.characters, !characters.isEmpty,
+        characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !(0xf700...0xf8ff).contains($0.value) })
+      else { return false }
+      let now = ProcessInfo.processInfo.systemUptime
+      let fragment = characters.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+      search = now - lastTyped > 0.8 ? fragment : search + fragment
+      lastTyped = now
+      func matching(_ prefix: String) -> Int? {
+        items.indices.first { index in
+          rows[index].isEnabled && items[index]?.title
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current).hasPrefix(prefix) == true
+        }
+      }
+      if let index = matching(search) { setFocus(index, reveal: true) }
+      else if let index = matching(fragment) { search = fragment; setFocus(index, reveal: true) }
+    }
+    return true
+  }
+
+}
+
+private struct DropdownLook {
+  let surface: NSColor
+  let line: NSColor
+  let text: NSColor
+  let muted: NSColor
+  let hover: NSColor
+
+  init(_ appearance: NSAppearance) {
+    let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    // Normally follows the app palette. A canvas can opt into a different tone.
+    if dark == ModernPalette.dark {
+      surface = ModernPalette.surface
+      line = ModernPalette.line
+      text = ModernPalette.text
+      muted = ModernPalette.muted
+      hover = ModernPalette.hover
+    } else {
+      surface = ModernPalette.color(dark ? "#262629" : "#FAFAFB")
+      line = ModernPalette.color(dark ? "#38383D" : "#E3E5EA")
+      text = ModernPalette.color(dark ? "#EEEEF0" : "#242630")
+      muted = ModernPalette.color(dark ? "#A0A0AA" : "#727580")
+      hover = dark ? .white.withAlphaComponent(0.06) : .black.withAlphaComponent(0.045)
+    }
+  }
+}
+
+private final class DropdownBody: NSView {
+  var handleKey: ((NSEvent) -> Bool)?
+  var drawsPanel = false
+  override var isFlipped: Bool { true }
+  override var acceptsFirstResponder: Bool { handleKey != nil }
+  override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
+    guard drawsPanel else { return }
+    let panel = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 9, yRadius: 9)
+    let look = DropdownLook(effectiveAppearance)
+    look.surface.setFill()
+    panel.fill()
+    look.line.setStroke()
+    panel.lineWidth = 1
+    panel.stroke()
+  }
+  override func keyDown(with event: NSEvent) {
+    if handleKey?(event) != true { super.keyDown(with: event) }
+  }
+}
+
+private final class DropdownRow: NSButton {
+  private let item: NSMenuItem?
+  private let reservesImage: Bool
+  private let chosen: Bool
+  var hasMenuFocus = false { didSet { needsDisplay = true } }
+  var onHover: (() -> Void)?
+
+  init(_ item: NSMenuItem?, reservesImage: Bool, chosen: Bool) {
+    self.item = item
+    self.reservesImage = reservesImage
+    self.chosen = chosen
+    super.init(frame: .zero)
+    isBordered = false
+    focusRingType = .none
+    title = item?.title ?? "Назад"
+    isEnabled = (item?.isEnabled ?? true) && item?.isSeparatorItem != true
+    if item?.isSeparatorItem == true {
+      setAccessibilityElement(false)
+    } else {
+      setAccessibilityRole(.menuItem)
+      setAccessibilityLabel(title)
+      if chosen || item?.state == .on { setAccessibilityValue("Выбрано") }
+    }
+  }
+  required init?(coder: NSCoder) { nil }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    trackingAreas.forEach(removeTrackingArea)
+    addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+  }
+  override func mouseEntered(with event: NSEvent) { onHover?() }
+
+  private var hint: String {
+    guard let item, !item.keyEquivalent.isEmpty else { return "" }
+    let flags = item.keyEquivalentModifierMask
+    return (flags.contains(.control) ? "⌃" : "") + (flags.contains(.option) ? "⌥" : "")
+      + (flags.contains(.shift) ? "⇧" : "") + (flags.contains(.command) ? "⌘" : "") + item.keyEquivalent.uppercased()
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    let look = DropdownLook(effectiveAppearance)
+    if item?.isSeparatorItem == true {
+      look.line.setFill()
+      NSRect(x: 4, y: bounds.midY.rounded(), width: bounds.width - 8, height: 1).fill()
+      return
+    }
+    if hasMenuFocus && isEnabled {
+      look.hover.setFill()
+      NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 1), xRadius: 5, yRadius: 5).fill()
+    }
+    let color = isEnabled ? look.text : look.muted
+    func glyph(_ value: String, x: CGFloat, size: CGFloat = 11, color: NSColor) {
+      let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: color]
+      let string = value as NSString
+      string.draw(at: NSPoint(x: x, y: floor((bounds.height - string.size(withAttributes: attrs).height) / 2)), withAttributes: attrs)
+    }
+    if let image = item?.image {
+      image.draw(in: NSRect(x: 7, y: floor((bounds.height - 15) / 2), width: 15, height: 15),
+        from: .zero, operation: .sourceOver, fraction: isEnabled ? 1 : 0.4,
+        respectFlipped: true, hints: nil)
+    }
+    let marker = item?.submenu != nil ? "›" : chosen || item?.state == .on ? "✓" : item?.state == .mixed ? "−" : ""
+    let trailing = marker.isEmpty ? 7.0 : 24.0
+    if !marker.isEmpty { glyph(marker, x: bounds.width - 17, color: item?.submenu == nil ? ModernPalette.accent : look.muted) }
+    let hintWidth = hint.isEmpty ? 0 : ceil((hint as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width) + 9
+    if !hint.isEmpty { glyph(hint, x: bounds.width - trailing - hintWidth + 4, color: look.muted) }
+    let leading: CGFloat = reservesImage ? 29 : 8
+    let style = NSMutableParagraphStyle()
+    style.lineBreakMode = .byTruncatingTail
+    let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: color, .paragraphStyle: style]
+    let text = item == nil ? "‹  Назад" : title
+    let height = (text as NSString).size(withAttributes: attrs).height
+    (text as NSString).draw(with: NSRect(x: leading, y: floor((bounds.height - height) / 2),
+      width: max(1, bounds.width - leading - trailing - hintWidth), height: height),
+      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs)
+  }
+}

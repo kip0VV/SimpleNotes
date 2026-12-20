@@ -24,8 +24,6 @@ final class FreeCanvasView: NSView {
   private let tools = NSStackView()
   private var buttons: [FreeCanvasShortcut: NSButton] = [:]
   private weak var moreButton: CanvasToolButton?
-  private var modePopover: NSPopover?
-  private weak var modePopoverAnchor: NSView?
   private var currentQuickTool: FreeCanvasShortcut = .select
   private weak var paletteControl: NSButton?
   private let zoomLabel = NSButton(title: "100%", target: nil, action: nil)
@@ -244,7 +242,7 @@ final class FreeCanvasView: NSView {
     if previous != darkTools {
       // The popovers own native windows and won't be recolored by walking the dock.
       // Rebuild their controls in the new appearance on the next open.
-      modePopover?.close()
+      closeMoreTools()
       shapePopover?.close()
       palette?.close()
     }
@@ -410,75 +408,43 @@ final class FreeCanvasView: NSView {
     }
     palette?.performClose(sender)
     shapePopover?.performClose(sender)
-    modePopover?.performClose(sender)
+    closeMoreTools()
     surface.pick(tool)
   }
 
-  @objc private func showMoreTools(_ sender: NSButton) {
-    showModePopover(sender, title: "Ещё инструменты", choices: [
-      (.hand, "hand.raised", "Ладонь"), (.lock, "lock", "Замок"),
-    ], selected: currentQuickTool)
+  private func closeMoreTools() {
+    if let moreButton { ModernDropdown.dismiss(anchoredAt: moreButton) }
   }
 
-  private func showModePopover(_ sender: NSButton, title: String,
-                               choices: [(FreeCanvasShortcut, String, String)],
-                               selected: FreeCanvasShortcut) {
-    if let panel = modePopover, panel.isShown {
-      panel.performClose(sender)
-      if modePopoverAnchor === sender { return }
-    }
+  @objc private func showMoreTools(_ sender: NSButton) {
     shapePopover?.performClose(sender)
     palette?.performClose(sender)
-    let style = CanvasPopoverStyle(dark: darkTools)
-    let (panel, backing) = style.makePanel(width: 153, height: 96)
-    let header = NSTextField(labelWithString: title)
-    header.font = .systemFont(ofSize: 11, weight: .semibold)
-    header.textColor = style.titleInk
-    let rows = NSStackView(views: [header])
-    rows.orientation = .vertical
-    rows.alignment = .leading
-    rows.spacing = 4
+    let menu = NSMenu(title: "Ещё инструменты")
+    menu.autoenablesItems = false
+    let choices: [(FreeCanvasShortcut, String, String)] = [
+      (.hand, "hand.raised", "Ладонь"), (.lock, "lock", "Замок"),
+    ]
     for (tool, symbol, label) in choices {
-      let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(pointSize: 13, weight: .medium)) ?? NSImage()
-      icon.isTemplate = true
-      let action = CanvasToolButton(title: "  " + label, image: icon, target: self,
-                                    action: #selector(chooseMode(_:)))
-      action.identifier = NSUserInterfaceItemIdentifier(tool.rawValue)
-      action.imagePosition = .imageLeading
-      action.alignment = .left
-      action.isBordered = false
-      action.contentTintColor = tool == selected ? activeIconInk : iconInk
-      action.selectedFill = selectionInk
-      action.picked = tool == selected
-      action.setAccessibilityLabel(label)
-      action.setAccessibilityValue(tool == selected ? "Выбран" : "Не выбран")
-      action.widthAnchor.constraint(equalToConstant: 127).isActive = true
-      action.heightAnchor.constraint(equalToConstant: 26).isActive = true
-      rows.addArrangedSubview(action)
+      let item = NSMenuItem(title: label, action: #selector(chooseMode(_:)), keyEquivalent: "")
+      item.representedObject = tool.rawValue
+      item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      item.target = self
+      item.state = tool == currentQuickTool ? .on : .off
+      menu.addItem(item)
     }
-    rows.translatesAutoresizingMaskIntoConstraints = false
-    backing.addSubview(rows)
-    NSLayoutConstraint.activate([
-      rows.leadingAnchor.constraint(equalTo: backing.leadingAnchor, constant: 12),
-      rows.centerYAnchor.constraint(equalTo: backing.centerYAnchor),
-    ])
-    modePopover = panel
-    modePopoverAnchor = sender
-    panel.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxX)
+    ModernDropdown.present(menu: menu, anchor: sender,
+      appearance: NSAppearance(named: darkTools ? .darkAqua : .aqua), preferredEdge: .maxX)
   }
 
-  @objc private func chooseMode(_ sender: NSButton) {
-    guard let raw = sender.identifier?.rawValue, let tool = FreeCanvasShortcut(rawValue: raw) else { return }
-    modePopover?.performClose(sender)
-    modePopover = nil
+  @objc private func chooseMode(_ sender: NSMenuItem) {
+    guard let raw = sender.representedObject as? String, let tool = FreeCanvasShortcut(rawValue: raw) else { return }
     surface.pick(tool)
   }
 
   private func showShapes(_ sender: NSButton) {
     if let current = shapePopover, current.isShown { current.performClose(sender); return }
     palette?.performClose(sender)
-    modePopover?.performClose(sender)
+    closeMoreTools()
     let style = CanvasPopoverStyle(dark: darkTools)
     let (panel, content) = style.makePanel(width: 154, height: 128)
     let title = NSTextField(labelWithString: "Фигуры")
@@ -536,7 +502,7 @@ final class FreeCanvasView: NSView {
   @objc private func showPalette(_ sender: NSButton) {
     if let current = palette, current.isShown { current.performClose(sender); return }
     shapePopover?.performClose(sender)
-    modePopover?.performClose(sender)
+    closeMoreTools()
     let style = CanvasPopoverStyle(dark: darkTools)
     let (panel, backing) = style.makePanel(width: 264, height: 100)
     let colors = NSStackView()

@@ -12,8 +12,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   var startupComplete = false
   var pendingQuickNote = false
   var pendingRegularWindow = false
-  let quickTopics = NSPopUpButton()
-  let quickMore = NSPopUpButton(frame: .zero, pullsDown: true)
+  let quickTopics = ModernPopUpButton(frame: .zero, pullsDown: false)
+  let quickMore = ModernPopUpButton(frame: .zero, pullsDown: true)
   let quickStatus = NSTextField(labelWithString: "Сохраняется автоматически")
   var quickChrome: [NSView] = []
   var quickSaveTimer: Timer?
@@ -48,7 +48,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   var topicRowWidth: NSLayoutConstraint!
   var topicControls: [NSControl] = []
   let topicHandle = ResizeHandle()
-  let recentButton = NSPopUpButton(frame: .zero, pullsDown: true)
+  let recentButton = ModernPopUpButton(frame: .zero, pullsDown: true)
   var actionKeyMonitor: Any?
   var settingsController: NotesSettingsController?
   var historyController: NoteHistoryController?
@@ -227,7 +227,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   var loadingTree = false
   var editorScroll: NSScrollView!
 
-  let topics = NSPopUpButton()
+  let topics = ModernPopUpButton(frame: .zero, pullsDown: false)
   let titleField = NSTextField()
   let editor = NotesTextView()
   let status = NSTextField(labelWithString: "Готово")

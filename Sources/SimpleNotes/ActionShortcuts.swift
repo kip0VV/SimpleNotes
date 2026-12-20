@@ -200,7 +200,7 @@ extension NotesApp {
     let alert = NSAlert()
     alert.messageText = action.title
     alert.informativeText =
-      "Нажми сочетание с ⌘, ⌥ или ⌃. Оно действует внутри SimpleNotes. Сейчас — \(bindingLabel(action))."
+      "Сочетание должно включать ⌘, ⌥ или ⌃."
     let recorder = ShortcutRecorder(frame: NSRect(x: 0, y: 0, width: 420, height: 54))
     alert.accessoryView = recorder
     alert.addButton(withTitle: "Назначить")

@@ -212,7 +212,7 @@ final class WorkspacePanelView: NSView {
     controls.translatesAutoresizingMaskIntoConstraints = false
     closeButton.setButtonType(.momentaryChange); closeButton.state = .off
     closeButton.role = .plain; closeButton.target = self; closeButton.action = #selector(closePanel)
-    closeButton.toolTip = "Скрыть панель · вернуть через меню Вид"
+    closeButton.toolTip = "Скрыть панель"
     closeButton.widthAnchor.constraint(equalToConstant: 28).isActive = true
     closeButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
     let line = NSStackView(views: [closeButton, label, NSView(), controls])
@@ -661,8 +661,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     let header = panel(id).header
     header.onDragLocation = { [weak self] point in self?.trackJoin(id, at: point) }
     header.toolTip = Self.embeddable.contains(id)
-      ? "Удержи заголовок над другой панелью для объединения, у края окна — для отделения"
-      : "Удерживай над заголовком другой панели одну секунду, чтобы объединить"
+      ? "Перетащи заголовок, чтобы объединить или отделить панель"
+      : "Перетащи заголовок на другую панель"
   }
   @objc private func cancelPanelHover() { cancelJoin() }
   private func cancelJoin() {
@@ -884,7 +884,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   let main: WorkspacePanelView
   let sidebar: WorkspacePanelView
   let read = ModernButton(title: "Чтение", target: nil, action: nil)
-  let more = NSPopUpButton(frame: .zero, pullsDown: true)
+  let more = ModernPopUpButton(frame: .zero, pullsDown: true)
   let viewMenu = NSMenu(title: "Вид")
   let canvasDragHandle = WorkspacePanelHeader()
   var canvasBoard: FreeCanvasView?
@@ -924,7 +924,6 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   private var hasToolsLayout = false
   private var titleDividerOffset: NSLayoutConstraint?
   private var titleDividerThickness: NSLayoutConstraint?
-  private var actionsPopover: WorkspaceActionsPopover?
   var settingsChecks: [String: NSSwitch] = [:]
   var compact: Bool { !app.defaults.bool(forKey: "workspaceFullTools") }
   var locked: Bool { app.defaults.bool(forKey: "workspaceLocked") }
@@ -1177,7 +1176,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     main.controls.addArrangedSubview(openCanvas)
     let actions = ModernButton.menuTrigger("Действия с заметкой", target: self, action: #selector(noteActions(_:)))
     main.controls.addArrangedSubview(actions)
-    let sideMore = NSPopUpButton(frame: .zero, pullsDown: true)
+    let sideMore = ModernPopUpButton(frame: .zero, pullsDown: true)
     sideMore.addItem(withTitle: "Действия"); sideMore.isBordered = false
     for (title, action) in [("Новая папка…", #selector(NotesApp.addTopic)),
       ("Группировать по смыслу", #selector(NotesApp.groupNotesByMeaning))] {
@@ -1342,7 +1341,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       item.state = order == app.librarySortOrder ? .on : .off
       menu.addItem(item)
     }
-    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 3), in: sender)
+    ModernDropdown.present(menu: menu, anchor: sender)
   }
   @objc private func changeLibrarySort(_ sender: NSMenuItem) {
     if let order = LibrarySortOrder(rawValue: sender.tag) { app.setLibrarySortOrder(order) }
@@ -1350,9 +1349,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   @objc private func libraryActions(_ sender: NSButton) { if let menu = libraryActionsMenu { showActions(menu, from: sender) } }
   private func showActions(_ menu: NSMenu, from button: NSButton) {
     menuNeedsUpdate(menu)
-    actionsPopover?.close()
-    actionsPopover = WorkspaceActionsPopover(menu: menu)
-    actionsPopover?.present(from: button)
+    ModernDropdown.present(menu: menu, anchor: button, skipFirst: true)
   }
   @objc private func toggleInspector() {
     if groupedPanels.contains("tools") { selectPanel("tools") }
@@ -1393,9 +1390,9 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 14
     let heading = NSTextField(labelWithString: "Панели и рабочее пространство")
     heading.font = .systemFont(ofSize: 18, weight: .semibold); stack.addArrangedSubview(heading)
-    let hint = NSTextField(wrappingLabelWithString: "Для объединения удерживай заголовок над другой панелью одну секунду. Чтобы вынести Полотно или Напоминания в отдельное окно, удержи заголовок у края приложения.")
+    let hint = NSTextField(wrappingLabelWithString: "Удерживай заголовок над другой панелью, чтобы объединить их. У края окна панель отделится.")
     hint.textColor = .secondaryLabelColor; stack.addArrangedSubview(hint)
-    let picker = NSPopUpButton(frame: .zero, pullsDown: false)
+    let picker = ModernPopUpButton(frame: .zero, pullsDown: false)
     picker.setAccessibilityLabel("Мои раскладки")
     layoutPicker = picker
     let save = ModernButton(title: "Сохранить текущую…", target: self, action: #selector(saveNamedLayout))
@@ -1683,7 +1680,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     frames[id] = f; layout()
     let panel = panel(id)
     panel.alphaValue = shouldCollapse ? 0.45 : 1
-    panel.toolTip = shouldCollapse ? "Отпусти, чтобы скрыть. Вернуть: меню Вид." : "Потяни край для изменения размера. Сильно уменьши, чтобы скрыть."
+    panel.toolTip = shouldCollapse ? "Отпусти, чтобы скрыть. Вернуть: меню Вид." : "Изменить размер панели"
   }
   func finishGesture() {
     cancelJoin(); joinedDuringDrag = false

@@ -17,7 +17,7 @@ extension NotesApp {
       button.widthAnchor.constraint(equalToConstant: 28).isActive = true
       return button
     }
-    let more = NSPopUpButton(frame: .zero, pullsDown: true)
+    let more = ModernPopUpButton(frame: .zero, pullsDown: true)
     more.addItem(withTitle: "Ещё")
     for (title, tag) in [("Заголовок 1", 101), ("Заголовок 2", 102), ("Заголовок 3", 103),
                          ("Нумерованный список", 4), ("Цитата", 6), ("Код", 7)] {

@@ -8,7 +8,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   let filter = NSSegmentedControl(
     labels: ["Все", "Сегодня", "7 дней", "С повтором"], trackingMode: .selectOne,
     target: nil, action: nil)
-  let sort = NSPopUpButton()
+  let sort = ModernPopUpButton(frame: .zero, pullsDown: false)
   let table = NSTableView()
   let count = NSTextField(labelWithString: "")
   let openButton = ModernButton(title: "Открыть заметку", target: nil, action: nil)
@@ -30,7 +30,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   private let when = NSTextField(labelWithString: "")
   private let repeatLabel = NSTextField(labelWithString: "")
   private let location = NSTextField(labelWithString: "")
-  private let folders = NSPopUpButton(frame: .zero, pullsDown: true)
+  private let folders = ModernPopUpButton(frame: .zero, pullsDown: true)
   private var filterButtons: [ModernButton] = []
   private var folderScope: String?
   private var detailsClosed = false
@@ -256,7 +256,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
       item.representedObject = ["path": path]; item.target = self
       if active.contains(path) { item.state = .on }
     }
-    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
+    ModernDropdown.present(menu: menu, anchor: sender)
   }
   @objc private func chooseNote(_ item: NSMenuItem) { app.contextReminder(item) }
   @objc private func closeDetails() { detailsClosed = true; updateButtons() }
@@ -390,7 +390,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     table.selectRowIndexes(IndexSet(integer: sender.tag), byExtendingSelection: false)
     let menu = NSMenu()
     fillMenu(menu)
-    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
+    ModernDropdown.present(menu: menu, anchor: sender)
   }
   func tableViewSelectionDidChange(_ notification: Notification) {
     guard !reloading else { return }

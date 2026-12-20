@@ -296,7 +296,9 @@ final class DateBoardCardView: NSView {
     frame = next; layoutContent()
   }
   override func mouseUp(with event: NSEvent) { guard start != nil else { return }; start = nil; onGeometry?(frame) }
-  @objc private func showActions(_ sender: NSButton) { menu?.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender) }
+  @objc private func showActions(_ sender: NSButton) {
+    if let menu { ModernDropdown.present(menu: menu, anchor: sender) }
+  }
   @objc private func chooseFont() {
     let alert = NSAlert(); alert.messageText = "Размер текста карточки"; alert.informativeText = "От 10 до 48 пт. Размер карточки не изменится."
     let input = NSTextField(string: String(Int(card.textSize))); input.frame = NSRect(x: 0, y: 0, width: 160, height: 26)
@@ -331,8 +333,8 @@ final class DateBoardEditor: NSWindowController {
   let monthPicker = NSDatePicker()
   private var calendarPopover: NSPopover?
   let text: NSTextView = CardTextView()
-  let priority = NSPopUpButton()
-  let note = NSPopUpButton()
+  let priority = ModernPopUpButton(frame: .zero, pullsDown: false)
+  let note = ModernPopUpButton(frame: .zero, pullsDown: false)
   let opacitySlider = NSSlider()
   let opacityValue = NSTextField(labelWithString: "")
   private var editedOpacity: Double?

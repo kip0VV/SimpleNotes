@@ -3,7 +3,7 @@ import Cocoa
 final class ReminderDateInput: NSStackView {
   let day = NSDatePicker()
   let time = NSTextField()
-  let repetition = NSPopUpButton()
+  let repetition = ModernPopUpButton(frame: .zero, pullsDown: false)
   let timeLabel = NSTextField(labelWithString: "Время")
   let hint = NSTextField(wrappingLabelWithString: "")
   var dayRow: NSStackView!

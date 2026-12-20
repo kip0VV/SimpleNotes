@@ -167,17 +167,101 @@ let idleDots = anchorPixels()
 let actionsMenu = NSMenu()
 actionsMenu.addItem(withTitle: "Действия", action: nil, keyEquivalent: "")
 actionsMenu.addItem(withTitle: "Действие", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "")
-let popover = WorkspaceActionsPopover(menu: actionsMenu)
-popover.present(from: actionAnchor)
+func dropdownBody(_ view: NSView) -> NSView? {
+  if String(describing: type(of: view)) == "DropdownBody", view.acceptsFirstResponder { return view }
+  return view.subviews.lazy.compactMap(dropdownBody).first
+}
+func openDropdownBodies() -> [NSView] {
+  NSApp.windows.filter(\.isVisible).compactMap(\.contentView).compactMap(dropdownBody)
+}
+ModernDropdown.present(menu: actionsMenu, anchor: actionAnchor, skipFirst: true)
 spin()
-check(popover.isShown && !actionAnchor.hasTransientHighlight, "Command icon is not painted as selected while its menu is open")
+check(openDropdownBodies().count == 1 && !actionAnchor.hasTransientHighlight,
+  "Command icon is not painted as selected while its menu is open")
 actionAnchor.state = .on
 actionAnchor.highlight(true)
 check(idleDots != nil && anchorPixels() == idleDots, "Three-dot drawing is identical even with stale native selected and highlighted state")
-popover.performClose(nil)
+ModernDropdown.dismiss(anchoredAt: actionAnchor)
 spin()
-check(!popover.isShown && !actionAnchor.isHighlighted && anchorPixels() == idleDots, "Dismissal restores identical idle pixels")
+check(openDropdownBodies().isEmpty && !actionAnchor.isHighlighted && anchorPixels() == idleDots,
+  "Dismissal restores identical idle pixels")
 actionAnchor.removeFromSuperview()
+final class DropdownProbeTarget: NSObject {
+  var selected = ""
+  var invokedItem: NSMenuItem?
+  @objc func selectRow(_ button: NSPopUpButton) { selected = button.titleOfSelectedItem ?? "" }
+  @objc func takeAction(_ item: NSMenuItem) { invokedItem = item }
+}
+do {
+  let window = NSWindow(contentRect: NSRect(x: -3900, y: -2900, width: 340, height: 320),
+    styleMask: [.titled, .closable], backing: .buffered, defer: false)
+  window.orderFront(nil)
+  let target = DropdownProbeTarget()
+  let selection = ModernPopUpButton(frame: NSRect(x: 20,y: 200,width: 130,height: 30), pullsDown: false)
+  window.contentView!.addSubview(selection)
+  selection.addItems(withTitles: ["Первый", "Недоступно", "Третий"])
+  selection.menu!.autoenablesItems = false
+  selection.item(at: 1)!.isEnabled = false
+  selection.target = target
+  selection.action = #selector(DropdownProbeTarget.selectRow(_:))
+  func press(_ code: UInt16, _ characters: String = "", modifiers: NSEvent.ModifierFlags = []) {
+    let views = openDropdownBodies()
+    check(views.count == 1, "Exactly one dropdown is open")
+    let view = views[0]
+    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+      timestamp: 0, windowNumber: view.window!.windowNumber, context: nil,
+      characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+    view.keyDown(with: event)
+  }
+  selection.performClick(nil)
+  press(125)
+  press(36)
+  precondition(selection.indexOfSelectedItem == 2 && target.selected == "Третий")
+  selection.performClick(nil)
+  press(126)
+  press(53)
+  precondition(selection.indexOfSelectedItem == 2, "Escape never applies")
+  selection.performClick(nil)
+  press(0, "П")
+  press(36)
+  precondition(selection.indexOfSelectedItem == 0, "Prefix finds a row")
+  selection.appearance = NSAppearance(named: .aqua)
+  selection.performClick(nil)
+  check(openDropdownBodies().first?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua,
+    "Dropdown inherits the anchor’s light appearance")
+  press(53)
+  let trigger = ModernPopUpButton(frame: NSRect(x: 20,y: 145,width: 120,height: 30), pullsDown: true)
+  window.contentView!.addSubview(trigger)
+  trigger.addItem(withTitle: "Триггер")
+  let parent = NSMenuItem(title: "Подменю", action: nil, keyEquivalent: "")
+  let submenu = NSMenu()
+  submenu.autoenablesItems = false
+  let child = NSMenuItem(title: "Экспорт", action: #selector(DropdownProbeTarget.takeAction(_:)), keyEquivalent: "")
+  child.target = target
+  child.state = .on
+  submenu.addItem(child)
+  parent.submenu = submenu
+  trigger.menu!.autoenablesItems = false
+  trigger.menu!.addItem(parent)
+  trigger.performClick(nil)
+  press(125)
+  press(124)
+  press(125)
+  press(125)
+  press(36)
+  precondition(target.invokedItem === child && trigger.item(at: 0)?.title == "Триггер")
+  let bare = NSMenu()
+  bare.autoenablesItems = false
+  bare.addItem(withTitle: "Пропустить заголовок", action: nil, keyEquivalent: "")
+  let actual = NSMenuItem(title: "Выполнить", action: #selector(DropdownProbeTarget.takeAction(_:)), keyEquivalent: "e")
+  actual.target = target
+  bare.addItem(actual)
+  ModernDropdown.present(menu: bare, anchor: trigger, skipFirst: true)
+  press(14, "e", modifiers: .command)
+  precondition(target.invokedItem === actual)
+  window.orderOut(nil)
+}
+
 let geometry = notes.editorScroll.frame
 notes.editor.string = "[слово]{text-blue}"
 notes.editor.setSelectedRange(NSRange(location: 3, length: 0)); ws.updateContextFormatting()

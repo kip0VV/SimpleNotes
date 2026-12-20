@@ -3,7 +3,7 @@ import Cocoa
 /// A fixed overlay: selection controls never change text or panel geometry.
 final class ContextFormatBar: NSView {
   unowned let app: NotesApp
-  let heading = NSPopUpButton()
+  let heading = ModernPopUpButton(frame: .zero, pullsDown: false)
   private var activeRange = NSRange(location: 0, length: 0)
   private var dismissed: NSRange?
   init(app: NotesApp) {
@@ -11,9 +11,8 @@ final class ContextFormatBar: NSView {
     wantsLayer = true; layer?.cornerRadius = 12; layer?.borderWidth = 0.5
     heading.addItems(withTitles: ["Текст", "H1", "H2", "H3", "H4", "H5", "H6"])
     heading.target = self; heading.action = #selector(changeHeading)
-    heading.toolTip = "Чем больше # перед строкой, тем меньше заголовок."
     let colors: [(String, String)] = [("orange", "#DC9A64"), ("blue", "#75ACDD"), ("green", "#91B98C"), ("yellow", "#D3BD66"), ("pink", "#D28EA8"), ("purple", "#A18AD8")]
-    let palette = NSPopUpButton(frame: .zero, pullsDown: true)
+    let palette = ModernPopUpButton(frame: .zero, pullsDown: true)
     palette.addItem(withTitle: "Цвет")
     let names = ["Оранжевый", "Синий", "Зелёный", "Жёлтый", "Розовый", "Фиолетовый"]
     for (group, title) in ["Текст", "Фон"].enumerated() {
@@ -36,7 +35,7 @@ final class ContextFormatBar: NSView {
     palette.menu?.addItem(.separator())
     palette.menu?.addItem(withTitle: "Сбросить цвет", action: #selector(clearColor), keyEquivalent: "").target = self
     let close = ModernButton(title: "×", target: self, action: #selector(hideBar)); close.role = .plain
-    let more = NSPopUpButton(frame: .zero, pullsDown: true)
+    let more = ModernPopUpButton(frame: .zero, pullsDown: true)
     more.addItem(withTitle: "•••")
     more.setAccessibilityLabel("Дополнительное форматирование")
     for (title, tag) in [("Нумерованный список", 4), ("Цитата", 6), ("Код", 7)] {
@@ -120,58 +119,5 @@ extension NotesApp {
       settings.pdfStatus.stringValue = "Сначала сохрани текущую заметку, затем экспортируй её в PDF."
     }
     settings.workspaceTabs?.selectTabViewItem(withIdentifier: "Экспорт PDF")
-  }
-}
-
-final class WorkspaceActionsPopover: NSPopover, NSPopoverDelegate {
-  private var entries: [NSMenuItem] = []
-  private weak var anchor: ModernButton?
-  init(menu: NSMenu) {
-    super.init()
-    behavior = .transient; animates = false; delegate = self
-    let controller = NSViewController(); let surface = NSView()
-    surface.wantsLayer = true; surface.layer?.cornerRadius = 20; surface.layer?.masksToBounds = true
-    surface.layer?.backgroundColor = ModernPalette.surface.cgColor
-    controller.view = surface
-    let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 3
-    stack.translatesAutoresizingMaskIntoConstraints = false; surface.addSubview(stack)
-    var items: [NSMenuItem] = []
-    for item in menu.items.dropFirst() {
-      if item.isSeparatorItem && (items.isEmpty || items.last!.isSeparatorItem) { continue }
-      items.append(item)
-    }
-    while items.last?.isSeparatorItem == true { items.removeLast() }
-    for item in items {
-      if item.isSeparatorItem {
-        let line = NSBox(); line.boxType = .separator; stack.addArrangedSubview(line)
-        line.widthAnchor.constraint(equalToConstant: 210).isActive = true
-      } else {
-        let button = ModernButton(title: item.title, target: self, action: #selector(invoke(_:)))
-        button.role = .plain; button.alignment = .left; button.tag = entries.count
-        button.heightAnchor.constraint(equalToConstant: 29).isActive = true
-        button.widthAnchor.constraint(equalToConstant: 210).isActive = true
-        entries.append(item); stack.addArrangedSubview(button)
-      }
-    }
-    NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 12),
-      stack.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -12),
-      stack.topAnchor.constraint(equalTo: surface.topAnchor, constant: 12),
-      stack.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -12)])
-    contentViewController = controller; contentSize = NSSize(width: 234, height: stack.fittingSize.height + 24)
-  }
-  required init?(coder: NSCoder) { fatalError() }
-  func present(from button: NSButton) {
-    anchor = button as? ModernButton
-    anchor?.resetTransientHighlight()
-    show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
-  }
-  func popoverDidClose(_ notification: Notification) {
-    anchor?.resetTransientHighlight()
-    anchor = nil
-  }
-  @objc private func invoke(_ sender: NSButton) {
-    guard entries.indices.contains(sender.tag), let action = entries[sender.tag].action else { return }
-    let item = entries[sender.tag]; close()
-    NSApp.sendAction(action, to: item.target, from: item)
   }
 }
