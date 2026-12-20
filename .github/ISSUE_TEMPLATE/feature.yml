@@ -1,0 +1,16 @@
+name: Идея
+description: Предложить улучшение рабочего сценария
+title: "[Идея]: "
+body:
+  - type: textarea
+    id: situation
+    attributes:
+      label: Какую задачу ты хочешь упростить?
+      description: Опиши, что делаешь сейчас и на каком шаге становится неудобно.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Как бы это выглядело в работе?
+      description: Если есть референс, можно приложить обезличенный пример.

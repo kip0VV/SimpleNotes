@@ -2,13 +2,27 @@ name: Quality CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: quality-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  repository:
+    name: Repository conventions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Check release metadata
+        run: python3 scripts/check-release-metadata.py
+
   portable:
     name: Export and Markdown regression tests
     runs-on: ubuntu-latest

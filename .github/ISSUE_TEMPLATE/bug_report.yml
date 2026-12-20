@@ -1,0 +1,24 @@
+name: Ошибка
+description: Сообщить о сбое в SimpleNotes
+title: "[Ошибка]: "
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Версия SimpleNotes и macOS
+      placeholder: "Например, SimpleNotes 0.10.1, macOS 15, Apple Silicon"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Что сделать, чтобы увидеть ошибку?
+      description: Если нужна заметка или снимок, приложи обезличенный пример без личного текста и путей.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Что ожидалось и что получилось?
+    validations:
+      required: true
