@@ -525,10 +525,21 @@ extension FloatingWorkspace {
   }
 
   func closeCanvas() {
-    canvasBoard?.finishEditing()
-    canvasBoard?.removeFromSuperview()
-    canvasBoard = nil
-    canvasBoardID = nil
-    updateEditorChrome()
+    guard let exiting = canvasBoard else {
+      canvasBoardID = nil
+      updateEditorChrome()
+      return
+    }
+    exiting.finishEditing()
+    // Lay out the destination under the canvas before uncovering it.
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0
+      context.allowsImplicitAnimation = false
+      canvasBoard = nil
+      canvasBoardID = nil
+      updateEditorChrome()
+      main.layoutSubtreeIfNeeded()
+      exiting.removeFromSuperview()
+    }
   }
 }

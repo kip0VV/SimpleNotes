@@ -559,6 +559,28 @@ do {
   let viewport = try JSONDecoder().decode(FreeCanvasViewport.self, from: defaults.data(forKey: key)!)
   precondition(viewport.zoom > 0 && viewport.offset != .zero && (try? store.load(canvasID)) == before,
                "Fit updates viewport not document contents")
-  workspace.showRegularNote()
+  // The library calls openNote even while the previous note is still on its canvas.
+  func waitForCanvasTransition(_ condition: () -> Bool) {
+    let deadline = Date().addingTimeInterval(10)
+    while !condition() && Date() < deadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
+    precondition(condition(), "The canvas-to-note transition did not settle")
+  }
+  notes.mode.selectedSegment = 1
+  notes.changeMode()
+  waitForCanvasTransition { notes.previewReady && notes.previewStatus.isHidden }
+  let differentNote = library.appendingPathComponent("Следующая заметка.md")
+  try "# Следующая заметка\n\nТекст без полотна".write(to: differentNote, atomically: true, encoding: .utf8)
+  notes.openNote(differentNote)
+  precondition(!notes.previewStatus.isHidden,
+               "Switching notes from canvas must cover the stale or unpainted WebKit surface immediately")
+  let expectedBackground = EditorStyle.color(notes.editorBackgroundHex)!.cgColor
+  precondition(notes.previewStatus.layer?.backgroundColor == expectedBackground,
+               "The cover has the destination editor's background, not a white default")
+  waitForCanvasTransition { workspace.canvasBoard == nil && notes.previewStatus.isHidden }
+  precondition(!workspace.main.body.isHidden && !notes.previewContainer.isHidden)
+  precondition(notes.currentURL == differentNote && notes.editor.string.contains("Текст без полотна"))
+  print("Canvas transition: next note's reading view is covered until WebKit paints")
   notes.window.orderOut(nil)
 }

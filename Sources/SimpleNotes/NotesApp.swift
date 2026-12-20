@@ -2359,13 +2359,16 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       return
     }
     guard canLeaveNote() else { return }
+    let isSwitchingFromCanvas = floatingWorkspace?.canvasBoard != nil
     do {
       let content = try String(contentsOf: url, encoding: .utf8)
       loadNote(content, url: url)
       recordRecent(url)
       dirty = false
       persistDraft()
-      if mode.selectedSegment == 1 { renderMarkdown() }
+      // The canvas is about to disappear. Protect the preview immediately,
+      // instead of waiting for the normal debounce on incremental rendering.
+      if mode.selectedSegment == 1 { renderMarkdown(coverImmediately: isSwitchingFromCanvas) }
       revealSearchMatch()
     } catch { showError(error.localizedDescription) }
   }
