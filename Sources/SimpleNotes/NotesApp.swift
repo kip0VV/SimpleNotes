@@ -185,13 +185,15 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
+  private var installingNoteSelection = false
   var currentURL: URL? {
     didSet {
       configureExternalNoteWatchers(); refreshCalendarControls()
-      guard currentURL != oldValue else { return }
+      guard currentURL != oldValue, !installingNoteSelection else { return }
+      let selectedURL = currentURL
       DispatchQueue.main.async { [weak self] in
-        guard let self else { return }
-        self.floatingWorkspace?.showSavedCanvasMode(for: self.currentURL)
+        guard let self, self.currentURL == selectedURL else { return }
+        self.floatingWorkspace?.showSavedCanvasMode(for: selectedURL)
       }
     }
   }
@@ -2359,16 +2361,12 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       return
     }
     guard canLeaveNote() else { return }
-    let isSwitchingFromCanvas = floatingWorkspace?.canvasBoard != nil
     do {
       let content = try String(contentsOf: url, encoding: .utf8)
       loadNote(content, url: url)
       recordRecent(url)
       dirty = false
       persistDraft()
-      // The canvas is about to disappear. Protect the preview immediately,
-      // instead of waiting for the normal debounce on incremental rendering.
-      if mode.selectedSegment == 1 { renderMarkdown(coverImmediately: isSwitchingFromCanvas) }
       revealSearchMatch()
     } catch { showError(error.localizedDescription) }
   }
@@ -2384,6 +2382,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     editor.showFindIndicator(for: range)
   }
   func loadNote(_ content: String, url: URL) {
+    let switchingNote = url != currentURL
+    if switchingNote { preparePreviewForNoteSwitch() }
     let lines = content.components(separatedBy: "\n")
     quickAutomaticTitle = false
     let hasHeader = NoteMetadata.hasHeader(lines)
@@ -2392,8 +2392,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       hasHeader ? lines.dropFirst(lines[3].isEmpty ? 4 : 3).joined(separator: "\n") : content
     updateNoteFind(reset: true)
     noteDate = hasHeader ? lines[1] : ""
+    installingNoteSelection = true
     currentURL = url
-    floatingWorkspace?.recordActiveNote()
+    installingNoteSelection = false
     loadedContent = content
     refreshTopics(
       select: String(url.deletingLastPathComponent().path.dropFirst(root.path.count + 1)))
@@ -2402,6 +2403,12 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       !showDates || noteDate.isEmpty
       ? "\(url.lastPathComponent)"
       : "\(noteDate)"
+    // A Library tab may be covering the editor. Install the selected note's
+    // surface before switching tabs so neither its predecessor's canvas nor
+    // its previous WebKit frame can be the first visible frame.
+    if switchingNote { floatingWorkspace?.showSavedCanvasMode(for: url) }
+    if mode.selectedSegment == 1 && switchingNote { renderMarkdown(coverImmediately: true) }
+    floatingWorkspace?.recordActiveNote()
   }
   func restoreEditingState() {
     guard let path = defaults.string(forKey: "draftPath") else {
