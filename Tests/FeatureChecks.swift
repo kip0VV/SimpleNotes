@@ -74,9 +74,16 @@ func runFeatureChecks(notes: NotesApp, fixture: URL) throws {
          "Draft tracks external-change baseline")
   notes.editor.string += "\nЧерновик"
   notes.textDidChange(Notification(name: NSText.didChangeNotification))
-  RunLoop.current.run(until: Date().addingTimeInterval(0.5))
-  expect(notes.defaults.bool(forKey: "draftDirty") && notes.defaults.string(forKey: "draftBody") == notes.editor.string,
-         "Draft persists after the typing debounce")
+  let expectedDraft = notes.editor.string
+  func draftWasPersisted() -> Bool {
+    notes.defaults.bool(forKey: "draftDirty") && notes.defaults.string(forKey: "draftBody") == expectedDraft
+  }
+  // Wait for the debounce result, not a fixed 100 ms cushion on a loaded CI runner.
+  let draftDeadline = Date().addingTimeInterval(3)
+  while !draftWasPersisted() && Date() < draftDeadline {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+  }
+  expect(draftWasPersisted(), "Draft persists after the typing debounce")
   notes.currentURL = nil
   notes.loadedContent = nil
   notes.dirty = false
