@@ -82,13 +82,15 @@ func checkCanvasRailLayout(_ label: String) {
   check(ws.main.bodyLeading.constant == 0 && abs(canvas.frame.minX - ws.main.bounds.minX) < 1 &&
         abs(canvas.frame.width - ws.main.bounds.width) < 1 && dock.frame.minX <= 12,
         "\(label): grouping leaves canvas and tools at the left edge")
-  check(rail.arrangedSubviews.count == 2 && overlay.width <= 34 &&
-        ws.main.bounds.insetBy(dx: 10, dy: 10).contains(overlay) &&
-        abs(ws.main.bounds.maxX - overlay.maxX - 12) < 1 &&
-        !overlay.intersects(ws.main.convert(dock.bounds, from: dock)) &&
+  let toolsFrame = ws.main.convert(dock.bounds, from: dock)
+  check(rail.arrangedSubviews.count == 2 && rail.orientation == .horizontal && overlay.height <= 34 &&
+        ws.main.bounds.insetBy(dx: 8, dy: 8).contains(overlay) &&
+        abs(overlay.minX - ws.main.bounds.minX - 10) < 1 &&
+        abs(ws.main.bounds.maxY - overlay.maxY - 12) < 1 &&
+        overlay.minY >= toolsFrame.maxY + 6 &&
         !overlay.intersects(ws.main.convert(zoom.bounds, from: zoom)) &&
         !overlay.intersects(ws.canvasDragHandle.frame),
-        "\(label): the inset fits the upper right without blocking tools, zoom or drag handle")
+        "\(label): the inset fits the upper left without blocking tools, zoom or drag handle")
 }
 checkCanvasRailLayout("Regular window")
 let lightRail = canvasRail()

@@ -752,12 +752,15 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     rail.arrangedSubviews.forEach { rail.removeArrangedSubview($0); $0.removeFromSuperview() }
     for (_, view) in panels { view.bodyLeading.constant = 0 }
     railOnCanvas = shouldOverlayRailOnCanvas
+    let canvasRailTop: CGFloat = 12
+    let canvasRailVerticalInsets: CGFloat = 4
+    canvasBoard?.dockedTabsTopClearance = railOnCanvas ? canvasRailTop + PanelTabButton.side + canvasRailVerticalInsets : 0
     guard let group, !app.quickMode else { return }
     let active = panel(group.active)
-    // A grouped Markdown panel reserves its tab gutter. Canvas tools and content
-    // use the full panel, so docked tabs are a separate right-edge overlay there.
+    // Canvas tabs sit over the upper left, above the independently scrolling
+    // tool dock. Neither the drawing area nor the dock's x position is inset.
     active.bodyLeading.constant = railOnCanvas ? 0 : 40
-    rail.orientation = .vertical
+    rail.orientation = railOnCanvas ? .horizontal : .vertical
     rail.spacing = railOnCanvas ? 2 : 5
     rail.identifier = railOnCanvas ? NSUserInterfaceItemIdentifier("canvasDockedPanelTabs") : nil
     rail.translatesAutoresizingMaskIntoConstraints = false
@@ -790,8 +793,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     }
     active.addSubview(rail)
     if railOnCanvas {
-      railConstraints = [rail.trailingAnchor.constraint(equalTo: active.trailingAnchor, constant: -12),
-                         rail.topAnchor.constraint(equalTo: active.topAnchor, constant: 16)]
+      railConstraints = [rail.leadingAnchor.constraint(equalTo: active.leadingAnchor, constant: 10),
+                         rail.topAnchor.constraint(equalTo: active.topAnchor, constant: canvasRailTop)]
       refreshCanvasRailStyle()
     } else {
       railConstraints = [rail.leadingAnchor.constraint(equalTo: active.leadingAnchor, constant: 4),

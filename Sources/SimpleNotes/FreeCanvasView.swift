@@ -195,12 +195,18 @@ final class FreeCanvasView: NSView {
 
   deinit { NotificationCenter.default.removeObserver(self) }
 
+  var dockedTabsTopClearance: CGFloat = 0 {
+    didSet { if oldValue != dockedTabsTopClearance { needsLayout = true } }
+  }
+
   override func layout() {
     super.layout()
     guard let dock = dockScroll, let column = dockColumn else { return }
     let natural = ceil(column.fittingSize.height)
-    let height = min(natural + 6, max(0, bounds.height - 16))
-    let outer = CGRect(x: bounds.minX + 8, y: (bounds.midY - height / 2).rounded(),
+    let height = min(natural + 6, max(0, bounds.height - dockedTabsTopClearance - 16))
+    let top = bounds.maxY - dockedTabsTopClearance - 8
+    let centered = (bounds.midY - height / 2).rounded()
+    let outer = CGRect(x: bounds.minX + 8, y: max(bounds.minY + 8, min(centered, top - height)),
                        width: dockShellWidth, height: height)
     let documentFrame = CGRect(x: dockPanelInset, y: 3,
                                width: dockShellWidth - dockPanelInset * 2, height: natural)
