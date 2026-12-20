@@ -14,6 +14,14 @@ final class WorkspacePanelHeader: NSView {
   var onFinish: (() -> Void)?
   var onDoubleClick: (() -> Void)?
   var isLocked = false
+  var showsDragMark = false
+  override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
+    guard showsDragMark, !isLocked else { return }
+    let mark = CGRect(x: bounds.midX - 18, y: bounds.midY - 1, width: 36, height: 2)
+    ModernPalette.muted.withAlphaComponent(0.55).setFill()
+    NSBezierPath(roundedRect: mark, xRadius: 1, yRadius: 1).fill()
+  }
   weak var titleLabel: NSTextField?
   private(set) var dragStartedOnTitle = false
   override func resetCursorRects() { if !isLocked { addCursorRect(bounds, cursor: .openHand) } }
@@ -311,7 +319,7 @@ final class WorkspaceTextPanel: NSWindowController {
     }
     let body = app.editor.string
     let words = body.split(whereSeparator: \.isWhitespace).count
-    let status = caption(app.dirty ? "Есть изменения" : app.currentURL == nil ? "Черновик" : "Сохранено")
+    let status = caption(app.dirty ? "Изменено · не сохранено" : app.currentURL == nil ? "Черновик" : "На диске")
     status.textColor = app.dirty ? .systemOrange : ModernPalette.muted
     row([caption("Слов  \(words)"), caption("Знаков  \(body.count)"), caption("Чтение ≈ \(max(1, (words + 199) / 200)) мин"), NSView()])
     row([status, NSView()])
@@ -836,6 +844,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   let read = ModernButton(title: "Чтение", target: nil, action: nil)
   let more = NSPopUpButton(frame: .zero, pullsDown: true)
   let viewMenu = NSMenu(title: "Вид")
+  let canvasDragHandle = WorkspacePanelHeader()
   var canvasBoard: FreeCanvasView?
   var canvasBoardID: UUID?
   var unsavedCanvasDocuments: [URL: [UUID: FreeCanvasDocument]] = [:]
@@ -924,6 +933,22 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       panel.onEdgeResize = { [weak workspace] dx, dy, edges in workspace?.resize(id, dx: dx, dy: dy, edges: edges) }
       panel.onEdgeFinish = { [weak workspace] in workspace?.finishGesture() }
     }
+    let canvasHandle = workspace.canvasDragHandle
+    canvasHandle.translatesAutoresizingMaskIntoConstraints = false
+    canvasHandle.identifier = NSUserInterfaceItemIdentifier("canvasWindowDragHandle")
+    canvasHandle.setAccessibilityLabel("Перетащить окно полотна")
+    canvasHandle.showsDragMark = true
+    canvasHandle.isHidden = true
+    canvasHandle.onMove = { [weak workspace] dx, dy in workspace?.move("editor", dx: dx, dy: dy) }
+    canvasHandle.onFinish = { [weak workspace] in workspace?.finishGesture() }
+    canvasHandle.onDoubleClick = { [weak workspace] in workspace?.maximize("editor") }
+    workspace.main.addSubview(canvasHandle)
+    NSLayoutConstraint.activate([
+      canvasHandle.centerXAnchor.constraint(equalTo: workspace.main.centerXAnchor),
+      canvasHandle.topAnchor.constraint(equalTo: workspace.main.topAnchor, constant: 8),
+      canvasHandle.widthAnchor.constraint(equalToConstant: 104),
+      canvasHandle.heightAnchor.constraint(equalToConstant: 13),
+    ])
     workspace.activationMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak workspace] event in
       if let workspace = workspace, event.window === workspace.app.window,
         let hit = workspace.host.hitTest(workspace.host.convert(event.locationInWindow, from: nil)) {
@@ -1094,6 +1119,18 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
 
 
     main.controls.addArrangedSubview(read)
+    let openCanvas = ModernButton()
+    openCanvas.role = .plain
+    openCanvas.image = NSImage(systemSymbolName: "pencil.and.outline", accessibilityDescription: nil)
+      ?? NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)
+    openCanvas.imagePosition = .imageOnly
+    openCanvas.identifier = NSUserInterfaceItemIdentifier("editorOpenFreeCanvas")
+    openCanvas.setAccessibilityLabel("Открыть полотно")
+    openCanvas.target = self
+    openCanvas.action = #selector(showFreeCanvas)
+    openCanvas.widthAnchor.constraint(equalToConstant: 28).isActive = true
+    openCanvas.heightAnchor.constraint(equalToConstant: 28).isActive = true
+    main.controls.addArrangedSubview(openCanvas)
     let actions = ModernButton.menuTrigger("Действия с заметкой", target: self, action: #selector(noteActions(_:)))
     main.controls.addArrangedSubview(actions)
     let sideMore = NSPopUpButton(frame: .zero, pullsDown: true)
@@ -1482,6 +1519,9 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     let boardVisible = canvasBoard != nil && !app.quickMode
     main.header.isHidden = app.quickMode || boardVisible
     main.body.isHidden = boardVisible
+    if boardVisible { main.toolTip = nil }
+    canvasDragHandle.isLocked = locked
+    canvasDragHandle.isHidden = !boardVisible || locked
     canvasBoard?.isHidden = !boardVisible
     main.contentTop.constant = app.quickMode || boardVisible ? 0 : 42
     if main.showingCanvas != boardVisible { main.showingCanvas = boardVisible }
@@ -1550,6 +1590,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     c[0].constant = frame.x; c[1].constant = frame.y; c[2].constant = frame.width; c[3].constant = frame.height
   }
   func setSidebarVisible(_ visible: Bool) {
+    let revealing = visible && !app.menuVisible
     if !visible && groupedPanels.contains("sidebar") && !app.quickMode {
       removeMember("sidebar"); layout(); saveLayout()
     }
@@ -1557,6 +1598,10 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     app.defaults.set(!visible, forKey: "sidebarHidden")
     sidebar.isHidden = !visible || app.quickMode || (groupedPanels.contains("sidebar") && activePanel != "sidebar")
     app.sidebarView.isHidden = !visible || app.quickMode
+    if revealing && host.bounds.width < 850 && !sidebar.isHidden {
+      // A narrow workspace layers its floating panels; a newly opened library must be clickable.
+      activatePanel(containing: sidebar)
+    }
     app.sideHandle.isHidden = true
     app.mainTrailing.constant = visible ? -(frames["sidebar"]?.width ?? 256) : 0
     app.menuToggle.setAccessibilityLabel(visible ? "Скрыть меню" : "Показать меню")
@@ -1679,12 +1724,10 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       statusLeading?.isActive = false; statusBottom?.isActive = false
       NSLayoutConstraint.activate(compactStatusConstraints)
       app.headerHeight.constant = 102
-      (app.saveNoteButton as? ModernButton)?.role = .secondary
     } else {
       NSLayoutConstraint.deactivate(compactStatusConstraints)
       statusLeading?.isActive = true; statusBottom?.isActive = true
       app.headerHeight.constant = 148 * max(0.7, app.defaults.double(forKey: "headerScale") == 0 ? 1 : app.defaults.double(forKey: "headerScale"))
-      (app.saveNoteButton as? ModernButton)?.role = .primary
     }
     updateEditorChrome()
     applyStyle(); refreshControls()

@@ -26,8 +26,16 @@ notes.openNote(file)
 do {
   let mode = NSApp.mainMenu?.item(withTitle: "Вид")?.submenu
   let canvasItem = mode?.item(withTitle: "Свободное полотно")
-  precondition(canvasItem != nil && NSApp.sendAction(canvasItem!.action!, to: canvasItem!.target, from: canvasItem))
+  precondition(canvasItem != nil)
   let workspace = notes.floatingWorkspace!
+  let originalURL = notes.currentURL
+  let openCanvas = workspace.main.controls.arrangedSubviews.compactMap { $0 as? NSButton }.first {
+    $0.identifier?.rawValue == "editorOpenFreeCanvas"
+  }!
+  precondition(openCanvas.image != nil && openCanvas.toolTip == nil && openCanvas.accessibilityLabel() == "Открыть полотно")
+  openCanvas.performClick(nil)
+  precondition(workspace.canvasBoard != nil && notes.currentURL == originalURL,
+               "The header shortcut opens the canvas of the current note")
   workspace.setVisible("sidebar", true)
   let deadline = Date().addingTimeInterval(4)
   while notes.outline.numberOfRows < 30 && Date() < deadline {
@@ -91,6 +99,42 @@ do {
   notes.window.contentView!.layoutSubtreeIfNeeded()
   precondition(workspace.main.header.isHidden && workspace.main.contentTop.constant == 0,
                "Canvas has no top chrome")
+  let windowGrip = workspace.canvasDragHandle
+  precondition(!windowGrip.isHidden && windowGrip.frame.height == 13 && windowGrip.toolTip == nil)
+  let gripPoint = windowGrip.convert(CGPoint(x: windowGrip.bounds.midX, y: windowGrip.bounds.midY), to: nil)
+  let parentPoint = workspace.main.superview!.convert(gripPoint, from: nil)
+  precondition(workspace.main.hitTest(parentPoint) === windowGrip,
+               "The thin handle receives mouse events instead of the drawing surface")
+  let originalPanel = workspace.frames["editor"]!
+  func gripEvent(_ type: NSEvent.EventType, dx: CGFloat, dy: CGFloat) -> NSEvent {
+    NSEvent.mouseEvent(with: type, location: CGPoint(x: gripPoint.x + dx, y: gripPoint.y + dy),
+      modifierFlags: [], timestamp: 0, windowNumber: notes.window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+  }
+  windowGrip.mouseDown(with: gripEvent(.leftMouseDown, dx: 0, dy: 0))
+  windowGrip.mouseDragged(with: gripEvent(.leftMouseDragged, dx: 0, dy: -45))
+  windowGrip.mouseUp(with: gripEvent(.leftMouseUp, dx: 0, dy: -45))
+  let shiftedPanel = workspace.frames["editor"]!
+  precondition(shiftedPanel.y != originalPanel.y &&
+               shiftedPanel.width == originalPanel.width && shiftedPanel.height == originalPanel.height,
+               "Dragging the handle moves the panel instead of resizing it or panning the drawing")
+  workspace.move("editor", dx: originalPanel.x - shiftedPanel.x, dy: originalPanel.y - shiftedPanel.y)
+  workspace.finishGesture()
+  // Resize the actual NSWindow well below the previous hard minimum, in canvas mode.
+  let regularWindow = notes.window.frame
+  precondition(notes.window.minSize == NotesApp.regularWindowMinimum
+               && notes.window.minSize.width < 850 && notes.window.minSize.height < 500)
+  var smallWindow = regularWindow
+  smallWindow.size = notes.window.minSize
+  notes.window.setFrame(smallWindow, display: false)
+  notes.window.contentView!.layoutSubtreeIfNeeded()
+  precondition(notes.window.frame.width == 640 && notes.window.frame.height == 430)
+  precondition(notes.window.contentView!.bounds.contains(workspace.main.frame)
+               && workspace.main.frame.width >= 560
+               && !workspace.canvasDragHandle.isHidden,
+               "The actual smaller window keeps the canvas inside its bounds")
+  notes.window.setFrame(regularWindow, display: false)
+  notes.window.contentView!.layoutSubtreeIfNeeded()
   precondition(workspace.main.body.subviews.allSatisfy { !String(describing: type(of: $0)).contains("NoteTabs") })
   precondition(workspace.main.body.isHidden && board.superview === workspace.main,
                "Canvas and Markdown are exclusive siblings, so hidden text cannot register a cursor")
@@ -366,9 +410,9 @@ do {
     $0.identifier?.rawValue == "canvasContextualLock"
   }!
   precondition(lockControl.superview?.isHidden == false && lockControl.bounds.width <= 26)
-  precondition(lockControl.toolTip == "Закрепить")
+  precondition(lockControl.toolTip == nil && lockControl.accessibilityLabel() == "Закрепить")
   lockControl.performClick(nil)
-  precondition(lockControl.toolTip == "Снять замок")
+  precondition(lockControl.toolTip == nil && lockControl.accessibilityLabel() == "Снять замок")
   let locked = try store.load(canvasID)
   precondition(locked.objects.last!.isLocked)
   tool(.select)
@@ -377,7 +421,7 @@ do {
   mouse(.leftMouseUp, center.x + 23, center.y + 12)
   surface.tryToPerform(#selector(NSResponder.deleteBackward(_:)), with: nil)
   let afterLockedGesture = try store.load(canvasID)
-  precondition(lockControl.superview?.isHidden == false && lockControl.toolTip == "Снять замок")
+  precondition(lockControl.superview?.isHidden == false && lockControl.toolTip == nil && lockControl.accessibilityLabel() == "Снять замок")
   precondition(afterLockedGesture == locked, "Normal selection, drag and delete ignore locked images")
   tool(.lock)
   mouse(.leftMouseDown, center.x, center.y)
@@ -394,8 +438,32 @@ do {
   for _ in 0..<4 { surface.undoManager?.undo() }
   let restoredBeforeLock = try store.load(canvasID)
   precondition(restoredBeforeLock == before)
-  let textItem = mode?.item(withTitle: "Обычная заметка")
-  precondition(textItem != nil && NSApp.sendAction(textItem!.action!, to: textItem!.target, from: textItem))
+  func findButton(_ id: String, in view: NSView) -> NSButton? {
+    if let button = view as? NSButton, button.identifier?.rawValue == id { return button }
+    return view.subviews.lazy.compactMap { findButton(id, in: $0) }.first
+  }
+  let saveOnCanvas = findButton("canvasSaveNote", in: board)!
+  let saveCommand = notes.shortcutMenuItems["save"]!
+  precondition(saveOnCanvas.image != nil && saveCommand.keyEquivalent == "s",
+               "Canvas has a quiet save icon and the standard Save shortcut")
+  saveOnCanvas.performClick(nil)
+  precondition(board.saveStatusText == "Сохранено: Test")
+  let timerDeadline = Date().addingTimeInterval(3)
+  while !board.saveStatusText.isEmpty && Date() < timerDeadline {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+  }
+  precondition(board.saveStatusText.isEmpty && notes.status.stringValue.isEmpty,
+               "Save confirmation disappears in both modes")
+  let returnToNote = findButton("canvasReturnToNote", in: board)!
+  precondition(returnToNote.image != nil && returnToNote.toolTip == nil && returnToNote.accessibilityLabel() == "К заметке")
+  returnToNote.performClick(nil)
+  precondition(notes.currentURL == originalURL, "Return stays in the same note")
+  precondition((notes.saveNoteButton as? ModernButton)?.role == .plain &&
+               notes.saveNoteButton?.imagePosition == .imageOnly)
+  notes.dirty = true
+  precondition(notes.status.stringValue == "Изменено · не сохранено")
+  notes.dirty = false
+  precondition(workspace.canvasDragHandle.isHidden)
   precondition(workspace.canvasBoard == nil && !workspace.main.body.isHidden && !workspace.main.header.isHidden && notes.editor.string == math)
   print("Free canvas runtime: View menu, text, pen, eraser, deselection, figures, image paste and resizing, lock and undo passed")
 

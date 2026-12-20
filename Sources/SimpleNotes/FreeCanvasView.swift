@@ -5,6 +5,16 @@ import UniformTypeIdentifiers
 final class FreeCanvasView: NSView {
   private let surface: FreeCanvasSurface
   private let boardDefaults: UserDefaults
+  var onReturnToNote: (() -> Void)?
+  var onSaveNote: (() -> Void)?
+  var onUnchangedDraftFinished: (() -> Void)?
+  private let saveStatus = NSTextField(labelWithString: "")
+  var saveStatusText: String { saveStatus.stringValue }
+
+  func showSaveStatus(_ message: String) {
+    saveStatus.stringValue = message
+    saveStatus.isHidden = message.isEmpty
+  }
   private weak var dockScroll: NSScrollView?
   private weak var dockColumn: NSStackView?
   private var dockHasLayout = false
@@ -74,7 +84,6 @@ final class FreeCanvasView: NSView {
     ink.identifier = NSUserInterfaceItemIdentifier("canvasPenOptions")
     ink.isBordered = false
     ink.imagePosition = .imageOnly
-    ink.toolTip = "Цвет и толщина пера"
     ink.setAccessibilityLabel("Цвет и толщина пера")
     ink.widthAnchor.constraint(equalToConstant: 38).isActive = true
     ink.heightAnchor.constraint(equalToConstant: 24).isActive = true
@@ -110,13 +119,24 @@ final class FreeCanvasView: NSView {
       zoomLabel,
       iconButton("plus", "Увеличить масштаб", #selector(zoomIn), width: 31, height: 33),
     ])
+    let returnDivider = CanvasToolDivider(frame: .zero)
+    returnDivider.widthAnchor.constraint(equalToConstant: 1).isActive = true
+    returnDivider.heightAnchor.constraint(equalToConstant: 15).isActive = true
+    let returnToNote = iconButton("doc.text", "К заметке", #selector(returnToRegularNote),
+                                  width: 31, height: 33, glyphSize: 13)
+    returnToNote.identifier = NSUserInterfaceItemIdentifier("canvasReturnToNote")
+    zoom.addArrangedSubview(returnDivider)
+    let save = iconButton("square.and.arrow.down", "Сохранить заметку", #selector(saveCurrentNote),
+                          width: 31, height: 33, glyphSize: 13)
+    save.identifier = NSUserInterfaceItemIdentifier("canvasSaveNote")
+    zoom.addArrangedSubview(save)
+    zoom.addArrangedSubview(returnToNote)
     zoom.orientation = .horizontal
     zoom.spacing = 3
     zoom.alignment = .centerY
     zoomLabel.target = self
     zoomLabel.action = #selector(resetZoom)
     zoomLabel.isBordered = false
-    zoomLabel.toolTip = "Сбросить масштаб"
     zoomLabel.setAccessibilityLabel("Сбросить масштаб")
     zoomLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
     zoomLabel.widthAnchor.constraint(equalToConstant: 46).isActive = true
@@ -144,6 +164,13 @@ final class FreeCanvasView: NSView {
     addSubview(surface)
     addSubview(dock)
     addSubview(zoomPane)
+    saveStatus.translatesAutoresizingMaskIntoConstraints = false
+    saveStatus.font = .systemFont(ofSize: 11, weight: .medium)
+    saveStatus.lineBreakMode = .byTruncatingTail
+    saveStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    saveStatus.identifier = NSUserInterfaceItemIdentifier("canvasSaveStatus")
+    saveStatus.isHidden = true
+    addSubview(saveStatus)
     addSubview(lockPane)
     NSLayoutConstraint.activate([
       surface.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -152,7 +179,12 @@ final class FreeCanvasView: NSView {
       surface.bottomAnchor.constraint(equalTo: bottomAnchor),
       zoomPane.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
       zoomPane.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -11),
+      saveStatus.trailingAnchor.constraint(equalTo: zoomPane.leadingAnchor, constant: -9),
+      saveStatus.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 64),
+      saveStatus.centerYAnchor.constraint(equalTo: zoomPane.centerYAnchor),
     ])
+    surface.onUnchangedDraftFinished = { [weak self] in self?.onUnchangedDraftFinished?() }
+    surface.onTextDraftChange = { [weak self] in self?.showSaveStatus("Изменено · не сохранено") }
     surface.onTool = { [weak self] tool in self?.showTool(tool) }
     surface.onZoom = { [weak self] factor in self?.showZoom(factor) }
     surface.onLockSelection = { [weak self] state in self?.showLockAction(state) }
@@ -218,6 +250,7 @@ final class FreeCanvasView: NSView {
       for child in view.subviews { apply(child) }
     }
     subviews.filter { $0 !== surface }.forEach { apply($0) }
+    saveStatus.textColor = iconInk
     tintCaption(zoomLabel)
   }
 
@@ -282,7 +315,6 @@ final class FreeCanvasView: NSView {
     button.contentTintColor = iconInk
     button.selectedFill = selectionInk
     button.imagePosition = .imageOnly
-    button.toolTip = title
     button.setAccessibilityLabel(title)
     button.widthAnchor.constraint(equalToConstant: width).isActive = true
     button.heightAnchor.constraint(equalToConstant: height).isActive = true
@@ -317,7 +349,6 @@ final class FreeCanvasView: NSView {
       .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
     glyph?.isTemplate = true
     lockAction.image = glyph
-    lockAction.toolTip = title
     lockAction.setAccessibilityLabel(title)
     lockAction.contentTintColor = iconInk
     positionLockAction()
@@ -464,7 +495,6 @@ final class FreeCanvasView: NSView {
     fill.controlSize = .small
     fill.selectedSegment = surface.shapeFilled ? 1 : 0
     fill.setAccessibilityLabel("Контур или заливка")
-    fill.toolTip = "Заливка применяется только к замкнутым фигурам"
     let stack = NSStackView(views: [title, rows, fill])
     stack.orientation = .vertical
     stack.alignment = .leading
@@ -514,7 +544,6 @@ final class FreeCanvasView: NSView {
       item.widthAnchor.constraint(equalToConstant: 22).isActive = true
       item.heightAnchor.constraint(equalToConstant: 23).isActive = true
       let labels = ["Цвет текста", "Фиолетовый", "Синий", "Бирюзовый", "Зелёный", "Оранжевый", "Красный", "Розовый"]
-      item.toolTip = labels[index]
       item.setAccessibilityLabel(labels[index])
       colors.addArrangedSubview(item)
     }
@@ -524,7 +553,6 @@ final class FreeCanvasView: NSView {
                          action: #selector(changeWidth(_:)))
     width.controlSize = .small
     width.isContinuous = true
-    width.toolTip = "Толщина пера"
     width.setAccessibilityLabel("Толщина пера")
     width.widthAnchor.constraint(equalToConstant: 94).isActive = true
     let widthLabel = NSTextField(labelWithString: "Толщина")
@@ -621,6 +649,8 @@ final class FreeCanvasView: NSView {
   }
   @objc private func zoomOut() { surface.zoomBy(1 / 1.2) }
   @objc private func zoomIn() { surface.zoomBy(1.2) }
+  @objc private func saveCurrentNote() { onSaveNote?() }
+  @objc private func returnToRegularNote() { onReturnToNote?() }
   @objc private func resetZoom() { surface.zoomBy(1 / surface.viewport.zoom) }
   @objc private func zoomToContents() { surface.fitContents() }
 }
@@ -712,6 +742,8 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
   var onTool: ((FreeCanvasShortcut) -> Void)?
   var onZoom: ((Double) -> Void)?
   var onLockSelection: ((CanvasLockSelection) -> Void)?
+  var onTextDraftChange: (() -> Void)?
+  var onUnchangedDraftFinished: (() -> Void)?
   var ink = NSColor(srgbRed: 0.55, green: 0.43, blue: 0.87, alpha: 1)
   var penWidth = 3.0
   var activeShape: FreeCanvasShape = .rectangle
@@ -1590,7 +1622,10 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     needsDisplay = true
   }
 
-  func textDidChange(_ notification: Notification) { positionEditor() }
+  func textDidChange(_ notification: Notification) {
+    positionEditor()
+    onTextDraftChange?()
+  }
 
   func textDidEndEditing(_ notification: Notification) { finishEditing() }
 
@@ -1619,6 +1654,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     } else if !row.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { document.objects.append(row) }
     else { selected.remove(row.id) }
     editor.removeFromSuperview()
+    if previous == document { onUnchangedDraftFinished?() }
     commit(previous)
   }
 

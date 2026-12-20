@@ -89,6 +89,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   let groupingStatus = NSTextField(labelWithString: "")
   let refreshButton = ModernButton(title: "Обновить список", target: nil, action: nil)
   var manualRefreshStarted: Date?
+  private var manualRefreshFeedbackToken = UUID()
+  private var manualRefreshSearchFeedback: (message: String, previous: String)?
   var workspaceFindBar: NSView?
   let noteFindToggle = ModernButton()
   var noteFindClip: NSView?
@@ -205,7 +207,21 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   var externalObservedStamp: ExternalNoteStamp?
   let externalReadQueue = DispatchQueue(label: "SimpleNotes.externalNote", qos: .utility)
   var noteDate = ""
-  var dirty = false { didSet { window?.isDocumentEdited = dirty } }
+  var dirty = false {
+    didSet {
+      window?.isDocumentEdited = dirty
+      if dirty {
+        saveFeedbackWork?.cancel()
+        status.stringValue = "Изменено · не сохранено"
+        floatingWorkspace?.canvasBoard?.showSaveStatus(status.stringValue)
+      } else if status.stringValue == "Изменено · не сохранено" {
+        status.stringValue = ""
+        floatingWorkspace?.canvasBoard?.showSaveStatus("")
+      }
+    }
+  }
+  var saveFeedbackWork: DispatchWorkItem?
+
   var loadingTree = false
   var editorScroll: NSScrollView!
 
@@ -217,10 +233,14 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   deinit {
     previewRenderWork?.cancel()
     previewStatusWork?.cancel()
+    saveFeedbackWork?.cancel()
     externalWatchWork?.cancel()
     externalFileWatch?.cancel()
     externalDirectoryWatch?.cancel()
   }
+
+  // Fits the editor or grouped panels plus their outer margins.
+  static let regularWindowMinimum = NSSize(width: 640, height: 430)
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.regular)
@@ -235,7 +255,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
     )
     window.title = "SimpleNotes"
-    window.minSize = NSSize(width: 850, height: 500)
+    window.minSize = Self.regularWindowMinimum
     window.delegate = self
     window.isReleasedWhenClosed = false
     let outer = HoverContent()
@@ -306,14 +326,13 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     workspaceFindBar = noteFindBar
     let formatting = makeFormattingBar()
     workspaceFormattingBar = formatting
-    let scroll = NSScrollView()
+    let scroll = OverlayThumbScrollView()
     editorScroll = scroll
     mode.selectedSegment = 0
     configureCalendarButton(calendarButton)
     mode.target = self
     mode.action = #selector(changeMode)
     previewContainer.isHidden = true
-    scroll.hasVerticalScroller = true
     scroll.borderType = .bezelBorder
     editor.isRichText = false
     editor.font = .systemFont(ofSize: 16)
@@ -325,11 +344,19 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     editor.string = defaults.string(forKey: "draftBody") ?? ""
     editor.delegate = self
     scroll.documentView = editor
+    scroll.installOverlayThumb()
     status.font = .systemFont(ofSize: 12)
     status.textColor = .secondaryLabelColor
-    let save = ModernButton(title: "Сохранить заметку  ⌘↩", target: self, action: #selector(saveNote))
+    status.lineBreakMode = .byTruncatingTail
+    status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    let save = ModernButton(title: "", target: self, action: #selector(saveNote))
+    save.role = .plain
+    save.isBordered = false
+    save.image = NSImage(systemSymbolName: "square.and.arrow.down", accessibilityDescription: nil)
+    save.imagePosition = .imageOnly
+    save.setAccessibilityLabel("Сохранить заметку")
+    save.identifier = NSUserInterfaceItemIdentifier("editorSaveNote")
     saveNoteButton = save
-    save.bezelStyle = .rounded
     let history = ModernButton(title: "История", target: self, action: #selector(showNoteHistory))
     history.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: "История заметки")
     history.imagePosition = .imageOnly
@@ -964,7 +991,41 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     NSWorkspace.shared.open(root.appendingPathComponent(topic))
   }
 
-  @objc func saveNote() { _ = saveCurrent(asynchronously: true) }
+  @objc func saveNote() {
+    if let workspace = floatingWorkspace, let board = workspace.canvasBoard, !quickMode {
+      board.finishEditing()
+      guard workspace.flushPendingCanvases() else {
+        board.showSaveStatus("Изменено · не сохранено")
+        return
+      }
+    }
+    if !dirty, let note = currentURL, !saveInProgress {
+      showSaveFeedback(for: note)
+      return
+    }
+    _ = saveCurrent(asynchronously: true)
+  }
+
+  func showSaveFeedback(for note: URL) {
+    saveFeedbackWork?.cancel()
+    if dirty {
+      status.stringValue = "Изменено · не сохранено"
+      floatingWorkspace?.canvasBoard?.showSaveStatus(status.stringValue)
+      return
+    }
+    let message = "Сохранено: " + note.deletingPathExtension().lastPathComponent
+    status.stringValue = message
+    floatingWorkspace?.canvasBoard?.showSaveStatus(message)
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      if self.status.stringValue == message { self.status.stringValue = "" }
+      if self.floatingWorkspace?.canvasBoard?.saveStatusText == message {
+        self.floatingWorkspace?.canvasBoard?.showSaveStatus("")
+      }
+    }
+    saveFeedbackWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: work)
+  }
   @discardableResult func saveCurrent(preservingExistingFile: Bool = false, asynchronously: Bool = false) -> Bool {
     guard !saveInProgress else { status.stringValue = "Дождись завершения сохранения…"; return false }
     floatingWorkspace?.canvasBoard?.finishEditing()
@@ -1065,6 +1126,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       guard self.root == directory, self.currentURL == oldURL else { return false }
       switch result {
       case .failure(let error):
+        status.stringValue = dirty ? "Изменено · не сохранено" : ""
+        floatingWorkspace?.canvasBoard?.showSaveStatus(status.stringValue)
         self.showError(error.localizedDescription)
         return false
       case .success(let destination):
@@ -1084,7 +1147,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         noteBodyCache.removeValue(forKey: destination)
         savedNoteToReveal = destination
         refreshTree()
-        status.stringValue = "Сохранено: " + destination.lastPathComponent
+        showSaveFeedback(for: destination)
         if let warning = versionWarning {
           status.stringValue = "Заметка сохранена, но история недоступна: " + warning
         }
@@ -1218,6 +1281,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     ])
   }
   @objc func refreshLibrary() {
+    clearManualRefreshFeedback()
     refreshOpenNoteFromDisk(force: true)
     manualRefreshStarted = Date()
     refreshButton.title = "Обновление…"
@@ -1243,13 +1307,33 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         let time = formatter.string(from: Date())
         self.refreshButton.title = "✓ Обновлено"
         self.refreshButton.toolTip = "Папки и заметки перечитаны с диска в \(time)"
-        if self.searchQuery.isEmpty { self.searchStatus.stringValue = "Обновлено в \(time)" }
+        if self.searchQuery.isEmpty {
+          let message = "Обновлено в \(time)"
+          self.manualRefreshSearchFeedback = (message, self.searchStatus.stringValue)
+          self.searchStatus.stringValue = message
+        }
       } else {
         self.refreshButton.title = "Повторить обновление"
         self.refreshButton.toolTip = "Не удалось обновить список. Нажми, чтобы повторить."
       }
       self.floatingWorkspace?.refreshControls()
+      let token = self.manualRefreshFeedbackToken
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+        guard let self, self.manualRefreshFeedbackToken == token else { return }
+        self.clearManualRefreshFeedback()
+        self.floatingWorkspace?.refreshControls()
+      }
     }
+  }
+
+  private func clearManualRefreshFeedback() {
+    manualRefreshFeedbackToken = UUID()
+    if let feedback = manualRefreshSearchFeedback, searchStatus.stringValue == feedback.message {
+      searchStatus.stringValue = feedback.previous
+    }
+    manualRefreshSearchFeedback = nil
+    refreshButton.title = "Обновить список"
+    refreshButton.toolTip = "Обновить список"
   }
 
   @objc func refreshTree() {
@@ -1663,6 +1747,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     cell.textField = field
     cell.toolTip = isRootNote ? "Без папки · \(node.url.lastPathComponent)" : node.url.lastPathComponent
     field.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6).isActive = true
+    // The full-width clip has no scrollbar gutter; leave a small real gap
+    // between row accessories and the overlay handle.
+    let trailingAccessoryInset: CGFloat = 24
     if node.isFolder {
       let count = NSTextField(labelWithString: String(node.noteCount))
       count.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
@@ -1672,7 +1759,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       count.translatesAutoresizingMaskIntoConstraints = false
       cell.addSubview(count)
       NSLayoutConstraint.activate([
-        count.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -18),
+        count.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -trailingAccessoryInset),
         count.centerYAnchor.constraint(equalTo: field.centerYAnchor),
         count.widthAnchor.constraint(greaterThanOrEqualToConstant: 20),
         field.trailingAnchor.constraint(equalTo: count.leadingAnchor, constant: -8),
@@ -1682,7 +1769,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       star.translatesAutoresizingMaskIntoConstraints = false
       cell.addSubview(star)
       NSLayoutConstraint.activate([
-        star.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16),
+        star.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -trailingAccessoryInset),
         star.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         star.widthAnchor.constraint(equalToConstant: 24),
         field.trailingAnchor.constraint(equalTo: star.leadingAnchor, constant: -4),

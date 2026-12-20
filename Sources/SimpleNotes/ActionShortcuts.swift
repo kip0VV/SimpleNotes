@@ -15,10 +15,11 @@ extension NotesApp {
     [
       NoteAction(id: "new", title: "Новая заметка", group: "Заметки", key: "n"),
       NoteAction(id: "normalWindow", title: "Открыть обычное окно", group: "Заметки", key: "\r", modifiers: [.command, .shift]),
-      NoteAction(id: "save", title: "Сохранить заметку", group: "Заметки", key: "\r"),
+      NoteAction(id: "save", title: "Сохранить заметку", group: "Заметки", key: "s"),
       NoteAction(
         id: "topic", title: "Новая папка", group: "Заметки", key: "n", modifiers: [.command, .shift]),
       NoteAction(id: "search", title: "Поиск по всем заметкам", group: "Навигация"),
+      NoteAction(id: "refresh", title: "Обновить список", group: "Навигация", key: "r"),
       NoteAction(id: "noteFind", title: "Поиск в открытой заметке", group: "Навигация", key: "f"),
       NoteAction(id: "noteFindNext", title: "Следующее совпадение", group: "Навигация", key: "g"),
       NoteAction(id: "noteFindPrevious", title: "Предыдущее совпадение", group: "Навигация", key: "g", modifiers: [.command, .shift]),
@@ -144,6 +145,10 @@ extension NotesApp {
           return nil
         }
       }
+      if character == "\r", flags == [.command], saved["save"] == nil {
+        self.saveNote()
+        return nil
+      }
       return event
     }
   }
@@ -160,7 +165,6 @@ extension NotesApp {
     }
     if let action = noteActions.first(where: { $0.id == "save" }) {
       let label = actionBinding(action).0.isEmpty ? "" : "  " + bindingLabel(action)
-      saveNoteButton?.title = "Сохранить"
       saveNoteButton?.toolTip = "Сохранить заметку" + label
     }
     if let action = noteActions.first(where: { $0.id == "new" }) {
@@ -274,7 +278,7 @@ extension NotesApp {
       let action = noteActions.first(where: { $0.id == id })
     else { return }
     if readingFocus.isActive && !["readingFocus", "preview", "save", "zoomIn", "zoomOut", "zoomReset",
-      "noteFindNext", "noteFindPrevious", "dates", "theme"].contains(id) {
+      "noteFindNext", "noteFindPrevious", "dates", "theme", "refresh"].contains(id) {
       leaveReadingFocus()
     }
     if let workspace = floatingWorkspace, let board = workspace.canvasBoard {
@@ -291,7 +295,7 @@ extension NotesApp {
       formatText(control)
       return
     }
-    if quickMode && !["new", "save", "normalWindow", "zoomIn", "zoomOut", "zoomReset"].contains(id) {
+    if quickMode && !["new", "save", "normalWindow", "zoomIn", "zoomOut", "zoomReset", "refresh"].contains(id) {
       expandQuickNote()
     }
     switch id {

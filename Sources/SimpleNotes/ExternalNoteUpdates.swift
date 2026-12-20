@@ -131,7 +131,14 @@ extension NotesApp {
           scroll.reflectScrolledClipView(scroll.contentView)
         }
         self.persistDraft()
-        self.status.stringValue = "Обновлено из файла"
+        let updatedMessage = "Обновлено из файла"
+        self.status.stringValue = updatedMessage
+        let updateStamp = stamp
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+          guard let self, self.currentURL == url, self.externalObservedStamp == updateStamp,
+            self.status.stringValue == updatedMessage else { return }
+          self.status.stringValue = ""
+        }
         if self.mode.selectedSegment == 1 { self.renderMarkdown() }
         self.noteBodyCache.removeValue(forKey: url)
         self.refreshTree()

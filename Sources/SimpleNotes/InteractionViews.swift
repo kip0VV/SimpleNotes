@@ -171,20 +171,22 @@ final class SidebarNotesScroller: NSView {
   }
 }
 
-/// A floating library's size follows its viewport, not the former fixed sidebar width.
-final class SidebarNotesScrollView: NSScrollView {
-  private let thumbHitWidth: CGFloat = 12
+/// Shared full-width scrolling for the library and Markdown editor.
+class OverlayThumbScrollView: NSScrollView {
+  let thumbHitWidth: CGFloat = 12
   let overlayThumb = SidebarNotesScroller(frame: .zero)
-  private var aligningOutline = false
 
   func installOverlayThumb() {
+    guard overlayThumb.superview == nil else { return }
+    hasVerticalScroller = false
     overlayThumb.isHidden = true
     overlayThumb.onScroll = { [weak self] progress in
       guard let self else { return }
       let clip = self.contentView
       let document = clip.documentRect
       let range = max(0, document.height - clip.bounds.height)
-      clip.scroll(to: CGPoint(x: clip.bounds.minX, y: document.minY + progress * range))
+      let offset = clip.isFlipped ? progress : 1 - progress
+      clip.scroll(to: CGPoint(x: clip.bounds.minX, y: document.minY + offset * range))
       self.reflectScrolledClipView(clip)
     }
     addSubview(overlayThumb, positioned: .above, relativeTo: contentView)
@@ -197,7 +199,7 @@ final class SidebarNotesScrollView: NSScrollView {
     updateOverlayThumb()
   }
 
-  private func updateOverlayThumb() {
+  func updateOverlayThumb() {
     guard overlayThumb.superview === self else { return }
     let clip = contentView
     let viewport = clip.frame
@@ -206,12 +208,23 @@ final class SidebarNotesScrollView: NSScrollView {
     let document = clip.documentRect
     let range = document.height - clip.bounds.height
     if range > 0.5 {
-      overlayThumb.update(progress: (clip.bounds.minY - document.minY) / range,
+      let offset = (clip.bounds.minY - document.minY) / range
+      overlayThumb.update(progress: clip.isFlipped ? offset : 1 - offset,
                           proportion: clip.bounds.height / document.height)
     } else {
       overlayThumb.update(progress: 0, proportion: 1)
     }
   }
+
+  override func tile() {
+    super.tile()
+    updateOverlayThumb()
+  }
+}
+
+/// Let floating-library rows follow width changes without crowding the thumb.
+final class SidebarNotesScrollView: OverlayThumbScrollView {
+  private var aligningOutline = false
 
   override func tile() {
     super.tile()

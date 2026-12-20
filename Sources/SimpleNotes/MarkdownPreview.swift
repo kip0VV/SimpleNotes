@@ -84,15 +84,75 @@ extension NotesApp {
         \(colorsCSS)
         .katex-display{overflow-x:auto;overflow-y:hidden;padding:.25em 0}.katex{overflow-wrap:normal}.math-error{color:var(--note-accent);white-space:pre-wrap}
         body.reading-focus{padding-bottom:44px}
+        html{scrollbar-width:none}html::-webkit-scrollbar{display:none}
+        #note-scroll-thumb{position:fixed;right:0;top:2px;width:12px;z-index:10;touch-action:none;user-select:none;outline-offset:-1px}
+        #note-scroll-thumb[hidden]{display:none}
+        #note-scroll-thumb::after{content:'';position:absolute;right:3.5px;top:0;bottom:0;width:2.5px;border-radius:20px;background:var(--note-accent,#7383da);opacity:.55}
+        #note-scroll-thumb.dragging::after{opacity:.85}
         #title[hidden]{display:none}#body :is(h1,h2,h3,h4,h5,h6){scroll-margin-top:12px}
         html{background:\(editorBackgroundHex);color-scheme:dark light}
         body{font:16px -apple-system,BlinkMacSystemFont,sans-serif;line-height:1.65;margin:24px;overflow-wrap:anywhere}h1,h2,h3{line-height:1.25}h1{font-size:28px}h2{font-size:23px}h3{font-size:19px}pre{padding:16px;background:rgba(128,128,128,.15);border-radius:8px;overflow:auto}code{font-family:ui-monospace,monospace;font-size:.9em}blockquote{border-left:3px solid #888;margin-left:0;padding-left:16px;color:#888}table{border-collapse:collapse;display:block;overflow:auto}th,td{border:1px solid #888;padding:7px 12px}a{color:var(--note-accent,#609bff)}.task-item{list-style:none}.task-item input{margin-left:-1.4em;margin-right:.45em;accent-color:var(--note-accent,#ff575f);cursor:pointer}.date{color:#888;font-size:12px}hr{border:0;border-top:1px solid #888}
-        </style></head><body><h1 id="title"></h1><div class="date" id="date"></div><main id="body"></main><script>\(script)
+        </style></head><body><h1 id="title"></h1><div class="date" id="date"></div><main id="body"></main><div id="note-scroll-thumb" role="scrollbar" aria-controls="body" aria-label="Прокрутка заметки" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0" hidden></div><script>\(script)
         \(katex)
         \(math)
         \(findScript)
         \(colorsScript)
         const parser=markdownit({html:false,linkify:true,breaks:true}).use(noteMath).use(noteColors);
+        const noteScrollThumb=document.getElementById('note-scroll-thumb');
+        let noteScrollFrame=0,noteScrollDrag=null;
+        const noteScrollMetrics=()=>{
+          const root=document.scrollingElement;
+          const range=root.scrollHeight-root.clientHeight;
+          const length=root.clientHeight-4;
+          const height=Math.min(length-1,Math.max(24,length*root.clientHeight/root.scrollHeight));
+          return {root,range,length,height,travel:length-height};
+        };
+        function updateNoteScroll(){
+          noteScrollFrame=0;
+          const {root,range,length,height,travel}=noteScrollMetrics();
+          noteScrollThumb.hidden=range<=1||length<=12;
+          if(noteScrollThumb.hidden)return;
+          const position=Math.max(0,Math.min(1,root.scrollTop/range));
+          noteScrollThumb.style.height=height+'px';
+          noteScrollThumb.style.top=(2+travel*position)+'px';
+          noteScrollThumb.setAttribute('aria-valuenow',String(Math.round(position*100)));
+        }
+        const scheduleNoteScroll=()=>{
+          if(!noteScrollFrame)noteScrollFrame=requestAnimationFrame(updateNoteScroll);
+        };
+        window.addEventListener('scroll',scheduleNoteScroll,{passive:true});
+        window.addEventListener('resize',scheduleNoteScroll,{passive:true});
+        if(window.ResizeObserver){
+          const watch=new ResizeObserver(scheduleNoteScroll);
+          watch.observe(document.body);
+        }
+        noteScrollThumb.addEventListener('pointerdown',event=>{
+          if(event.button!==0)return;
+          const {root,range,travel}=noteScrollMetrics();
+          if(range<=0||travel<=0)return;
+          event.preventDefault();
+          noteScrollThumb.setPointerCapture(event.pointerId);
+          noteScrollDrag={id:event.pointerId,y:event.clientY,start:root.scrollTop,range,travel};
+          noteScrollThumb.classList.add('dragging');
+        });
+        noteScrollThumb.addEventListener('pointermove',event=>{
+          if(noteScrollDrag?.id!==event.pointerId)return;
+          document.scrollingElement.scrollTop=noteScrollDrag.start+(event.clientY-noteScrollDrag.y)*noteScrollDrag.range/noteScrollDrag.travel;
+        });
+        const endNoteScrollDrag=event=>{
+          if(noteScrollDrag?.id!==event.pointerId)return;
+          noteScrollDrag=null;
+          noteScrollThumb.classList.remove('dragging');
+        };
+        for(const name of ['pointerup','pointercancel','lostpointercapture'])noteScrollThumb.addEventListener(name,endNoteScrollDrag);
+        noteScrollThumb.addEventListener('keydown',event=>{
+          const {root,range}=noteScrollMetrics();
+          const keys={ArrowUp:root.scrollTop-40,ArrowDown:root.scrollTop+40,
+            PageUp:root.scrollTop-root.clientHeight,PageDown:root.scrollTop+root.clientHeight,Home:0,End:range};
+          if(!Object.prototype.hasOwnProperty.call(keys,event.key))return;
+          event.preventDefault();
+          root.scrollTop=keys[event.key];
+        });
         let renderedIdentity;
         window.jumpToSourceHeading=line=>{
           const target=document.querySelector('#body [data-source-heading="'+line+'"]');
@@ -128,6 +188,7 @@ extension NotesApp {
           const norm=value=>value.trim().normalize('NFC').toLowerCase();
           title.hidden=!note[1].trim()||Boolean(first&&first.tagName.match(/^H[1-6]$/)&&norm(first.textContent)===norm(note[1]));
           window.scrollTo(0,position);
+          scheduleNoteScroll();
           document.querySelectorAll('#body a[href^="#"]').forEach(link=>{
             link.addEventListener('click',event=>{
               event.preventDefault();

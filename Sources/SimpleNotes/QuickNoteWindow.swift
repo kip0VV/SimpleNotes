@@ -180,7 +180,7 @@ extension NotesApp {
     titleHeight.isActive = true
     editorScroll.borderType = .noBorder
     editor.textContainerInset = NSSize(width: 12, height: 12)
-    window.minSize = NSSize(width: 850, height: 500)
+    window.minSize = Self.regularWindowMinimum
     window.title = "SimpleNotes"
     window.setFrame(regularFrame, display: true)
     floatingWorkspace?.layout()

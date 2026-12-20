@@ -179,8 +179,6 @@ extension NotesApp {
     newNoteButton.role = .primary
     menuToggle.image = NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: "Боковое меню")
     menuToggle.imagePosition = .imageOnly
-    (saveNoteButton as? ModernButton)?.role = .primary
-    saveNoteButton?.title = "Сохранить"
-    saveNoteButton?.toolTip = "Сохранить заметку · ⌘↩"
+    (saveNoteButton as? ModernButton)?.role = .plain
   }
 }

@@ -463,14 +463,25 @@ extension FloatingWorkspace {
           do {
             try store.save(value, id: id)
             self.unsavedCanvasDocuments[store.root]?[id] = nil
+            self.canvasBoard?.showSaveStatus(self.app.dirty ? "Изменено · не сохранено" : "")
           } catch {
             self.unsavedCanvasDocuments[store.root, default: [:]][id] = value
+            self.canvasBoard?.showSaveStatus("Изменено · не сохранено")
             self.app.showError("Полотно не сохранилось на диск. Не закрывай приложение, пока не устранишь ошибку: " + error.localizedDescription)
           }
         }, onViewport: { [weak self] state in
           guard let self else { return }
           self.app.defaults.set(try? JSONEncoder().encode(state), forKey: self.canvasPreference(id, "viewport"))
         }, importImage: store.importImage, loadImage: store.loadImage)
+      board.onUnchangedDraftFinished = { [weak self, weak board] in
+        guard let self, let board else { return }
+        if board.saveStatusText == "Изменено · не сохранено",
+           !self.app.dirty, self.unsavedCanvasDocuments[store.root]?[id] == nil {
+          board.showSaveStatus("")
+        }
+      }
+      board.onSaveNote = { [weak self] in self?.app.saveNote() }
+      board.onReturnToNote = { [weak self] in self?.showRegularNote() }
       board.onBlankDoubleClick = { [weak self] in self?.maximize("editor") }
       board.translatesAutoresizingMaskIntoConstraints = false
       let body = main.body
