@@ -50,12 +50,10 @@ final class FreeCanvasView: NSView {
                                 onChange: onChange, onViewport: onViewport,
                                 importImage: importImage, loadImage: loadImage)
     super.init(frame: .zero)
-    let dock = NSScrollView()
+    let dock = OverlayThumbScrollView()
     dock.drawsBackground = false
-    dock.hasVerticalScroller = true
+    dock.contentView.drawsBackground = false
     dock.hasHorizontalScroller = false
-    dock.autohidesScrollers = true
-    dock.scrollerStyle = .overlay
     dock.verticalScrollElasticity = .none
 
     tools.orientation = .vertical
@@ -104,6 +102,7 @@ final class FreeCanvasView: NSView {
     column.alignment = .centerX
     column.spacing = 6
     dock.documentView = column
+    dock.installOverlayThumb()
     dockColumn = column
     dockScroll = dock
 

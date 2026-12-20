@@ -133,6 +133,12 @@ do {
                && workspace.main.frame.width >= 560
                && !workspace.canvasDragHandle.isHidden,
                "The actual smaller window keeps the canvas inside its bounds")
+  let compactDock = board.subviews.compactMap { $0 as? OverlayThumbScrollView }.first!
+  precondition(!compactDock.hasVerticalScroller,
+               "The tool panel must not show the wide native scroller")
+  precondition(!compactDock.overlayThumb.isHidden &&
+               compactDock.overlayThumb.thumbRect.width == 2.5,
+               "A short window exposes the same thin accent thumb for the tool panel")
   notes.window.setFrame(regularWindow, display: false)
   notes.window.contentView!.layoutSubtreeIfNeeded()
   precondition(workspace.main.body.subviews.allSatisfy { !String(describing: type(of: $0)).contains("NoteTabs") })
