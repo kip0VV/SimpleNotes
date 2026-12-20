@@ -206,6 +206,15 @@ enum FreeCanvasAppearance {
   }
 }
 
+enum FreeCanvasShortcutMode: String, CaseIterable {
+  case toggle, hold
+  static let key = "freeCanvas.shortcutMode"
+
+  static func current(_ defaults: UserDefaults) -> Self {
+    defaults.string(forKey: key).flatMap(Self.init(rawValue:)) ?? .toggle
+  }
+}
+
 enum FreeCanvasShortcut: String, CaseIterable {
   case select, pen, text, eraser, lasso, hand, shape, lock
   var key: String { "freeCanvas.shortcut." + rawValue }

@@ -40,6 +40,17 @@ final class PreviewStatusView: NSView {
 }
 
 extension NotesApp {
+  func preparePreviewForNoteSwitch() {
+    previewRenderWork?.cancel()
+    previewRenderWork = nil
+    previewRenderGeneration += 1
+    lastPreviewPayload = nil
+    previewRevision = UUID().uuidString
+    pendingPreviewHeading = nil
+    if mode.selectedSegment == 1 { showPreviewLoading(immediately: true) }
+    else { finishPreviewLoading() }
+  }
+
   func preparePreviewStatus() {
     if previewStatus.superview == nil {
       previewStatus.translatesAutoresizingMaskIntoConstraints = false

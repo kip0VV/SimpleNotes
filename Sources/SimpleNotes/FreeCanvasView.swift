@@ -770,6 +770,13 @@ private final class CanvasWidthPreview: NSView {
 
 private enum CanvasLockSelection { case empty, unlocked, locked, mixed }
 
+// AppKit coalesces native text edits in groups opened by the event loop.
+// Canvas object undo uses manual groups, so an inline editor must not inherit it.
+private final class FreeCanvasTextEditor: NSTextView {
+  private let textHistory = UndoManager()
+  override var undoManager: UndoManager? { textHistory }
+}
+
 private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
   private enum Gesture {
     case ink
@@ -903,14 +910,20 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
   }
 
   func pick(_ newTool: FreeCanvasShortcut) {
+    heldTool = nil
+    pendingToolRestore = nil
     finishEditing()
+    showTool(newTool, focusCanvas: true)
+  }
+
+  private func showTool(_ newTool: FreeCanvasShortcut, focusCanvas: Bool) {
     tool = newTool
     if tool != .lock {
       selected.subtract(document.objects.lazy.filter(\.isLocked).map(\.id))
     }
     onTool?(tool)
     updateLockAction()
-    window?.makeFirstResponder(self)
+    if focusCanvas { window?.makeFirstResponder(self) }
     window?.invalidateCursorRects(for: self)
     if let window, let content = window.contentView {
       let point = window.mouseLocationOutsideOfEventStream
@@ -921,6 +934,66 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
   }
 
   private var spacePanHeld = false
+  private enum ToolInput: Equatable {
+    case key(UInt16), mouse(Int)
+  }
+  private var heldTool: (input: ToolInput, previous: FreeCanvasShortcut)?
+  private var pendingToolRestore: FreeCanvasShortcut?
+
+  private func beginToolShortcut(_ newTool: FreeCanvasShortcut, input: ToolInput) {
+    guard editing == nil, gesture == nil, !spacePanHeld else { return }
+    switch FreeCanvasShortcutMode.current(defaults) {
+    case .toggle:
+      pick(newTool)
+    case .hold:
+      guard heldTool == nil else { return }
+      heldTool = (input, tool)
+      showTool(newTool, focusCanvas: true)
+    }
+  }
+
+  @discardableResult
+  private func endToolShortcut(_ input: ToolInput? = nil) -> Bool {
+    guard let heldTool, input == nil || heldTool.input == input else { return false }
+    self.heldTool = nil
+    pendingToolRestore = heldTool.previous
+    restoreToolAfterGesture()
+    return true
+  }
+
+  private func restoreToolAfterGesture() {
+    guard gesture == nil, let previous = pendingToolRestore else { return }
+    pendingToolRestore = nil
+    // Release must not steal focus or commit text if the held tool opened an editor.
+    showTool(previous, focusCanvas: false)
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if let window {
+      NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)
+    }
+    resetHeldInputs()
+    super.viewWillMove(toWindow: newWindow)
+    if let newWindow {
+      NotificationCenter.default.addObserver(self, selector: #selector(canvasWindowResignedKey(_:)),
+        name: NSWindow.didResignKeyNotification, object: newWindow)
+    }
+  }
+
+  @objc private func canvasWindowResignedKey(_ notification: Notification) {
+    resetHeldInputs()
+  }
+
+  private func resetHeldInputs() {
+    setSpacePan(false)
+    // Focus can leave before mouseUp arrives; never leave a temporary tool stuck.
+    endToolShortcut()
+    if let previous = pendingToolRestore {
+      pendingToolRestore = nil
+      showTool(previous, focusCanvas: false)
+    }
+  }
+
   private var boardTracking: NSTrackingArea?
 
   override func updateTrackingAreas() {
@@ -1071,12 +1144,16 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
       let shortcuts = FreeCanvasShortcut.allCases
       let match = shortcuts.first { !typed.isEmpty && $0.binding(defaults) == typed }
         ?? shortcuts.first { !key.isEmpty && $0.binding(defaults) == key }
-      if let match { pick(match); return }
+      if let match {
+        if !event.isARepeat { beginToolShortcut(match, input: .key(event.keyCode)) }
+        return
+      }
     }
     super.keyDown(with: event)
   }
 
   override func keyUp(with event: NSEvent) {
+    if endToolShortcut(.key(event.keyCode)) { return }
     if event.keyCode == 49 || event.charactersIgnoringModifiers == " " {
       setSpacePan(false)
       return
@@ -1086,7 +1163,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
 
   override func resignFirstResponder() -> Bool {
     guard super.resignFirstResponder() else { return false }
-    setSpacePan(false)
+    resetHeldInputs()
     return true
   }
 
@@ -1109,7 +1186,12 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
       super.otherMouseDown(with: event)
       return
     }
-    pick(match)
+    beginToolShortcut(match, input: .mouse(event.buttonNumber))
+  }
+
+  override func otherMouseUp(with event: NSEvent) {
+    if endToolShortcut(.mouse(event.buttonNumber)) { return }
+    super.otherMouseUp(with: event)
   }
 
   override func deleteBackward(_ sender: Any?) { deleteSelection() }
@@ -1628,6 +1710,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
   }
 
   override func mouseUp(with event: NSEvent) {
+    defer { restoreToolAfterGesture() }
     if gesture != nil { mouseDragged(with: event) }
     switch gesture {
     case .ink:
@@ -1659,7 +1742,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
       for row in document.objects where !row.isLocked && intersects(row, lasso: enclosed) {
         selected.insert(row.id)
       }
-      if !selected.isEmpty { pick(.select) }
+      if !selected.isEmpty, heldTool == nil, pendingToolRestore == nil { pick(.select) }
       polygon = []
     case .pan(_, _, let deselectOnClick):
       if deselectOnClick && !draggedBlankCanvas { selected = [] }
@@ -1800,7 +1883,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
   private func edit(_ row: FreeCanvasObject) {
     selected = [row.id]
     editing = row
-    let view = NSTextView(frame: .zero)
+    let view = FreeCanvasTextEditor(frame: .zero)
     view.delegate = self
     view.isRichText = false
     view.isEditable = true

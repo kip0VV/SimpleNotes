@@ -132,6 +132,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   let shortcut = NSTextField(labelWithString: "")
   var actionLabels: [String: NSTextField] = [:]
   private var canvasShortcutLabels: [FreeCanvasShortcut: NSTextField] = [:]
+  private let canvasShortcutMode = NSPopUpButton()
   private let canvasShortcutStatus = NSTextField(wrappingLabelWithString: "")
   private let canvasBackground = NSPopUpButton()
   private let canvasBackgroundColor = NSColorWell()
@@ -398,6 +399,19 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     }
     refreshCanvasAppearance()
     section("Горячие клавиши", in: canvas)
+    canvasShortcutMode.addItems(withTitles: ["Нажать для переключения", "Удерживать для временного выбора"])
+    canvasShortcutMode.item(at: 0)?.representedObject = FreeCanvasShortcutMode.toggle.rawValue
+    canvasShortcutMode.item(at: 1)?.representedObject = FreeCanvasShortcutMode.hold.rawValue
+    canvasShortcutMode.target = self
+    canvasShortcutMode.action = #selector(changeCanvasShortcutMode(_:))
+    canvasShortcutMode.setAccessibilityLabel("Режим горячих клавиш инструментов")
+    let shortcutModeRow = NSStackView(views: [
+      NSTextField(labelWithString: "Выбор инструмента"), NSView(), canvasShortcutMode
+    ])
+    shortcutModeRow.orientation = .horizontal
+    shortcutModeRow.spacing = 8
+    canvas.addArrangedSubview(shortcutModeRow)
+    shortcutModeRow.widthAnchor.constraint(equalTo: canvas.widthAnchor).isActive = true
     let canvasHelp = NSTextField(wrappingLabelWithString:
       "Назначь букву или боковую кнопку мыши для каждого инструмента. Удерживай пробел, чтобы временно включить ладонь. При наборе текста клавиши работают как обычно.")
     canvasHelp.textColor = .secondaryLabelColor
@@ -497,7 +511,15 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     NotificationCenter.default.post(name: Notification.Name("SimpleNotesFreeCanvasAppearanceChanged"), object: nil)
   }
 
+  @objc private func changeCanvasShortcutMode(_ sender: NSPopUpButton) {
+    guard let raw = sender.selectedItem?.representedObject as? String,
+      let mode = FreeCanvasShortcutMode(rawValue: raw) else { return }
+    app.defaults.set(mode.rawValue, forKey: FreeCanvasShortcutMode.key)
+  }
+
   private func refreshCanvasShortcuts() {
+    let mode = FreeCanvasShortcutMode.current(app.defaults)
+    canvasShortcutMode.select(canvasShortcutMode.itemArray.first { ($0.representedObject as? String) == mode.rawValue })
     for action in FreeCanvasShortcut.allCases {
       canvasShortcutLabels[action]?.stringValue = FreeCanvasShortcut.bindingLabel(action.binding(app.defaults))
     }

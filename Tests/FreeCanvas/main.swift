@@ -263,8 +263,7 @@ do {
   mouse(.leftMouseDown, 125, 30)
   hover(130, 35)
   precondition(NSCursor.current === NSCursor.iBeam, "Only the live text block uses the I-beam")
-  let box = surface.subviews.compactMap { $0 as? NSTextView }.first!
-  box.string = "Подпись к схеме"
+  checkCanvasKeyboardInput(in: notes.window, on: surface)
   board.finishEditing()
   tool(.pen)
   mouse(.leftMouseDown, 40, 100)
@@ -622,5 +621,6 @@ do {
   precondition(!workspace.main.body.isHidden && !notes.previewContainer.isHidden)
   precondition(notes.currentURL == differentNote && notes.editor.string.contains("Текст без полотна"))
   print("Canvas transition: next note's reading view is covered until WebKit paints")
+  try checkLibraryTransition(notes, workspace: workspace, canvasNote: file, otherNote: differentNote)
   notes.window.orderOut(nil)
 }
