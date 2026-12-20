@@ -56,6 +56,79 @@ drag(ws.sidebar,ws.main,wait: 1.18)
 check(ws.groupedPanels.count == 2 && ws.activePanel == "sidebar","Hold to group")
 ws.selectPanel("editor");spin()
 check(!ws.main.isHidden && ws.sidebar.isHidden,"Switch tab")
+// A group sharing the editor must not shrink or cover the actual drawing area.
+let canvasMenu = NSApp.mainMenu!.item(withTitle: "Вид")!.submenu!
+let openCanvasItem = canvasMenu.item(withTitle: "Свободное полотно")!
+let openMarkdownItem = canvasMenu.item(withTitle: "Обычная заметка")!
+defaults.set("light", forKey: "freeCanvas.background")
+defaults.set("none", forKey: "freeCanvas.grid")
+check(NSApp.sendAction(openCanvasItem.action!, to: openCanvasItem.target, from: openCanvasItem),
+      "Open grouped canvas using the real View menu")
+spin()
+func findView(_ view: NSView, id: String) -> NSView? {
+  if view.identifier?.rawValue == id { return view }
+  return view.subviews.lazy.compactMap { findView($0, id: id) }.first
+}
+func canvasRail() -> NSStackView {
+  ws.host.layoutSubtreeIfNeeded()
+  return findView(ws.main, id: "canvasDockedPanelTabs") as! NSStackView
+}
+func checkCanvasRailLayout(_ label: String) {
+  let rail = canvasRail()
+  let canvas = ws.canvasBoard!
+  let dock = canvas.subviews.compactMap { $0 as? OverlayThumbScrollView }.first!
+  let zoom = findView(canvas, id: "canvasReturnToNote")!
+  let overlay = ws.main.convert(rail.bounds, from: rail)
+  check(ws.main.bodyLeading.constant == 0 && abs(canvas.frame.minX - ws.main.bounds.minX) < 1 &&
+        abs(canvas.frame.width - ws.main.bounds.width) < 1 && dock.frame.minX <= 12,
+        "\(label): grouping leaves canvas and tools at the left edge")
+  check(rail.arrangedSubviews.count == 2 && overlay.width <= 34 &&
+        ws.main.bounds.insetBy(dx: 10, dy: 10).contains(overlay) &&
+        abs(ws.main.bounds.maxX - overlay.maxX - 12) < 1 &&
+        !overlay.intersects(ws.main.convert(dock.bounds, from: dock)) &&
+        !overlay.intersects(ws.main.convert(zoom.bounds, from: zoom)) &&
+        !overlay.intersects(ws.canvasDragHandle.frame),
+        "\(label): the inset fits the upper right without blocking tools, zoom or drag handle")
+}
+checkCanvasRailLayout("Regular window")
+let lightRail = canvasRail()
+let lightFill = NSColor(cgColor: lightRail.layer!.backgroundColor!)!.usingColorSpace(.sRGB)!
+check(lightFill.redComponent > 0.85 && lightFill.greenComponent > 0.85,
+      "A white canvas gets a light tab inset even when the app appearance is dark")
+defaults.set("dark", forKey: "freeCanvas.background")
+NotificationCenter.default.post(name: FreeCanvasAppearance.notification, object: nil)
+let darkFill = NSColor(cgColor: lightRail.layer!.backgroundColor!)!.usingColorSpace(.sRGB)!
+check(darkFill.redComponent < 0.30 && darkFill.greenComponent < 0.30 && canvasRail() === lightRail,
+      "Changing the canvas background updates the inset without rebuilding the tabs")
+defaults.set("light", forKey: "freeCanvas.background")
+NotificationCenter.default.post(name: FreeCanvasAppearance.notification, object: nil)
+let frameBeforeCanvasResize = notes.window.frame
+var narrowCanvasFrame = frameBeforeCanvasResize
+narrowCanvasFrame.size = notes.window.minSize
+notes.window.setFrame(narrowCanvasFrame, display: false)
+spin()
+checkCanvasRailLayout("640 × 430 window")
+try snapshot(ws.main, "canvas-docked-tabs-light-narrow.png")
+notes.window.setFrame(frameBeforeCanvasResize, display: false)
+spin()
+(canvasRail().arrangedSubviews.first { $0.identifier?.rawValue == "sidebar" } as! NSButton).performClick(nil)
+spin()
+check(ws.activePanel == "sidebar" && ws.main.isHidden && ws.sidebar.bodyLeading.constant == 40,
+      "Clicking the library tab still switches to the familiar library strip")
+let sidebarTabs = ws.sidebar.subviews.compactMap { $0 as? NSStackView }.flatMap(\.arrangedSubviews)
+(sidebarTabs.first { $0.identifier?.rawValue == "editor" } as! NSButton).performClick(nil)
+spin()
+check(ws.activePanel == "editor" && !ws.main.isHidden &&
+      notes.window.firstResponder === ws.canvasBoard?.subviews.first,
+      "The note tab restores the canvas and its keyboard focus")
+checkCanvasRailLayout("Returning from library")
+check(NSApp.sendAction(openMarkdownItem.action!, to: openMarkdownItem.target, from: openMarkdownItem),
+      "Return to grouped Markdown via the View menu")
+spin()
+check(ws.canvasBoard == nil && ws.main.bodyLeading.constant == 40 &&
+      findView(ws.main, id: "canvasDockedPanelTabs") == nil,
+      "Markdown restores its left tab gutter, not the canvas overlay")
+
 ws.setVisible("info",true);spin()
 drag(ws.toolsPanel,ws.main,wait: 1.18)
 check(ws.groupedPanels.count == 3 && ws.activePanel == "tools","Third tab")

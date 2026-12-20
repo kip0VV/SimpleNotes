@@ -438,13 +438,18 @@ private struct NamedWorkspaceLayout: Codable {
 final class PanelTabButton: NSButton {
   static let side: CGFloat = 28
   var isCurrentTab = false { didSet { needsDisplay = true } }
+  var canvasSelectionFill: NSColor? { didSet { needsDisplay = true } }
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    if canvasSelectionFill != nil { addCursorRect(bounds, cursor: .arrow) }
+  }
   var selectionRect: NSRect {
     let edge = min(Self.side, bounds.width, bounds.height)
     return NSRect(x: bounds.midX - edge / 2, y: bounds.midY - edge / 2, width: edge, height: edge)
   }
   override func draw(_ dirtyRect: NSRect) {
     if isCurrentTab {
-      ModernPalette.selection.setFill()
+      (canvasSelectionFill ?? ModernPalette.selection).setFill()
       NSBezierPath(roundedRect: selectionRect, xRadius: 8, yRadius: 8).fill()
     }
     super.draw(dirtyRect)
@@ -490,6 +495,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   private var joinedDuringDrag = false
   private var hint: PanelDropHint?
   private let rail = NSStackView()
+  private var railOnCanvas = false
   private var boardOutForWidget = false
   private var railConstraints: [NSLayoutConstraint] = []
   private var panels: [(String, WorkspacePanelView)] {
@@ -737,18 +743,29 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     rebuildRail()
     layout(); saveLayout()
   }
+  private var shouldOverlayRailOnCanvas: Bool {
+    group?.active == "editor" && canvasBoard != nil && !app.quickMode
+  }
   private func rebuildRail() {
     NSLayoutConstraint.deactivate(railConstraints); railConstraints.removeAll()
     rail.removeFromSuperview()
     rail.arrangedSubviews.forEach { rail.removeArrangedSubview($0); $0.removeFromSuperview() }
     for (_, view) in panels { view.bodyLeading.constant = 0 }
+    railOnCanvas = shouldOverlayRailOnCanvas
     guard let group, !app.quickMode else { return }
     let active = panel(group.active)
-    active.bodyLeading.constant = 40
-    rail.orientation = .vertical; rail.spacing = 5
+    // A grouped Markdown panel reserves its tab gutter. Canvas tools and content
+    // use the full panel, so docked tabs are a separate right-edge overlay there.
+    active.bodyLeading.constant = railOnCanvas ? 0 : 40
+    rail.orientation = .vertical
+    rail.spacing = railOnCanvas ? 2 : 5
+    rail.identifier = railOnCanvas ? NSUserInterfaceItemIdentifier("canvasDockedPanelTabs") : nil
     rail.translatesAutoresizingMaskIntoConstraints = false
-    rail.edgeInsets = NSEdgeInsets(top: 4, left: 3, bottom: 4, right: 3)
-    rail.wantsLayer = true; rail.layer?.cornerRadius = 13
+    rail.edgeInsets = railOnCanvas ? NSEdgeInsets(top: 2, left: 2, bottom: 2, right: 2)
+                                   : NSEdgeInsets(top: 4, left: 3, bottom: 4, right: 3)
+    rail.wantsLayer = true
+    rail.layer?.cornerRadius = railOnCanvas ? 9 : 13
+    rail.layer?.borderWidth = railOnCanvas ? 0.5 : 0
     rail.layer?.backgroundColor = ModernPalette.sidebar.cgColor
     for id in group.members {
       let (title, symbol) = descriptor(id)
@@ -772,9 +789,31 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
         tab.heightAnchor.constraint(equalToConstant: PanelTabButton.side)])
     }
     active.addSubview(rail)
-    railConstraints = [rail.leadingAnchor.constraint(equalTo: active.leadingAnchor, constant: 4),
-                       rail.topAnchor.constraint(equalTo: active.topAnchor, constant: 46)]
+    if railOnCanvas {
+      railConstraints = [rail.trailingAnchor.constraint(equalTo: active.trailingAnchor, constant: -12),
+                         rail.topAnchor.constraint(equalTo: active.topAnchor, constant: 16)]
+      refreshCanvasRailStyle()
+    } else {
+      railConstraints = [rail.leadingAnchor.constraint(equalTo: active.leadingAnchor, constant: 4),
+                         rail.topAnchor.constraint(equalTo: active.topAnchor, constant: 46)]
+    }
     NSLayoutConstraint.activate(railConstraints)
+  }
+
+  @objc private func refreshCanvasRailStyle() {
+    guard railOnCanvas, let canvasBoard else { return }
+    canvasBoard.effectiveAppearance.performAsCurrentDrawingAppearance {
+      let background = FreeCanvasAppearance.background(app.defaults)
+      let foreground = FreeCanvasAppearance.foreground(app.defaults)
+      let selection = background.blended(withFraction: 0.13, of: foreground) ?? background
+      rail.layer?.backgroundColor = (background.blended(withFraction: 0.035, of: foreground) ?? background).cgColor
+      rail.layer?.borderColor = foreground.withAlphaComponent(0.18).cgColor
+      for case let tab as PanelTabButton in rail.arrangedSubviews {
+        tab.canvasSelectionFill = selection
+        tab.contentTintColor = foreground.withAlphaComponent(tab.isCurrentTab ? 0.93 : 0.73)
+        tab.window?.invalidateCursorRects(for: tab)
+      }
+    }
   }
   @objc private func choosePanel(_ button: NSButton) {
     if let id = button.identifier?.rawValue { selectPanel(id) }
@@ -968,6 +1007,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     workspace.installToolsPanel()
     _ = workspace.windowTabs
     NotificationCenter.default.addObserver(workspace, selector: #selector(cancelPanelHover), name: NSApplication.didResignActiveNotification, object: nil)
+    NotificationCenter.default.addObserver(workspace, selector: #selector(refreshCanvasRailStyle),
+      name: FreeCanvasAppearance.notification, object: nil)
     for (id, _) in workspace.panels { workspace.configureDrag(id) }
     workspace.configureControls()
     workspace.captureCompactConstraints()
@@ -1525,6 +1566,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     canvasBoard?.isHidden = !boardVisible
     main.contentTop.constant = app.quickMode || boardVisible ? 0 : 42
     if main.showingCanvas != boardVisible { main.showingCanvas = boardVisible }
+    if railOnCanvas != shouldOverlayRailOnCanvas { rebuildRail() }
   }
 
   func layout() {
