@@ -15,10 +15,11 @@ enum SafeNoteWrite {
     }
   }
 
-  static func publish(_ content: String, to destination: URL) throws {
+  static func publish(_ content: String, to destination: URL, canvasID: UUID? = nil) throws {
     let staged = destination.deletingLastPathComponent().appendingPathComponent(".simplenotes-save-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: staged) }
     try Data(content.utf8).write(to: staged, options: .withoutOverwriting)
+    if let canvasID { try FreeCanvasStore.setID(canvasID, on: staged) }
     try moveExclusively(staged, to: destination)
   }
 
@@ -43,11 +44,12 @@ enum SafeNoteWrite {
     var result: Result<Void, Error> = .success(())
     NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { coordinated in
       result = Result {
+        let canvasID = try FreeCanvasStore.id(for: coordinated)
         let backup = try archive(coordinated, expected: expected, root: root)
         do {
           let snapshot = backup.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + "-saved-" + url.lastPathComponent)
           try Data(content.utf8).write(to: snapshot, options: .withoutOverwriting)
-          try publish(content, to: coordinated)
+          try publish(content, to: coordinated, canvasID: canvasID)
         } catch {
           if !FileManager.default.fileExists(atPath: coordinated.path) { try? moveExclusively(backup, to: coordinated) }
           throw error

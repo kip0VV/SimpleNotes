@@ -123,7 +123,7 @@ func runFeatureChecks(notes: NotesApp, fixture: URL) throws {
 
   // All noninteractive formatting actions, including empty selection and Unicode offsets.
   let cases: [(Int, String, String)] = [
-    (1, "слово", "**слово**"), (2, "слово", "*слово*"),
+    (1, "слово", "**слово**"), (2, "слово", "_слово_"),
     (101, "раз\nдва\n", "# раз\n# два\n"),
     (102, "раз", "## раз"), (103, "раз", "### раз"),
     (3, "раз\nдва", "- раз\n- два"), (4, "раз\nдва", "1. раз\n2. два"),
@@ -229,13 +229,14 @@ func runFeatureChecks(notes: NotesApp, fixture: URL) throws {
          "Delete cleans descendant order")
 
   // Every published action has a menu entry and settings row, and modifier encodings agree.
-  let originalActions: Set<String> = ["new", "normalWindow", "save", "topic", "search", "noteFind", "noteFindNext", "noteFindPrevious", "sidebar", "preview", "readingFocus", "editor", "recent", "folder", "dateBoard", "noteToDateBoard", "notesLibrary", "library", "zoomIn", "zoomOut", "zoomReset", "bold", "italic", "heading1", "heading2", "heading3", "bullets", "numbers", "tasks", "quote", "code", "link", "actions", "rename", "duplicate", "trash", "reminder", "cancelReminder", "notifications", "dates", "autoHide", "theme"]
+  let activeActions: Set<String> = ["new", "normalWindow", "save", "topic", "search", "noteFind", "noteFindNext", "noteFindPrevious", "sidebar", "preview", "readingFocus", "editor", "recent", "folder", "dateBoard", "noteToDateBoard", "library", "zoomIn", "zoomOut", "zoomReset", "bold", "italic", "heading1", "heading2", "heading3", "bullets", "numbers", "tasks", "quote", "code", "link", "actions", "rename", "duplicate", "trash", "reminder", "cancelReminder", "notifications", "dates", "autoHide", "theme"]
   expect(notes.shortcutMenuItems["refresh"] == nil, "Manual refresh has no keyboard shortcut")
-  expect(originalActions.isSubset(of: Set(notes.noteActions.map(\.id))) && notes.shortcutMenuItems.count == notes.noteActions.count, "All original actions remain registered with the new workspace")
+  expect(activeActions.isSubset(of: Set(notes.noteActions.map(\.id))) && notes.shortcutMenuItems.count == notes.noteActions.count, "All active actions remain registered with the workspace")
+  expect(notes.shortcutMenuItems["notesLibrary"] == nil, "The removed Library window is not a shortcut target")
   expect(notes.shortcutMenuItems["readingFocus"] != nil, "Reading focus action registered in menu")
   let settings = NotesSettingsController(app: notes)
   settings.refresh()
-  expect(settings.actionLabels.count == notes.noteActions.count && originalActions.isSubset(of: Set(settings.actionLabels.keys)), "All original and new actions configurable")
+  expect(settings.actionLabels.count == notes.noteActions.count && activeActions.isSubset(of: Set(settings.actionLabels.keys)), "All active actions configurable")
   expect(settings.actionLabels["readingFocus"] != nil, "Reading focus shortcut configurable")
   settings.theme.selectItem(at: 2)
   settings.changeTheme()

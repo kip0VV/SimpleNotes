@@ -183,7 +183,16 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  var currentURL: URL? { didSet { configureExternalNoteWatchers(); refreshCalendarControls() } }
+  var currentURL: URL? {
+    didSet {
+      configureExternalNoteWatchers(); refreshCalendarControls()
+      guard currentURL != oldValue else { return }
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        self.floatingWorkspace?.showSavedCanvasMode(for: self.currentURL)
+      }
+    }
+  }
   var loadedContent: String?
   var externalUpdatesEnabled = false
   var externalFileWatch: DispatchSourceFileSystemObject?
@@ -477,6 +486,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     startupComplete = true
     publishDateWidgets()
     floatingWorkspace = FloatingWorkspace.install(app: self)
+    floatingWorkspace?.showSavedCanvasMode(for: currentURL)
     floatingWorkspace?.layout()
     refreshCalendarControls()
     if let link = pendingCalendarNoteURL {
@@ -604,7 +614,6 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       self.savedSidebarWidth = width
       self.sidebarWidth.constant = width
       self.mainTrailing.constant = -width
-      self.outline.tableColumns.first?.width = max(80, width - 38)
       self.defaults.set(Double(width), forKey: "sidebarWidth")
       outer.layoutSubtreeIfNeeded()
     }
@@ -694,7 +703,6 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     sideHandle.isHidden = !visible
     let width = min(savedSidebarWidth, max(210, window.contentView!.bounds.width - 520))
     sidebarWidth.constant = width
-    outline.tableColumns.first?.width = max(80, width - 38)
     menuToggle.title = ""
     menuToggle.imagePosition = .imageOnly
     menuToggle.setAccessibilityLabel(visible ? "Скрыть меню" : "Показать меню")
@@ -871,12 +879,16 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     scheduleMarkdownRender()
   }
   func windowShouldClose(_ sender: NSWindow) -> Bool {
+    floatingWorkspace?.canvasBoard?.finishEditing()
+    guard floatingWorkspace?.flushPendingCanvases() != false else { return false }
     guard !saveInProgress else { return false }
     if quickMode { flushQuickSave() }
     persistDraft()
     return true
   }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    floatingWorkspace?.canvasBoard?.finishEditing()
+    guard floatingWorkspace?.flushPendingCanvases() != false else { return .terminateCancel }
     guard saveInProgress else { return .terminateNow }
     persistDraft()
     terminationWaitingForSave = true
@@ -955,6 +967,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   @objc func saveNote() { _ = saveCurrent(asynchronously: true) }
   @discardableResult func saveCurrent(preservingExistingFile: Bool = false, asynchronously: Bool = false) -> Bool {
     guard !saveInProgress else { status.stringValue = "Дождись завершения сохранения…"; return false }
+    floatingWorkspace?.canvasBoard?.finishEditing()
     let body = editor.string
     let previousTitle = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     var title = previousTitle
@@ -997,6 +1010,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
           throw SafeNoteWrite.conflict(oldURL)
         }
       }
+      let canvasID = try oldURL.flatMap { try FreeCanvasStore.id(for: $0) }
       let folder = existingURL?.deletingLastPathComponent() ?? directory.appendingPathComponent(topic)
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
       let fileExtension = oldURL?.pathExtension ?? "md"
@@ -1018,7 +1032,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
             break
           }
           do {
-            try SafeNoteWrite.publish(content, to: destination)
+            try SafeNoteWrite.publish(content, to: destination, canvasID: canvasID)
             break
           } catch let error as NSError
             where (error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError) || (error.domain == NSPOSIXErrorDomain && error.code == Int(EEXIST))
@@ -1129,12 +1143,16 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     searchField.sendsWholeSearchString = false
     searchStatus.font = .systemFont(ofSize: 11)
     searchStatus.textColor = .secondaryLabelColor
-    let scroll = NSScrollView()
-    scroll.hasVerticalScroller = true
+    let scroll = SidebarNotesScrollView()
+    scroll.drawsBackground = false
+    scroll.contentView.drawsBackground = false
+    scroll.hasHorizontalScroller = false
+    scroll.hasVerticalScroller = false
     let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("notes"))
     column.width = 250
     column.minWidth = 80
     column.resizingMask = .autoresizingMask
+    outline.autoresizingMask.insert(.width)
     outline.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
     outline.addTableColumn(column)
     outline.outlineTableColumn = column
@@ -1155,6 +1173,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     outline.toolTip =
       "Потяни между строками для перестановки. Option + перетаскивание — перенос в папку. Правая кнопка или два пальца — действия и флаг «Не группировать»."
     scroll.documentView = outline
+    scroll.installOverlayThumb()
     for item in [label, boardShortcut, newButton, groupingButton, groupingStatus, searchField, searchStatus, scroll, reminders, refresh, settingsButton] {
       item.translatesAutoresizingMaskIntoConstraints = false
       sidebar.addSubview(item)
@@ -1653,7 +1672,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       count.translatesAutoresizingMaskIntoConstraints = false
       cell.addSubview(count)
       NSLayoutConstraint.activate([
-        count.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -6),
+        count.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -18),
         count.centerYAnchor.constraint(equalTo: field.centerYAnchor),
         count.widthAnchor.constraint(greaterThanOrEqualToConstant: 20),
         field.trailingAnchor.constraint(equalTo: count.leadingAnchor, constant: -8),
@@ -1663,7 +1682,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       star.translatesAutoresizingMaskIntoConstraints = false
       cell.addSubview(star)
       NSLayoutConstraint.activate([
-        star.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
+        star.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16),
         star.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         star.widthAnchor.constraint(equalToConstant: 24),
         field.trailingAnchor.constraint(equalTo: star.leadingAnchor, constant: -4),
@@ -1710,7 +1729,6 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     rebuildRecentMenu()
   }
   func recordRecent(_ url: URL) {
-    floatingWorkspace?.noteTabs?.record(url)
     let key = relativePath(url)
     var history = defaults.stringArray(forKey: "recentNotes") ?? []
     history.removeAll { $0 == key }
@@ -2052,7 +2070,10 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       try FileManager.default.moveItem(at: source, to: target)
     }
     do {
-      if let content = renamedContent { try Data(content.utf8).write(to: target, options: .atomic) }
+      if let content = renamedContent, content != (try String(contentsOf: target, encoding: .utf8)) {
+        let baseline = try String(contentsOf: target, encoding: .utf8)
+        try SafeNoteWrite.replace(target, expected: baseline, content: content, root: root)
+      }
     } catch {
       try FileManager.default.moveItem(at: target, to: source)
       throw error
@@ -2109,6 +2130,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         let title = target.deletingPathExtension().lastPathComponent
         try Data(contentWithTitle(title, content: content).utf8).write(to: target, options: .atomic)
       }
+      try FreeCanvasStore(root: root).cloneTree(from: source, to: target)
     } catch {
       try? FileManager.default.removeItem(at: target)
       throw error
@@ -2154,7 +2176,6 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     guard !confirm || alert.runModal() == .alertFirstButtonReturn else { return false }
     do {
       try FileManager.default.trashItem(at: source, resultingItemURL: nil)
-      floatingWorkspace?.noteTabs?.removeDeletedEntries(in: source)
       removeEntryPreferences(source)
       if let opened = currentURL, opened == source || opened.path.hasPrefix(source.path + "/") {
         dirty = false
@@ -2201,6 +2222,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     applySearch()
   }
   func canLeaveNote() -> Bool {
+    floatingWorkspace?.canvasBoard?.finishEditing()
     guard !saveInProgress else { status.stringValue = "Дождись завершения сохранения…"; return false }
     guard dirty else { return true }
     let alert = NSAlert()

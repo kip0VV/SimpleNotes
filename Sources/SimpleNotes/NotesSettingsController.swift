@@ -85,6 +85,21 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   let favoriteNotesFirst = NSButton(checkboxWithTitle: "Показывать избранные заметки сверху", target: nil, action: nil)
   let shortcut = NSTextField(labelWithString: "")
   var actionLabels: [String: NSTextField] = [:]
+  private var canvasShortcutLabels: [FreeCanvasShortcut: NSTextField] = [:]
+  private let canvasShortcutStatus = NSTextField(wrappingLabelWithString: "")
+  private let canvasBackground = NSPopUpButton()
+  private let canvasBackgroundColor = NSColorWell()
+  private let canvasGrid = NSPopUpButton()
+  private let canvasBackgroundValues = ["theme", "light", "dark", "custom"]
+  private let canvasGridOptions = [
+    (value: "none", title: "Без узора"),
+    (value: "sparse", title: "Точки: редко"),
+    (value: "regular", title: "Точки: обычно"),
+    (value: "dense", title: "Точки: часто"),
+    (value: "squareSparse", title: "Клетка: крупная"),
+    (value: "squareRegular", title: "Клетка: обычная"),
+    (value: "squareDense", title: "Клетка: мелкая")
+  ]
   let folder = NSTextField(wrappingLabelWithString: "")
 
   init(app: NotesApp) {
@@ -153,8 +168,10 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       section.tag = tabs.numberOfTabViewItems
       section.role = .plain
       section.alignment = .left
-      let symbols = ["gearshape", "calendar", "doc", "keyboard", "macwindow"]
-      section.image = NSImage(systemSymbolName: symbols[section.tag], accessibilityDescription: nil)
+      let symbols = ["Общие": "gearshape", "Интеграции": "calendar", "Экспорт PDF": "doc",
+                     "Горячие клавиши": "keyboard", "Панели": "macwindow",
+                     "Свободное полотно": "scribble.variable"]
+      section.image = NSImage(systemSymbolName: symbols[title] ?? "gearshape", accessibilityDescription: nil)
       section.imagePosition = .imageLeading
       navigation.addArrangedSubview(section)
       section.widthAnchor.constraint(equalTo: navigation.widthAnchor).isActive = true
@@ -305,6 +322,62 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       panels.addArrangedSubview(controls)
       controls.widthAnchor.constraint(equalTo: panels.widthAnchor).isActive = true
     }
+    let canvas = tab("Свободное полотно")
+    section("Оформление", in: canvas)
+    canvasBackground.addItems(withTitles: ["Как в приложении", "Светлый", "Тёмный", "Свой цвет"])
+    for option in canvasGridOptions {
+      if option.value == "sparse" || option.value == "squareSparse" {
+        canvasGrid.menu?.addItem(.separator())
+      }
+      canvasGrid.addItem(withTitle: option.title)
+      canvasGrid.lastItem?.representedObject = option.value
+    }
+    canvasBackground.setAccessibilityLabel("Фон полотна")
+    canvasBackgroundColor.setAccessibilityLabel("Свой цвет фона полотна")
+    canvasBackgroundColor.toolTip = "Цвет используется, если выбран «Свой цвет»"
+    canvasGrid.setAccessibilityLabel("Узор полотна")
+    for control in [canvasBackground as NSControl, canvasBackgroundColor, canvasGrid] {
+      control.target = self
+      control.action = #selector(changeCanvasAppearance(_:))
+    }
+    for controls in [
+      [NSTextField(labelWithString: "Фон"), NSView(), canvasBackground, canvasBackgroundColor] as [NSView],
+      [NSTextField(labelWithString: "Узор"), NSView(), canvasGrid]
+    ] {
+      let row = NSStackView(views: controls)
+      row.spacing = 12
+      row.alignment = .centerY
+      canvas.addArrangedSubview(row)
+      row.widthAnchor.constraint(equalTo: canvas.widthAnchor).isActive = true
+    }
+    refreshCanvasAppearance()
+    section("Горячие клавиши", in: canvas)
+    let canvasHelp = NSTextField(wrappingLabelWithString:
+      "Назначь по одной букве каждому инструменту. Удерживай пробел, чтобы временно включить ладонь. При наборе текста клавиши работают как обычно.")
+    canvasHelp.textColor = .secondaryLabelColor
+    canvas.addArrangedSubview(canvasHelp)
+    canvasHelp.widthAnchor.constraint(equalTo: canvas.widthAnchor).isActive = true
+    for action in FreeCanvasShortcut.allCases {
+      let title = NSTextField(labelWithString: action.title)
+      let label = NSTextField(labelWithString: "")
+      label.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+      label.textColor = .secondaryLabelColor
+      label.alignment = .right
+      label.widthAnchor.constraint(equalToConstant: 110).isActive = true
+      canvasShortcutLabels[action] = label
+      let edit = button("Изменить…", #selector(editCanvasShortcut(_:)))
+      edit.identifier = NSUserInterfaceItemIdentifier(action.rawValue)
+      edit.setAccessibilityLabel("Изменить сочетание: " + action.title)
+      let row = NSStackView(views: [title, NSView(), label, edit])
+      row.spacing = 12
+      canvas.addArrangedSubview(row)
+      row.widthAnchor.constraint(equalTo: canvas.widthAnchor).isActive = true
+    }
+    canvas.addArrangedSubview(button("Вернуть стандартные клавиши полотна", #selector(resetCanvasShortcuts)))
+    canvasShortcutStatus.textColor = .secondaryLabelColor
+    canvas.addArrangedSubview(canvasShortcutStatus)
+    canvasShortcutStatus.widthAnchor.constraint(equalTo: canvas.widthAnchor).isActive = true
+    refreshCanvasShortcuts()
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -344,6 +417,89 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     for action in app.noteActions {
       actionLabels[action.id]?.stringValue = app.bindingLabel(action)
     }
+    refreshCanvasShortcuts()
+    refreshCanvasAppearance()
+  }
+
+  private func refreshCanvasAppearance() {
+    let background = app.defaults.string(forKey: "freeCanvas.background") ?? "theme"
+    let grid = app.defaults.string(forKey: "freeCanvas.grid") ?? "regular"
+    canvasBackground.selectItem(at: canvasBackgroundValues.firstIndex(of: background) ?? 0)
+    let selectedGrid = canvasGrid.itemArray.first { ($0.representedObject as? String) == grid }
+      ?? canvasGrid.itemArray.first { ($0.representedObject as? String) == "regular" }
+    canvasGrid.select(selectedGrid)
+    canvasBackgroundColor.isEnabled = background == "custom"
+    let hex = app.defaults.string(forKey: "freeCanvas.backgroundHex") ?? "#242428"
+    let rgb = UInt32(hex.dropFirst(hex.hasPrefix("#") ? 1 : 0), radix: 16) ?? 0x242428
+    canvasBackgroundColor.color = NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255,
+      green: CGFloat((rgb >> 8) & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1)
+  }
+
+  @objc private func changeCanvasAppearance(_ sender: NSControl) {
+    if sender === canvasBackground, canvasBackgroundValues.indices.contains(canvasBackground.indexOfSelectedItem) {
+      let value = canvasBackgroundValues[canvasBackground.indexOfSelectedItem]
+      app.defaults.set(value, forKey: "freeCanvas.background")
+      canvasBackgroundColor.isEnabled = value == "custom"
+    } else if sender === canvasGrid, let value = canvasGrid.selectedItem?.representedObject as? String {
+      app.defaults.set(value, forKey: "freeCanvas.grid")
+    } else if sender === canvasBackgroundColor, let color = canvasBackgroundColor.color.usingColorSpace(.sRGB) {
+      let channel: (CGFloat) -> Int = { Int((min(1, max(0, $0)) * 255).rounded()) }
+      app.defaults.set(String(format: "#%02X%02X%02X",
+        channel(color.redComponent), channel(color.greenComponent), channel(color.blueComponent)),
+        forKey: "freeCanvas.backgroundHex")
+    } else { return }
+    NotificationCenter.default.post(name: Notification.Name("SimpleNotesFreeCanvasAppearanceChanged"), object: nil)
+  }
+
+  private func refreshCanvasShortcuts() {
+    for action in FreeCanvasShortcut.allCases {
+      let binding = action.binding(app.defaults)
+      canvasShortcutLabels[action]?.stringValue = binding.isEmpty ? "Отключена" : binding.uppercased()
+    }
+  }
+
+  @objc private func editCanvasShortcut(_ sender: NSButton) {
+    guard let rawValue = sender.identifier?.rawValue,
+      let action = FreeCanvasShortcut(rawValue: rawValue)
+    else { return }
+    let field = NSTextField(string: action.binding(app.defaults).uppercased())
+    field.frame = NSRect(x: 0, y: 0, width: 220, height: 24)
+    field.placeholderString = "Одна буква"
+    field.setAccessibilityLabel("Клавиша для инструмента «" + action.title + "»")
+    let alert = NSAlert()
+    alert.messageText = "Клавиша для инструмента «" + action.title + "»"
+    alert.informativeText = "Введи одну букву или отключи эту клавишу."
+    alert.accessoryView = field
+    alert.addButton(withTitle: "Назначить")
+    alert.addButton(withTitle: "Отключить")
+    alert.addButton(withTitle: "Отмена")
+    alert.window.initialFirstResponder = field
+    switch alert.runModal() {
+    case .alertFirstButtonReturn:
+      let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      guard value.count == 1, value.first?.isLetter == true else {
+        canvasShortcutStatus.stringValue = "Допустима только одна буква. Клавиша не изменена."
+        return
+      }
+      if let other = FreeCanvasShortcut.allCases.first(where: { $0 != action && $0.binding(app.defaults) == value }) {
+        canvasShortcutStatus.stringValue = "Клавиша " + value.uppercased() + " уже назначена: «" + other.title + "»."
+        return
+      }
+      app.defaults.set(value, forKey: action.key)
+      canvasShortcutStatus.stringValue = "Клавиша назначена: «" + action.title + "»."
+    case .alertSecondButtonReturn:
+      app.defaults.set("", forKey: action.key)
+      canvasShortcutStatus.stringValue = "Клавиша отключена: «" + action.title + "»."
+    default:
+      return
+    }
+    refreshCanvasShortcuts()
+  }
+
+  @objc private func resetCanvasShortcuts() {
+    for action in FreeCanvasShortcut.allCases { app.defaults.removeObject(forKey: action.key) }
+    refreshCanvasShortcuts()
+    canvasShortcutStatus.stringValue = "Стандартные клавиши полотна восстановлены."
   }
 
   func windowDidBecomeKey(_ notification: Notification) { app.refreshCalendarControls() }

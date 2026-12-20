@@ -1,0 +1,1827 @@
+import Cocoa
+import UniformTypeIdentifiers
+
+/// Toolbar and the live board. Nothing in this layer writes to disk.
+final class FreeCanvasView: NSView {
+  private let surface: FreeCanvasSurface
+  private let boardDefaults: UserDefaults
+  private weak var dockScroll: NSScrollView?
+  private weak var dockColumn: NSStackView?
+  private var dockHasLayout = false
+  private var darkTools = false
+  private let dockShellWidth: CGFloat = 56
+  private let dockPanelInset: CGFloat = 4
+  private let tools = NSStackView()
+  private var buttons: [FreeCanvasShortcut: NSButton] = [:]
+  private weak var moreButton: CanvasToolButton?
+  private var modePopover: NSPopover?
+  private weak var modePopoverAnchor: NSView?
+  private var currentQuickTool: FreeCanvasShortcut = .select
+  private weak var paletteControl: NSButton?
+  private let zoomLabel = NSButton(title: "100%", target: nil, action: nil)
+  private let lockAction = CanvasToolButton(frame: .zero)
+  private weak var widthPreview: CanvasWidthPreview?
+  private weak var lockPane: NSView?
+  private var shapePopover: NSPopover?
+  private var palette: NSPopover?
+  private let suggestedInks: [NSColor] = [
+    .labelColor, .systemPurple, .systemBlue, .systemTeal,
+    .systemGreen, .systemOrange, .systemRed, .systemPink,
+  ]
+
+  init(document: FreeCanvasDocument, viewport: FreeCanvasViewport, defaults: UserDefaults,
+       onChange: @escaping (FreeCanvasDocument) -> Void,
+       onViewport: @escaping (FreeCanvasViewport) -> Void,
+       importImage: @escaping (Data) throws -> (id: UUID, size: CGSize) = { _ in
+         throw CocoaError(.featureUnsupported)
+       }, loadImage: @escaping (UUID) -> NSImage? = { _ in nil }) {
+    boardDefaults = defaults
+    surface = FreeCanvasSurface(document: document, viewport: viewport, defaults: defaults,
+                                onChange: onChange, onViewport: onViewport,
+                                importImage: importImage, loadImage: loadImage)
+    super.init(frame: .zero)
+    let dock = NSScrollView()
+    dock.drawsBackground = false
+    dock.hasVerticalScroller = true
+    dock.hasHorizontalScroller = false
+    dock.autohidesScrollers = true
+    dock.scrollerStyle = .overlay
+    dock.verticalScrollElasticity = .none
+
+    tools.orientation = .vertical
+    tools.spacing = 1
+    tools.alignment = .centerX
+    let toolsInfo: [(FreeCanvasShortcut, String, String)] = [
+      (.select, "cursorarrow", "Выделение"), (.lasso, "lasso", "Лассо"),
+      (.pen, "pencil.tip", "Перо"), (.eraser, "eraser", "Точечный ластик"),
+      (.text, "textformat", "Текст"), (.shape, "square.on.circle", "Фигуры"),
+    ]
+    for (tool, icon, title) in toolsInfo {
+      let button = iconButton(icon, title, #selector(pickTool(_:)), width: 38, height: 34, glyphSize: 16)
+      button.identifier = NSUserInterfaceItemIdentifier(tool.rawValue)
+      buttons[tool] = button
+      tools.addArrangedSubview(button)
+    }
+    let more = iconButton("ellipsis", "Ещё инструменты", #selector(showMoreTools(_:)), width: 38, height: 34, glyphSize: 16)
+    more.identifier = NSUserInterfaceItemIdentifier("canvasMoreTools")
+    moreButton = more as? CanvasToolButton
+    tools.addArrangedSubview(more)
+    let line = CanvasToolDivider(frame: .zero)
+    line.widthAnchor.constraint(equalToConstant: 17).isActive = true
+    line.heightAnchor.constraint(equalToConstant: 1).isActive = true
+    tools.addArrangedSubview(line)
+    let ink = NSButton(image: swatchImage(surface.ink, chevron: false), target: self, action: #selector(showPalette(_:)))
+    ink.identifier = NSUserInterfaceItemIdentifier("canvasPenOptions")
+    ink.isBordered = false
+    ink.imagePosition = .imageOnly
+    ink.toolTip = "Цвет и толщина пера"
+    ink.setAccessibilityLabel("Цвет и толщина пера")
+    ink.widthAnchor.constraint(equalToConstant: 38).isActive = true
+    ink.heightAnchor.constraint(equalToConstant: 24).isActive = true
+    tools.addArrangedSubview(ink)
+    paletteControl = ink
+
+    let historyTools = NSStackView(views: [
+      iconButton("arrow.uturn.backward", "Отменить действие на полотне", #selector(undoOnCanvas), width: 38, height: 32, glyphSize: 16),
+      iconButton("arrow.uturn.forward", "Повторить действие на полотне", #selector(redoOnCanvas), width: 38, height: 32, glyphSize: 16),
+    ])
+    historyTools.orientation = .vertical
+    historyTools.spacing = 2
+    historyTools.alignment = .centerX
+    let toolsPane = floatingPanel(content: tools, xInset: 5, yInset: 5)
+    let historyPane = floatingPanel(content: historyTools, xInset: 5, yInset: 4)
+    let column = NSStackView(views: [toolsPane, historyPane])
+    column.orientation = .vertical
+    column.alignment = .centerX
+    column.spacing = 6
+    dock.documentView = column
+    dockColumn = column
+    dockScroll = dock
+
+    let fit = iconButton("arrow.up.left.and.arrow.down.right",
+      "Показать всё полотно", #selector(zoomToContents), width: 33, height: 33)
+    fit.identifier = NSUserInterfaceItemIdentifier("canvasZoomFit")
+    let zoomDivider = CanvasToolDivider(frame: .zero)
+    zoomDivider.widthAnchor.constraint(equalToConstant: 1).isActive = true
+    zoomDivider.heightAnchor.constraint(equalToConstant: 15).isActive = true
+    let zoom = NSStackView(views: [
+      fit, zoomDivider,
+      iconButton("minus", "Уменьшить масштаб", #selector(zoomOut), width: 31, height: 33),
+      zoomLabel,
+      iconButton("plus", "Увеличить масштаб", #selector(zoomIn), width: 31, height: 33),
+    ])
+    zoom.orientation = .horizontal
+    zoom.spacing = 3
+    zoom.alignment = .centerY
+    zoomLabel.target = self
+    zoomLabel.action = #selector(resetZoom)
+    zoomLabel.isBordered = false
+    zoomLabel.toolTip = "Сбросить масштаб"
+    zoomLabel.setAccessibilityLabel("Сбросить масштаб")
+    zoomLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+    zoomLabel.widthAnchor.constraint(equalToConstant: 46).isActive = true
+    zoomLabel.heightAnchor.constraint(equalToConstant: 33).isActive = true
+    let zoomPane = floatingPanel(content: zoom, xInset: 5, yInset: 2)
+
+    lockAction.target = self
+    lockAction.action = #selector(toggleLockSelection(_:))
+    lockAction.identifier = NSUserInterfaceItemIdentifier("canvasContextualLock")
+    lockAction.isBordered = false
+    lockAction.imagePosition = .imageOnly
+    lockAction.widthAnchor.constraint(equalToConstant: 26).isActive = true
+    lockAction.heightAnchor.constraint(equalToConstant: 26).isActive = true
+    let lockPane = NSView(frame: .zero)
+    lockAction.translatesAutoresizingMaskIntoConstraints = false
+    lockPane.addSubview(lockAction)
+    NSLayoutConstraint.activate([
+      lockAction.centerXAnchor.constraint(equalTo: lockPane.centerXAnchor),
+      lockAction.centerYAnchor.constraint(equalTo: lockPane.centerYAnchor),
+    ])
+    lockPane.isHidden = true
+    self.lockPane = lockPane
+
+    surface.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(surface)
+    addSubview(dock)
+    addSubview(zoomPane)
+    addSubview(lockPane)
+    NSLayoutConstraint.activate([
+      surface.leadingAnchor.constraint(equalTo: leadingAnchor),
+      surface.trailingAnchor.constraint(equalTo: trailingAnchor),
+      surface.topAnchor.constraint(equalTo: topAnchor),
+      surface.bottomAnchor.constraint(equalTo: bottomAnchor),
+      zoomPane.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+      zoomPane.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -11),
+    ])
+    surface.onTool = { [weak self] tool in self?.showTool(tool) }
+    surface.onZoom = { [weak self] factor in self?.showZoom(factor) }
+    surface.onLockSelection = { [weak self] state in self?.showLockAction(state) }
+    NotificationCenter.default.addObserver(self, selector: #selector(refreshDockAppearance),
+      name: FreeCanvasAppearance.notification, object: nil)
+    refreshDockAppearance()
+    needsLayout = true
+    showTool(.select)
+    showZoom(surface.viewport.zoom)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  deinit { NotificationCenter.default.removeObserver(self) }
+
+  override func layout() {
+    super.layout()
+    guard let dock = dockScroll, let column = dockColumn else { return }
+    let natural = ceil(column.fittingSize.height)
+    let height = min(natural + 6, max(0, bounds.height - 16))
+    let outer = CGRect(x: bounds.minX + 8, y: (bounds.midY - height / 2).rounded(),
+                       width: dockShellWidth, height: height)
+    let documentFrame = CGRect(x: dockPanelInset, y: 3,
+                               width: dockShellWidth - dockPanelInset * 2, height: natural)
+    let prior = dock.documentVisibleRect
+    let toTop = dockHasLayout ? max(0, column.frame.height - prior.maxY) : 0
+    if dock.frame != outer || column.frame != documentFrame {
+      dock.frame = outer
+      column.frame = documentFrame
+      // Cocoa scrolls an unflipped document up from its bottom; start at the tools.
+      let originY = column.isFlipped ? toTop : max(0, natural - height - toTop)
+      dock.contentView.scroll(to: CGPoint(x: documentFrame.minX, y: originY))
+      dock.reflectScrolledClipView(dock.contentView)
+      dockHasLayout = true
+    }
+    positionLockAction()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    refreshDockAppearance()
+  }
+
+  private var iconInk: NSColor { NSColor(white: darkTools ? 0.83 : 0.22, alpha: 1) }
+  private var activeIconInk: NSColor { NSColor(white: darkTools ? 0.97 : 0.10, alpha: 1) }
+  private var selectionInk: NSColor {
+    darkTools ? NSColor(srgbRed: 0.24, green: 0.25, blue: 0.29, alpha: 1)
+      : NSColor(srgbRed: 0.88, green: 0.90, blue: 0.93, alpha: 1)
+  }
+
+  @objc private func refreshDockAppearance() {
+    // Resolve named colors using this window, not whichever window was last drawing.
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      let ink = FreeCanvasAppearance.foreground(boardDefaults).usingColorSpace(.sRGB)
+      darkTools = (ink?.redComponent ?? 0) > 0.5
+    }
+    func apply(_ view: NSView) {
+      if let panel = view as? CanvasFloatingPanel { panel.apply(dark: darkTools) }
+      if let tool = view as? CanvasToolButton {
+        tool.contentTintColor = tool.picked ? activeIconInk : iconInk
+        tool.selectedFill = selectionInk
+      }
+      for child in view.subviews { apply(child) }
+    }
+    subviews.filter { $0 !== surface }.forEach { apply($0) }
+    tintCaption(zoomLabel)
+  }
+
+  private func tintCaption(_ button: NSButton) {
+    button.attributedTitle = NSAttributedString(string: button.title, attributes: [
+      .font: button.font ?? NSFont.systemFont(ofSize: 12),
+      .foregroundColor: iconInk.withAlphaComponent(button.isEnabled ? 1 : 0.62),
+    ])
+  }
+
+  @discardableResult
+  func pasteImage(from pasteboard: NSPasteboard) -> Bool { surface.pasteImage(from: pasteboard) }
+
+  @discardableResult
+  func applyLockSelection() -> Bool { surface.applyLockSelection() }
+
+  func finishEditing() { surface.finishEditing() }
+  var onBlankDoubleClick: (() -> Void)? {
+    get { surface.onBlankDoubleClick }
+    set { surface.onBlankDoubleClick = newValue }
+  }
+
+  func focusCanvas() { window?.makeFirstResponder(surface) }
+
+  var hasFocus: Bool {
+    guard let view = window?.firstResponder as? NSView else { return false }
+    return view === self || view.isDescendant(of: self)
+  }
+
+  func dispatchZoom(_ action: String) {
+    switch action {
+    case "zoomIn": zoomIn()
+    case "zoomOut": zoomOut()
+    case "zoomReset": resetZoom()
+    case "zoomFit": zoomToContents()
+    default: break
+    }
+  }
+
+  private func floatingPanel(content: NSView, xInset: CGFloat, yInset: CGFloat) -> NSView {
+    let pane = CanvasFloatingPanel(frame: .zero)
+    pane.apply(dark: darkTools)
+    pane.translatesAutoresizingMaskIntoConstraints = false
+    content.translatesAutoresizingMaskIntoConstraints = false
+    pane.addSubview(content)
+    NSLayoutConstraint.activate([
+      content.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: xInset),
+      content.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -xInset),
+      content.topAnchor.constraint(equalTo: pane.topAnchor, constant: yInset),
+      content.bottomAnchor.constraint(equalTo: pane.bottomAnchor, constant: -yInset),
+    ])
+    return pane
+  }
+
+  private func iconButton(_ symbol: String, _ title: String, _ action: Selector,
+                          width: CGFloat = 24, height: CGFloat = 26, glyphSize: CGFloat = 13) -> NSButton {
+    let image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+      .withSymbolConfiguration(.init(pointSize: glyphSize, weight: .medium)) ?? NSImage()
+    image.isTemplate = true
+    let button = CanvasToolButton(image: image, target: self, action: action)
+    button.isBordered = false
+    button.contentTintColor = iconInk
+    button.selectedFill = selectionInk
+    button.imagePosition = .imageOnly
+    button.toolTip = title
+    button.setAccessibilityLabel(title)
+    button.widthAnchor.constraint(equalToConstant: width).isActive = true
+    button.heightAnchor.constraint(equalToConstant: height).isActive = true
+    return button
+  }
+
+  private func showTool(_ tool: FreeCanvasShortcut) {
+    currentQuickTool = tool
+    if tool != .lock && tool != .select { lockPane?.isHidden = true }
+    for (key, button) in buttons {
+      let picked = key == tool
+      (button as? CanvasToolButton)?.picked = picked
+      button.contentTintColor = picked ? activeIconInk : iconInk
+      button.setAccessibilityValue(picked ? "Выбран" : "Не выбран")
+    }
+    let secondary = tool == .hand || tool == .lock
+    moreButton?.picked = secondary
+    moreButton?.contentTintColor = secondary ? activeIconInk : iconInk
+    moreButton?.setAccessibilityValue(secondary ? tool.title : "Не выбран")
+  }
+
+  private func showLockAction(_ state: CanvasLockSelection) {
+    let title: String, symbol: String
+    switch state {
+    case .unlocked: (title, symbol) = ("Закрепить", "lock")
+    case .locked: (title, symbol) = ("Снять замок", "lock.open")
+    case .empty, .mixed:
+      lockPane?.isHidden = true
+      return
+    }
+    let glyph = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+      .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+    glyph?.isTemplate = true
+    lockAction.image = glyph
+    lockAction.toolTip = title
+    lockAction.setAccessibilityLabel(title)
+    lockAction.contentTintColor = iconInk
+    positionLockAction()
+  }
+
+  private func positionLockAction() {
+    guard let pane = lockPane, let anchor = surface.contextualLockFrame else {
+      lockPane?.isHidden = true
+      return
+    }
+    let rect = convert(anchor, from: surface)
+    let visible = rect.intersection(bounds)
+    guard !visible.isNull, bounds.width >= 38, bounds.height >= 38 else { pane.isHidden = true; return }
+    let size: CGFloat = 26, inset: CGFloat = 6
+    let x = min(bounds.maxX - size - inset, max(bounds.minX + inset, visible.midX - size / 2))
+    let above = visible.maxY + inset
+    let y = above + size + inset <= bounds.maxY ? above
+      : max(bounds.minY + inset, visible.minY - inset - size)
+    pane.frame = CGRect(x: x, y: y, width: size, height: size)
+    pane.isHidden = false
+  }
+
+  @objc private func toggleLockSelection(_ sender: NSButton) {
+    _ = applyLockSelection()
+  }
+
+  private func showZoom(_ factor: Double) {
+    zoomLabel.title = "\(Int((factor * 100).rounded()))%"
+    tintCaption(zoomLabel)
+  }
+
+  @objc private func pickTool(_ sender: NSButton) {
+    guard let raw = sender.identifier?.rawValue, let tool = FreeCanvasShortcut(rawValue: raw) else { return }
+    if tool == .shape {
+      surface.pick(tool)
+      showShapes(sender)
+      return
+    }
+    palette?.performClose(sender)
+    shapePopover?.performClose(sender)
+    modePopover?.performClose(sender)
+    surface.pick(tool)
+  }
+
+  @objc private func showMoreTools(_ sender: NSButton) {
+    showModePopover(sender, title: "Ещё инструменты", choices: [
+      (.hand, "hand.raised", "Ладонь"), (.lock, "lock", "Замок"),
+    ], selected: currentQuickTool)
+  }
+
+  private func showModePopover(_ sender: NSButton, title: String,
+                               choices: [(FreeCanvasShortcut, String, String)],
+                               selected: FreeCanvasShortcut) {
+    if let panel = modePopover, panel.isShown {
+      panel.performClose(sender)
+      if modePopoverAnchor === sender { return }
+    }
+    shapePopover?.performClose(sender)
+    palette?.performClose(sender)
+    let panel = NSPopover()
+    panel.behavior = .transient
+    let backing = NSView(frame: CGRect(x: 0, y: 0, width: 153, height: 96))
+    backing.appearance = NSAppearance(named: darkTools ? .darkAqua : .aqua)
+    let controller = NSViewController()
+    controller.view = backing
+    let header = NSTextField(labelWithString: title)
+    header.font = .systemFont(ofSize: 11, weight: .semibold)
+    header.textColor = .secondaryLabelColor
+    let rows = NSStackView(views: [header])
+    rows.orientation = .vertical
+    rows.alignment = .leading
+    rows.spacing = 4
+    for (tool, symbol, label) in choices {
+      let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 13, weight: .medium)) ?? NSImage()
+      icon.isTemplate = true
+      let action = CanvasToolButton(title: "  " + label, image: icon, target: self,
+                                    action: #selector(chooseMode(_:)))
+      action.identifier = NSUserInterfaceItemIdentifier(tool.rawValue)
+      action.imagePosition = .imageLeading
+      action.alignment = .left
+      action.isBordered = false
+      action.contentTintColor = tool == selected ? activeIconInk : iconInk
+      action.selectedFill = selectionInk
+      action.picked = tool == selected
+      action.setAccessibilityLabel(label)
+      action.setAccessibilityValue(tool == selected ? "Выбран" : "Не выбран")
+      action.widthAnchor.constraint(equalToConstant: 127).isActive = true
+      action.heightAnchor.constraint(equalToConstant: 26).isActive = true
+      rows.addArrangedSubview(action)
+    }
+    rows.translatesAutoresizingMaskIntoConstraints = false
+    backing.addSubview(rows)
+    NSLayoutConstraint.activate([
+      rows.leadingAnchor.constraint(equalTo: backing.leadingAnchor, constant: 12),
+      rows.centerYAnchor.constraint(equalTo: backing.centerYAnchor),
+    ])
+    panel.contentSize = backing.frame.size
+    panel.contentViewController = controller
+    modePopover = panel
+    modePopoverAnchor = sender
+    panel.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxX)
+  }
+
+  @objc private func chooseMode(_ sender: NSButton) {
+    guard let raw = sender.identifier?.rawValue, let tool = FreeCanvasShortcut(rawValue: raw) else { return }
+    modePopover?.performClose(sender)
+    modePopover = nil
+    surface.pick(tool)
+  }
+
+  private func showShapes(_ sender: NSButton) {
+    if let current = shapePopover, current.isShown { current.performClose(sender); return }
+    palette?.performClose(sender)
+    modePopover?.performClose(sender)
+    let panel = NSPopover()
+    panel.behavior = .transient
+    let controller = NSViewController()
+    let content = NSView(frame: CGRect(x: 0, y: 0, width: 154, height: 128))
+    content.appearance = NSAppearance(named: darkTools ? .darkAqua : .aqua)
+    controller.view = content
+    let title = NSTextField(labelWithString: "Фигуры")
+    title.font = .systemFont(ofSize: 11, weight: .semibold)
+
+    let rows = NSStackView()
+    rows.orientation = .vertical
+    rows.spacing = 3
+    for (index, shape) in FreeCanvasShape.allCases.enumerated() {
+      if index % 3 == 0 {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 4
+        rows.addArrangedSubview(row)
+      }
+      let tile = iconButton(shape.symbol, shape.title, #selector(chooseShape(_:)), width: 40)
+      tile.identifier = NSUserInterfaceItemIdentifier(shape.rawValue)
+      (tile as? CanvasToolButton)?.picked = shape == surface.activeShape
+      (rows.arrangedSubviews.last as? NSStackView)?.addArrangedSubview(tile)
+    }
+
+    let fill = NSSegmentedControl(labels: ["Контур", "Заливка"], trackingMode: .selectOne, target: self,
+                                  action: #selector(chooseShapeFill(_:)))
+    fill.controlSize = .small
+    fill.selectedSegment = surface.shapeFilled ? 1 : 0
+    fill.setAccessibilityLabel("Контур или заливка")
+    fill.toolTip = "Заливка применяется только к замкнутым фигурам"
+    let stack = NSStackView(views: [title, rows, fill])
+    stack.orientation = .vertical
+    stack.alignment = .leading
+    stack.spacing = 6
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    content.addSubview(stack)
+    NSLayoutConstraint.activate([
+      stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 11),
+      stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+    ])
+    panel.contentSize = content.frame.size
+    panel.contentViewController = controller
+    shapePopover = panel
+    panel.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxX)
+  }
+
+  @objc private func chooseShape(_ sender: NSButton) {
+    guard let raw = sender.identifier?.rawValue, let kind = FreeCanvasShape(rawValue: raw) else { return }
+    surface.activeShape = kind
+    shapePopover?.performClose(sender)
+    shapePopover = nil
+    surface.pick(.shape)
+  }
+
+  @objc private func chooseShapeFill(_ sender: NSSegmentedControl) {
+    surface.shapeFilled = sender.selectedSegment == 1
+  }
+
+  @objc private func showPalette(_ sender: NSButton) {
+    if let current = palette, current.isShown { current.performClose(sender); return }
+    shapePopover?.performClose(sender)
+    modePopover?.performClose(sender)
+    let panel = NSPopover()
+    panel.behavior = .transient
+    let controller = NSViewController()
+    let backing = NSView(frame: CGRect(x: 0, y: 0, width: 212, height: 100))
+    backing.appearance = NSAppearance(named: darkTools ? .darkAqua : .aqua)
+    controller.view = backing
+    let colors = NSStackView()
+    colors.alignment = .centerY
+    colors.spacing = 2
+    for (index, color) in suggestedInks.enumerated() {
+      let item = NSButton(image: swatchImage(color, chevron: false), target: self,
+                          action: #selector(choosePreset(_:)))
+      item.tag = index
+      item.isBordered = false
+      item.widthAnchor.constraint(equalToConstant: 22).isActive = true
+      item.heightAnchor.constraint(equalToConstant: 23).isActive = true
+      let labels = ["Цвет текста", "Фиолетовый", "Синий", "Бирюзовый", "Зелёный", "Оранжевый", "Красный", "Розовый"]
+      item.toolTip = labels[index]
+      item.setAccessibilityLabel(labels[index])
+      colors.addArrangedSubview(item)
+    }
+    let custom = NSButton(title: "Свой цвет…", target: self, action: #selector(showCustomColor))
+    custom.bezelStyle = .inline
+    let width = NSSlider(value: surface.penWidth, minValue: 1, maxValue: 14, target: self,
+                         action: #selector(changeWidth(_:)))
+    width.controlSize = .small
+    width.isContinuous = true
+    width.toolTip = "Толщина пера"
+    width.setAccessibilityLabel("Толщина пера")
+    width.widthAnchor.constraint(equalToConstant: 94).isActive = true
+    let widthLabel = NSTextField(labelWithString: "Толщина")
+    widthLabel.font = .systemFont(ofSize: 11)
+    widthLabel.textColor = .secondaryLabelColor
+    let preview = CanvasWidthPreview(frame: .zero)
+    preview.widthAnchor.constraint(equalToConstant: 25).isActive = true
+    preview.heightAnchor.constraint(equalToConstant: 23).isActive = true
+    widthPreview = preview
+    syncInkUI()
+    let stroke = NSStackView(views: [widthLabel, width, preview])
+    stroke.orientation = .horizontal
+    stroke.alignment = .centerY
+    stroke.spacing = 6
+    let stack = NSStackView(views: [colors, stroke, custom])
+    stack.orientation = .vertical
+    stack.alignment = .leading
+    stack.spacing = 4
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    backing.addSubview(stack)
+    NSLayoutConstraint.activate([
+      stack.leadingAnchor.constraint(equalTo: backing.leadingAnchor, constant: 12),
+      stack.centerYAnchor.constraint(equalTo: backing.centerYAnchor),
+    ])
+    panel.contentSize = backing.frame.size
+    panel.contentViewController = controller
+    palette = panel
+    panel.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxX)
+  }
+
+  @objc private func choosePreset(_ sender: NSButton) {
+    guard suggestedInks.indices.contains(sender.tag) else { return }
+    surface.ink = suggestedInks[sender.tag]
+    syncInkUI()
+  }
+
+  @objc private func showCustomColor() {
+    palette?.performClose(nil)
+    palette = nil
+    let panel = NSColorPanel.shared
+    panel.color = surface.ink
+    panel.setTarget(self)
+    panel.setAction(#selector(readCustomColor(_:)))
+    panel.isContinuous = true
+    panel.orderFront(nil)
+  }
+
+  @objc private func readCustomColor(_ panel: NSColorPanel) {
+    surface.ink = panel.color
+    syncInkUI()
+  }
+
+  private func swatchImage(_ color: NSColor, chevron: Bool) -> NSImage {
+    NSImage(size: CGSize(width: chevron ? 23 : 18, height: 18), flipped: false) { _ in
+      let dot = NSBezierPath(ovalIn: CGRect(x: 2, y: 2, width: 14, height: 14))
+      color.setFill()
+      dot.fill()
+      NSColor.labelColor.withAlphaComponent(0.35).setStroke()
+      dot.lineWidth = 0.75
+      dot.stroke()
+      if chevron {
+        let v = NSBezierPath()
+        v.move(to: CGPoint(x: 17.5, y: 10))
+        v.line(to: CGPoint(x: 20, y: 7.5))
+        v.line(to: CGPoint(x: 22.5, y: 10))
+        v.lineWidth = 1
+        NSColor.secondaryLabelColor.setStroke()
+        v.stroke()
+      }
+      return true
+    }
+  }
+
+  private func syncInkUI() {
+    paletteControl?.image = swatchImage(surface.ink, chevron: false)
+    widthPreview?.ink = surface.ink
+    widthPreview?.thickness = surface.penWidth
+    widthPreview?.needsDisplay = true
+  }
+
+  @objc private func changeWidth(_ sender: NSSlider) {
+    surface.penWidth = sender.doubleValue
+    syncInkUI()
+  }
+  @objc private func undoOnCanvas() {
+    surface.finishEditing()
+    surface.undo(nil)
+    focusCanvas()
+  }
+  @objc private func redoOnCanvas() {
+    surface.finishEditing()
+    surface.redo(nil)
+    focusCanvas()
+  }
+  @objc private func zoomOut() { surface.zoomBy(1 / 1.2) }
+  @objc private func zoomIn() { surface.zoomBy(1.2) }
+  @objc private func resetZoom() { surface.zoomBy(1 / surface.viewport.zoom) }
+  @objc private func zoomToContents() { surface.fitContents() }
+}
+
+private final class CanvasFloatingPanel: NSView {
+  func apply(dark: Bool) {
+    wantsLayer = true
+    appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    layer?.backgroundColor = (dark
+      ? NSColor(srgbRed: 0.135, green: 0.135, blue: 0.145, alpha: 1)
+      : NSColor(srgbRed: 0.98, green: 0.98, blue: 0.985, alpha: 1)).cgColor
+    layer?.borderColor = (dark
+      ? NSColor(white: 1, alpha: 0.09)
+      : NSColor(white: 0, alpha: 0.10)).cgColor
+    layer?.borderWidth = 0.5
+    layer?.cornerRadius = 11
+    layer?.shadowColor = NSColor.black.cgColor
+    layer?.shadowOpacity = dark ? 0.10 : 0.07
+    layer?.shadowRadius = 2
+    layer?.shadowOffset = CGSize(width: 0, height: -1)
+  }
+}
+
+private final class CanvasToolButton: NSButton {
+  var selectedFill = NSColor.controlAccentColor.withAlphaComponent(0.20) {
+    didSet { needsDisplay = true }
+  }
+  var picked = false { didSet { needsDisplay = true } }
+
+  override func draw(_ dirtyRect: NSRect) {
+    if picked || isHighlighted {
+      (picked ? selectedFill : (contentTintColor ?? NSColor.labelColor).withAlphaComponent(0.10)).setFill()
+      let size = min(28, bounds.width - 4, bounds.height - 4)
+      let highlight = CGRect(x: bounds.midX - size / 2, y: bounds.midY - size / 2,
+                             width: size, height: size)
+      NSBezierPath(roundedRect: highlight, xRadius: 6, yRadius: 6).fill()
+    }
+    super.draw(dirtyRect)
+  }
+}
+
+private final class CanvasToolDivider: NSView {
+  override func draw(_ dirtyRect: NSRect) {
+    NSColor.separatorColor.setFill()
+    bounds.fill()
+  }
+}
+
+private final class CanvasWidthPreview: NSView {
+  var ink = NSColor.labelColor
+  var thickness = 3.0
+
+  override func draw(_ dirtyRect: NSRect) {
+    let mark = NSBezierPath()
+    mark.move(to: CGPoint(x: 4, y: bounds.midY))
+    mark.line(to: CGPoint(x: bounds.width - 4, y: bounds.midY))
+    mark.lineCapStyle = .round
+    mark.lineWidth = min(9, max(1, thickness * 0.65))
+    ink.setStroke()
+    mark.stroke()
+  }
+}
+
+private enum CanvasLockSelection { case empty, unlocked, locked, mixed }
+
+private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
+  private enum Gesture {
+    case ink
+    case erase(FreeCanvasDocument)
+    case lasso(Set<UUID>)
+    case move(FreeCanvasDocument, CGPoint)
+    case moveFromInterior(FreeCanvasDocument, CGPoint, clickTarget: UUID?)
+    case resize(FreeCanvasDocument, CGRect, CGPoint)
+    case pan(CGPoint, CGPoint)
+    case panFromBlank(CGPoint, CGPoint)
+  }
+
+  private var document: FreeCanvasDocument
+  private(set) var viewport: FreeCanvasViewport
+  private let defaults: UserDefaults
+  private let onChange: (FreeCanvasDocument) -> Void
+  private let onViewport: (FreeCanvasViewport) -> Void
+  private let importImage: (Data) throws -> (id: UUID, size: CGSize)
+  private let loadImage: (UUID) -> NSImage?
+  private let cachedImages = NSCache<NSUUID, NSImage>()
+  private let dragTypes: [NSPasteboard.PasteboardType] = [.fileURL, .png, .tiff, .init("public.jpeg")]
+  private let imageSizeLimit = 64 * 1024 * 1024
+  private let promiseQueue = OperationQueue()
+  var onTool: ((FreeCanvasShortcut) -> Void)?
+  var onZoom: ((Double) -> Void)?
+  var onLockSelection: ((CanvasLockSelection) -> Void)?
+  var ink = NSColor(srgbRed: 0.55, green: 0.43, blue: 0.87, alpha: 1)
+  var penWidth = 3.0
+  var activeShape: FreeCanvasShape = .rectangle
+  var shapeFilled = false
+  private var tool: FreeCanvasShortcut = .select
+  private var selected = Set<UUID>() {
+    didSet { if selected != oldValue { updateLockAction() } }
+  }
+
+  private var lockSelection: CanvasLockSelection {
+    var hasLocked = false, hasUnlocked = false
+    for row in document.objects where selected.contains(row.id) {
+      if row.isLocked { hasLocked = true } else { hasUnlocked = true }
+      if hasLocked && hasUnlocked { return .mixed }
+    }
+    return hasLocked ? .locked : hasUnlocked ? .unlocked : .empty
+  }
+
+  var contextualLockFrame: CGRect? {
+    guard contextualLockState != .empty else { return nil }
+    return selectionBounds().map { screen($0) }
+  }
+
+  private var contextualLockState: CanvasLockSelection {
+    let state = lockSelection
+    if tool == .lock && (state == .unlocked || state == .locked) { return state }
+    return tool == .select && state == .locked ? .locked : .empty
+  }
+
+  private func updateLockAction() {
+    onLockSelection?(contextualLockState)
+  }
+
+  private var gesture: Gesture?
+  private var draggedSelectionInterior = false
+  private var draggedBlankCanvas = false
+  private var draftStroke: FreeCanvasObject?
+  private var polygon: [CGPoint] = []
+  private var lastErasePoint: CGPoint?
+  private var editor: NSTextView?
+  private var editing: FreeCanvasObject?
+  private let history = UndoManager()
+  private let drawingOptions: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+  override var isFlipped: Bool { true }
+  override var acceptsFirstResponder: Bool { true }
+  override var undoManager: UndoManager? { history }
+  var onBlankDoubleClick: (() -> Void)?
+  private let minZoom = 0.01
+  private let maxZoom = 5.0
+
+  init(document: FreeCanvasDocument, viewport: FreeCanvasViewport, defaults: UserDefaults,
+       onChange: @escaping (FreeCanvasDocument) -> Void,
+       onViewport: @escaping (FreeCanvasViewport) -> Void,
+       importImage: @escaping (Data) throws -> (id: UUID, size: CGSize) = { _ in
+         throw CocoaError(.featureUnsupported)
+       }, loadImage: @escaping (UUID) -> NSImage? = { _ in nil }) {
+    self.document = document
+    self.viewport = viewport
+    self.defaults = defaults
+    self.onChange = onChange
+    self.onViewport = onViewport
+    self.importImage = importImage
+    self.loadImage = loadImage
+    super.init(frame: .zero)
+    registerForDraggedTypes(dragTypes + NSFilePromiseReceiver.readableDraggedTypes.map {
+      NSPasteboard.PasteboardType(rawValue: $0)
+    })
+    promiseQueue.maxConcurrentOperationCount = 1
+    cachedImages.countLimit = 24
+    cachedImages.totalCostLimit = 64 * 1024 * 1024
+    self.viewport.zoom = viewport.zoom.isFinite ? min(max(viewport.zoom, minZoom), maxZoom) : 1
+    if !viewport.offset.x.isFinite || !viewport.offset.y.isFinite { self.viewport.offset = .zero }
+    history.groupsByEvent = false
+    history.levelsOfUndo = 40
+    setAccessibilityElement(true)
+    setAccessibilityLabel("Свободное полотно заметки")
+    NotificationCenter.default.addObserver(self, selector: #selector(canvasAppearanceChanged),
+      name: FreeCanvasAppearance.notification, object: nil)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  @objc private func canvasAppearanceChanged() {
+    editor?.backgroundColor = FreeCanvasAppearance.background(defaults)
+    editor?.textColor = FreeCanvasAppearance.foreground(defaults)
+    needsDisplay = true
+  }
+
+  private func world(_ p: CGPoint) -> CGPoint {
+    CGPoint(x: (p.x - viewport.offset.x) / viewport.zoom,
+            y: (p.y - viewport.offset.y) / viewport.zoom)
+  }
+  private func screen(_ p: CGPoint) -> CGPoint {
+    CGPoint(x: p.x * viewport.zoom + viewport.offset.x,
+            y: p.y * viewport.zoom + viewport.offset.y)
+  }
+  private func screen(_ rect: CGRect) -> CGRect {
+    CGRect(origin: screen(rect.origin),
+           size: CGSize(width: rect.width * viewport.zoom, height: rect.height * viewport.zoom))
+  }
+
+  func pick(_ newTool: FreeCanvasShortcut) {
+    finishEditing()
+    tool = newTool
+    if tool != .lock {
+      selected.subtract(document.objects.lazy.filter(\.isLocked).map(\.id))
+    }
+    onTool?(tool)
+    updateLockAction()
+    window?.makeFirstResponder(self)
+    window?.invalidateCursorRects(for: self)
+    if let window, let content = window.contentView {
+      let point = window.mouseLocationOutsideOfEventStream
+      let inParent = content.superview?.convert(point, from: nil) ?? point
+      if content.hitTest(inParent) === self { activeCursor.set() }
+    }
+    needsDisplay = true
+  }
+
+  private var spacePanHeld = false
+  private var boardTracking: NSTrackingArea?
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let old = boardTracking { removeTrackingArea(old) }
+    let area = NSTrackingArea(rect: .zero,
+      options: [.inVisibleRect, .activeInKeyWindow, .cursorUpdate, .mouseEnteredAndExited, .mouseMoved],
+      owner: self, userInfo: nil)
+    addTrackingArea(area)
+    boardTracking = area
+  }
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    addCursorRect(visibleRect, cursor: activeCursor)
+  }
+
+  override func cursorUpdate(with event: NSEvent) { updateCanvasCursor(for: event) }
+  override func mouseEntered(with event: NSEvent) { updateCanvasCursor(for: event) }
+  override func mouseMoved(with event: NSEvent) { updateCanvasCursor(for: event) }
+
+  private func updateCanvasCursor(for event: NSEvent) {
+    let point = convert(event.locationInWindow, from: nil)
+    guard visibleRect.contains(point), let window, let content = window.contentView else { return }
+    let inParent = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+    guard let hit = content.hitTest(inParent) else { return }
+    if let editor, hit === editor || hit.isDescendant(of: editor) {
+      NSCursor.iBeam.set()
+    } else if hit === self {
+      if tool == .select, lockSelection == .unlocked, !spacePanHeld, let rect = selectionBounds(), isResizeHandle(rect, near: point),
+         #available(macOS 15.0, *) {
+        NSCursor.frameResize(position: .bottomRight, directions: .all).set()
+      } else {
+        activeCursor.set()
+      }
+    }
+  }
+
+  private var activeCursor: NSCursor {
+    if case .pan = gesture { return .closedHand }
+    if case .panFromBlank = gesture, draggedBlankCanvas { return .closedHand }
+    if spacePanHeld { return .openHand }
+    switch tool {
+    case .select: return .arrow
+    case .hand: return .openHand
+    case .eraser: return Self.eraserCursor
+    default: return Self.targetCursor
+    }
+  }
+
+  private static let targetCursor = makeTargetCursor(eraser: false)
+  private static let eraserCursor = makeTargetCursor(eraser: true)
+
+  private static func makeTargetCursor(eraser: Bool) -> NSCursor {
+    let image = NSImage(size: CGSize(width: 15, height: 15), flipped: true) { _ in
+      let targeting = NSBezierPath()
+      if eraser {
+        targeting.appendOval(in: CGRect(x: 2, y: 2, width: 10, height: 10))
+      } else {
+        for (a, b) in [(CGPoint(x: 1.5, y: 7), CGPoint(x: 4.5, y: 7)),
+                       (CGPoint(x: 9.5, y: 7), CGPoint(x: 12.5, y: 7)),
+                       (CGPoint(x: 7, y: 1.5), CGPoint(x: 7, y: 4.5)),
+                       (CGPoint(x: 7, y: 9.5), CGPoint(x: 7, y: 12.5))] {
+          targeting.move(to: a); targeting.line(to: b)
+        }
+      }
+      targeting.lineCapStyle = .round
+      NSColor.white.setStroke(); targeting.lineWidth = 2.7; targeting.stroke()
+      NSColor.black.setStroke(); targeting.lineWidth = 1.15; targeting.stroke()
+      NSColor.black.setFill()
+      NSBezierPath(ovalIn: CGRect(x: 6.35, y: 6.35, width: 1.3, height: 1.3)).fill()
+      return true
+    }
+    return NSCursor(image: image, hotSpot: CGPoint(x: 7, y: 7))
+  }
+
+  func zoomBy(_ factor: Double, around anchor: CGPoint? = nil) {
+    let pivot = anchor ?? CGPoint(x: bounds.midX, y: bounds.midY)
+    let position = world(pivot)
+    viewport.zoom = min(maxZoom, max(minZoom, viewport.zoom * factor))
+    viewport.offset = CGPoint(x: pivot.x - position.x * viewport.zoom,
+                              y: pivot.y - position.y * viewport.zoom)
+    onZoom?(viewport.zoom)
+    viewportMoved()
+  }
+
+  func fitContents() {
+    finishEditing()
+    var combined = CGRect.null
+    for object in document.objects { combined = combined.union(objectBounds(object)) }
+    guard !combined.isNull, combined.midX.isFinite, combined.midY.isFinite else {
+      viewport = FreeCanvasViewport()
+      viewportMoved()
+      return
+    }
+    // Reserve room beside the tools and below the artwork for the zoom controls.
+    let available = CGRect(x: 80, y: 28, width: max(1, bounds.width - 105),
+                           height: max(1, bounds.height - 89))
+    viewport.zoom = max(minZoom, min(2, available.width / max(1, combined.width),
+                                    available.height / max(1, combined.height)))
+    viewport.offset = CGPoint(x: available.midX - combined.midX * viewport.zoom,
+                              y: available.midY - combined.midY * viewport.zoom)
+    viewportMoved()
+  }
+
+  private func viewportMoved() {
+    positionEditor()
+    needsDisplay = true
+    onViewport(viewport)
+    updateLockAction()
+  }
+
+  override func scrollWheel(with event: NSEvent) {
+    if event.modifierFlags.contains(.command) {
+      zoomBy(exp(event.scrollingDeltaY * 0.018), around: convert(event.locationInWindow, from: nil))
+    } else {
+      viewport.offset.x += event.scrollingDeltaX
+      viewport.offset.y += event.scrollingDeltaY
+      viewportMoved()
+    }
+  }
+
+  override func magnify(with event: NSEvent) {
+    zoomBy(max(0.1, 1 + event.magnification), around: convert(event.locationInWindow, from: nil))
+  }
+
+  override func keyDown(with event: NSEvent) {
+    let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+    let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+    if mods == .command {
+      if key == "=" || key == "+" { zoomBy(1.2); return }
+      if key == "-" { zoomBy(1 / 1.2); return }
+      if key == "0" { zoomBy(1 / viewport.zoom); return }
+      if key == "z" { history.undo(); return }
+      if key == "v" { paste(nil); return }
+    }
+    if mods == [.command, .shift] && key == "z" { history.redo(); return }
+    if mods.isEmpty {
+      if event.keyCode == 49 || key == " " {
+        if gesture == nil { setSpacePan(true) }
+        return
+      }
+      if event.keyCode == 51 || event.keyCode == 117 { deleteSelection(); return }
+      if event.keyCode == 53 { selected = []; needsDisplay = true; return }
+      if !key.isEmpty,
+         let match = FreeCanvasShortcut.allCases.first(where: { $0.binding(defaults) == key }) {
+        pick(match)
+        return
+      }
+    }
+    super.keyDown(with: event)
+  }
+
+  override func keyUp(with event: NSEvent) {
+    if event.keyCode == 49 || event.charactersIgnoringModifiers == " " {
+      setSpacePan(false)
+      return
+    }
+    super.keyUp(with: event)
+  }
+
+  override func resignFirstResponder() -> Bool {
+    guard super.resignFirstResponder() else { return false }
+    setSpacePan(false)
+    return true
+  }
+
+  private func setSpacePan(_ enabled: Bool) {
+    guard spacePanHeld != enabled else { return }
+    spacePanHeld = enabled
+    window?.invalidateCursorRects(for: self)
+    if let window, let content = window.contentView {
+      let point = window.mouseLocationOutsideOfEventStream
+      let inParent = content.superview?.convert(point, from: nil) ?? point
+      if content.hitTest(inParent) === self { activeCursor.set() }
+    }
+  }
+
+  override func deleteBackward(_ sender: Any?) { deleteSelection() }
+  override func deleteForward(_ sender: Any?) { deleteSelection() }
+  @objc func undo(_ sender: Any?) { history.undo() }
+  @objc func redo(_ sender: Any?) { history.redo() }
+  override func selectAll(_ sender: Any?) {
+    selected = Set(document.objects.lazy.filter { !$0.isLocked }.map(\.id))
+    pick(.select)
+  }
+
+  @objc func paste(_ sender: Any?) { _ = pasteImage(from: .general) }
+
+  @discardableResult
+  func pasteImage(from pasteboard: NSPasteboard) -> Bool {
+    let point = window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) }
+    let position = point.flatMap { bounds.contains($0) ? $0 : nil } ?? CGPoint(x: bounds.midX, y: bounds.midY)
+    return acceptImages(from: pasteboard, at: position)
+  }
+
+  override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    canImport(sender.draggingPasteboard) ? [.copy] : []
+  }
+
+  override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    canImport(sender.draggingPasteboard) ? [.copy] : []
+  }
+
+  override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+    let point = convert(sender.draggingLocation, from: nil)
+    if acceptImages(from: sender.draggingPasteboard, at: point) { return true }
+    return receivePromisedImages(from: sender.draggingPasteboard, at: point)
+  }
+
+  private func imageFileURLs(_ board: NSPasteboard) -> [URL] {
+    let files = board.readObjects(forClasses: [NSURL.self],
+      options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    return files.filter { url in
+      url.isFileURL && (UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true)
+    }
+  }
+
+  private func imagePromises(_ board: NSPasteboard) -> [NSFilePromiseReceiver] {
+    guard board.availableType(from: NSFilePromiseReceiver.readableDraggedTypes.map({
+      NSPasteboard.PasteboardType(rawValue: $0)
+    })) != nil else { return [] }
+    let promises = board.readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil)
+      as? [NSFilePromiseReceiver] ?? []
+    return promises.filter { receiver in
+      !receiver.fileTypes.isEmpty && receiver.fileTypes.allSatisfy { UTType($0)?.conforms(to: .image) == true }
+    }
+  }
+
+  private func canImport(_ board: NSPasteboard) -> Bool {
+    !imageFileURLs(board).isEmpty || board.availableType(from: Array(dragTypes.dropFirst())) != nil
+      || !imagePromises(board).isEmpty
+  }
+
+  private func receivePromisedImages(from board: NSPasteboard, at point: CGPoint) -> Bool {
+    let promises = imagePromises(board)
+    guard !promises.isEmpty else { return false }
+    let folder: CanvasPromisedImageFolder
+    do { folder = try CanvasPromisedImageFolder() }
+    catch { showImportError(error); return false }
+    let center = world(point)
+    let limit = imageSizeLimit
+    for (index, receiver) in promises.enumerated() {
+      let delta = Double(index) * 16 / viewport.zoom
+      let placement = CGPoint(x: center.x + delta, y: center.y + delta)
+      receiver.receivePromisedFiles(atDestination: folder.url, options: [:], operationQueue: promiseQueue) {
+        [weak self, folder] url, error in
+        // Keep the staging folder alive until AppKit has finished its coordinated read.
+        let result: Result<Data, Error> = Result {
+          if let error { throw error }
+          let target = url.standardizedFileURL.resolvingSymlinksInPath()
+          guard target.deletingLastPathComponent() == folder.url.resolvingSymlinksInPath(),
+                UTType(filenameExtension: target.pathExtension)?.conforms(to: .image) == true else {
+            throw CocoaError(.fileReadUnsupportedScheme)
+          }
+          let values = try target.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+          guard values.isRegularFile == true, let count = values.fileSize, count > 0 else {
+            throw CocoaError(.fileReadCorruptFile)
+          }
+          guard count <= limit else { throw Self.tooLargeImageError() }
+          return try Data(contentsOf: target)
+        }
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.window != nil else { return }
+          do {
+            self.finishEditing()
+            let row = try self.importedObject(result.get(), centeredAt: placement)
+            let before = self.document
+            self.document.objects.append(row)
+            self.selected = [row.id]
+            self.pick(.select)
+            self.commit(before)
+          } catch { self.showImportError(error) }
+        }
+      }
+    }
+    return true
+  }
+
+  private static func tooLargeImageError() -> NSError {
+    NSError(domain: "SimpleNotes.Canvas", code: 4, userInfo: [
+      NSLocalizedDescriptionKey: "Размер исходного изображения должен быть не больше 64 МБ."
+    ])
+  }
+
+  private func showImportError(_ error: Error) {
+    if let window, window.attachedSheet == nil { NSAlert(error: error).beginSheetModal(for: window) }
+  }
+
+  private func importedObject(_ bytes: Data, centeredAt worldPoint: CGPoint) throws -> FreeCanvasObject {
+    guard !bytes.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+    guard bytes.count <= imageSizeLimit else { throw Self.tooLargeImageError() }
+    let asset = try importImage(bytes)
+    guard asset.size.width.isFinite, asset.size.height.isFinite,
+          asset.size.width > 0, asset.size.height > 0 else { throw CocoaError(.fileReadCorruptFile) }
+    let maxWidth = min(420, max(80, bounds.width * 0.62)) / viewport.zoom
+    let maxHeight = min(340, max(80, bounds.height * 0.62)) / viewport.zoom
+    let scale = min(1, maxWidth / asset.size.width, maxHeight / asset.size.height)
+    let size = CGSize(width: asset.size.width * scale, height: asset.size.height * scale)
+    var row = FreeCanvasObject(kind: .image)
+    row.imageID = asset.id
+    row.frame = CGRect(x: worldPoint.x - size.width / 2, y: worldPoint.y - size.height / 2,
+                       width: size.width, height: size.height)
+    return row
+  }
+
+  @discardableResult
+  private func acceptImages(from board: NSPasteboard, at point: CGPoint) -> Bool {
+    let files = imageFileURLs(board)
+    let binary = board.availableType(from: Array(dragTypes.dropFirst()))
+    guard !files.isEmpty || binary != nil else { return false }
+    finishEditing()
+    let previous = document
+    var placed = Set<UUID>()
+    var firstError: Error?
+
+    func place(_ bytes: Data) throws {
+      let center = world(CGPoint(x: point.x + Double(placed.count) * 16, y: point.y + Double(placed.count) * 16))
+      let row = try importedObject(bytes, centeredAt: center)
+      document.objects.append(row)
+      placed.insert(row.id)
+    }
+
+    for url in files {
+      do {
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true, let size = values.fileSize, size > 0 else { continue }
+        guard size <= imageSizeLimit else { throw Self.tooLargeImageError() }
+        try place(Data(contentsOf: url, options: [.mappedIfSafe]))
+      } catch { if firstError == nil { firstError = error } }
+    }
+    if placed.isEmpty, let type = binary, let bytes = board.data(forType: type) {
+      do { try place(bytes) } catch { if firstError == nil { firstError = error } }
+    }
+    guard !placed.isEmpty else {
+      if let error = firstError { showImportError(error) }
+      return false
+    }
+    selected = placed
+    pick(.select)
+    commit(previous)
+    return true
+  }
+
+  @discardableResult
+  func applyLockSelection() -> Bool {
+    let lock: Bool
+    switch contextualLockState {
+    case .unlocked: lock = true
+    case .locked: lock = false
+    case .empty, .mixed: return false
+    }
+    let previous = document
+    for i in document.objects.indices where selected.contains(document.objects[i].id) {
+      document.objects[i].locked = lock ? true : nil
+    }
+    commit(previous)
+    window?.makeFirstResponder(self)
+    return true
+  }
+
+  private func deleteSelection() {
+    guard !selected.isEmpty else { return }
+    let editable = Set(document.objects.lazy.filter { !$0.isLocked && self.selected.contains($0.id) }.map(\.id))
+    guard !editable.isEmpty else { return }
+    let previous = document
+    document.objects.removeAll { editable.contains($0.id) }
+    selected.subtract(editable)
+    commit(previous)
+  }
+
+  private func commit(_ previous: FreeCanvasDocument) {
+    needsDisplay = true
+    updateLockAction()
+    guard previous != document else { return }
+    registerUndo(previous)
+    onChange(document)
+  }
+
+  private func registerUndo(_ previous: FreeCanvasDocument) {
+    let isReplay = history.isUndoing || history.isRedoing
+    if !isReplay { history.beginUndoGrouping() }
+    history.registerUndo(withTarget: self) { target in
+      let current = target.document
+      target.document = previous
+      let selectable = previous.objects.lazy.filter { target.tool == .lock || !$0.isLocked }.map(\.id)
+      target.selected.formIntersection(Set(selectable))
+      target.updateLockAction()
+      target.registerUndo(current)
+      target.onChange(previous)
+      target.needsDisplay = true
+    }
+    if !isReplay { history.endUndoGrouping() }
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    let local = convert(event.locationInWindow, from: nil)
+    let p = world(local)
+    finishEditing()
+    window?.makeFirstResponder(self)
+    let additive = event.modifierFlags.contains(.shift)
+    if spacePanHeld {
+      gesture = .pan(local, viewport.offset)
+      NSCursor.closedHand.set()
+      return
+    }
+    switch tool {
+    case .hand:
+      gesture = .pan(local, viewport.offset)
+      NSCursor.closedHand.set()
+    case .pen, .shape:
+      let color = ink.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0.55, green: 0.43, blue: 0.87, alpha: 1)
+      var stroke = FreeCanvasObject(kind: tool == .shape ? .shape : .stroke)
+      stroke.points = tool == .shape ? [p, p] : [p]
+      if tool == .shape {
+        stroke.shape = activeShape
+        stroke.filled = activeShape.supportsFill && shapeFilled
+      }
+      stroke.rgba = [Double(color.redComponent), Double(color.greenComponent),
+                     Double(color.blueComponent), Double(color.alphaComponent)]
+      stroke.width = penWidth
+      draftStroke = stroke
+      gesture = .ink
+    case .text:
+      if let row = hit(p, textOnly: true) { edit(row) }
+      else {
+        var row = FreeCanvasObject(kind: .text)
+        row.frame = CGRect(x: p.x, y: p.y, width: 240, height: 34)
+        row.width = 16
+        edit(row)
+      }
+    case .eraser:
+      gesture = .erase(document)
+      lastErasePoint = p
+      erase(from: p, to: p)
+    case .lasso:
+      gesture = .lasso(additive ? selected : [])
+      if !additive { selected = [] }
+      polygon = [p]
+    case .lock:
+      if let row = hit(p, includeLocked: true) {
+        if additive {
+          if selected.contains(row.id) { selected.remove(row.id) } else { selected.insert(row.id) }
+        } else { selected = [row.id] }
+      } else if !additive { selected = [] }
+    case .select:
+      let clicked = hit(p)
+      if clicked == nil, !additive, let row = hit(p, includeLocked: true), row.isLocked,
+         selected.count < 2 || selectionBounds()?.contains(p) != true {
+        selected = [row.id]
+        gesture = nil
+        break
+      }
+      if event.clickCount == 2, !additive, clicked == nil,
+        !(lockSelection == .unlocked && (selectionBounds().map { isResizeHandle($0, near: local) } ?? false)) {
+        gesture = nil
+        selected = []
+        onBlankDoubleClick?()
+        break
+      }
+      if lockSelection == .locked && clicked != nil { selected = [] }
+      if lockSelection == .unlocked, let rect = selectionBounds(), isResizeHandle(rect, near: local) {
+        gesture = .resize(document, rect, p)
+      } else if !additive, let rect = selectionBounds(), rect.contains(p),
+                clicked == nil || (selected.count > 1 && clicked.map { !selected.contains($0.id) } == true) {
+        // A short click still selects/deselects normally. A drag from the gap grabs the group.
+        draggedSelectionInterior = false
+        gesture = .moveFromInterior(document, p, clickTarget: clicked?.id)
+      } else if let row = clicked {
+        if row.kind == .text && event.clickCount == 2 { edit(row); break }
+        if additive {
+          if selected.contains(row.id) { selected.remove(row.id) } else { selected.insert(row.id) }
+        } else if !selected.contains(row.id) { selected = [row.id] }
+        if !selected.isEmpty { gesture = .move(document, p) }
+      } else if !additive {
+        if hit(p, includeLocked: true)?.isLocked == true {
+          // A locked object cannot be selected, but it is not blank background.
+          selected = []
+          gesture = nil
+        } else {
+          draggedBlankCanvas = false
+          gesture = .panFromBlank(local, viewport.offset)
+        }
+      }
+    }
+    needsDisplay = true
+  }
+
+  override func mouseDragged(with event: NSEvent) {
+    let local = convert(event.locationInWindow, from: nil)
+    let p = world(local)
+    switch gesture {
+    case .ink:
+      if let shape = draftStroke?.shape, let first = draftStroke?.points.first {
+        draftStroke?.points = [first, shape.end(from: first, to: p)]
+      } else if let last = draftStroke?.points.last, hypot(last.x - p.x, last.y - p.y) >= 0.8 / viewport.zoom {
+        draftStroke?.points.append(p)
+      }
+    case .erase:
+      erase(from: lastErasePoint ?? p, to: p)
+      lastErasePoint = p
+    case .lasso:
+      if let last = polygon.last, hypot(last.x - p.x, last.y - p.y) >= 2 / viewport.zoom {
+        polygon.append(p)
+      }
+    case .move(let previous, let start):
+      translateSelection(previous, dx: p.x - start.x, dy: p.y - start.y)
+    case .moveFromInterior(let previous, let start, _):
+      let dx = p.x - start.x, dy = p.y - start.y
+      if draggedSelectionInterior || hypot(dx, dy) * viewport.zoom >= 3 {
+        draggedSelectionInterior = true
+        translateSelection(previous, dx: dx, dy: dy)
+      }
+    case .resize(let previous, let rect, let start):
+      let delta = CGPoint(x: p.x - start.x, y: p.y - start.y)
+      let w = max(rect.width, 3), h = max(rect.height, 3)
+      var sx = min(20, max(0.08, 1 + delta.x / w))
+      var sy = min(20, max(0.08, 1 + delta.y / h))
+      let proportional = event.modifierFlags.contains(.shift) && !singleTextSelected
+      if proportional {
+        let scale = min(20, max(0.08, 1 + (delta.x * w + delta.y * h) / (w * w + h * h)))
+        sx = scale; sy = scale
+      }
+      func scaled(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: rect.minX + (point.x - rect.minX) * sx,
+                y: rect.minY + (point.y - rect.minY) * sy)
+      }
+      transform(previous) { row in
+        if row.kind != .text && row.kind != .image {
+          row.points = row.points.map(scaled)
+          row.transformContour(scaled)
+          if abs(sx - sy) > 0.0001 {
+            if row.shape == .square { row.shape = .rectangle }
+            if row.shape == .circle { row.shape = .ellipse }
+          }
+          if proportional { row.width = max(0.15, row.width * sx) }
+        } else if row.kind == .image {
+          row.frame = CGRect(origin: scaled(row.frame.origin),
+                             size: CGSize(width: max(1, row.frame.width * sx),
+                                          height: max(1, row.frame.height * sy)))
+        } else {
+          row.frame = CGRect(origin: scaled(row.frame.origin),
+                             size: CGSize(width: max(45, row.frame.width * sx), height: row.frame.height))
+          if proportional { row.width = min(150, max(6, row.width * sx)) }
+        }
+      }
+    case .pan(let start, let origin):
+      viewport.offset = CGPoint(x: origin.x + local.x - start.x, y: origin.y + local.y - start.y)
+      viewportMoved()
+    case .panFromBlank(let start, let origin):
+      let dx = local.x - start.x, dy = local.y - start.y
+      guard draggedBlankCanvas || hypot(dx, dy) >= 3 else { return }
+      draggedBlankCanvas = true
+      viewport.offset = CGPoint(x: origin.x + dx, y: origin.y + dy)
+      viewportMoved()
+      NSCursor.closedHand.set()
+    case nil: break
+    }
+    needsDisplay = true
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    if gesture != nil { mouseDragged(with: event) }
+    switch gesture {
+    case .ink:
+      if let stroke = draftStroke {
+        let start = stroke.points.first ?? .zero, end = stroke.points.last ?? .zero
+        if stroke.kind != .shape || hypot(start.x - end.x, start.y - end.y) >= 3 / viewport.zoom {
+          let previous = document
+          document.objects.append(stroke)
+          commit(previous)
+        }
+      }
+      draftStroke = nil
+    case .erase(let previous):
+      lastErasePoint = nil
+      commit(previous)
+    case .move(let previous, _), .resize(let previous, _, _):
+      commit(previous)
+    case .moveFromInterior(let previous, _, let clickTarget):
+      if draggedSelectionInterior { commit(previous) }
+      else { selected = clickTarget.map { [$0] } ?? [] }
+      draggedSelectionInterior = false
+    case .lasso(let initial):
+      selected = initial
+      guard polygon.count >= 3 else { polygon = []; gesture = nil; needsDisplay = true; return }
+      let shape = CGMutablePath()
+      shape.addLines(between: polygon)
+      shape.closeSubpath()
+      let enclosed = shape.normalized(using: .evenOdd)
+      for row in document.objects where !row.isLocked && intersects(row, lasso: enclosed) {
+        selected.insert(row.id)
+      }
+      if !selected.isEmpty { pick(.select) }
+      polygon = []
+    case .pan:
+      gesture = nil
+      activeCursor.set()
+    case .panFromBlank:
+      if !draggedBlankCanvas { selected = [] }
+      draggedBlankCanvas = false
+      gesture = nil
+      activeCursor.set()
+    case nil: break
+    }
+    gesture = nil
+    needsDisplay = true
+  }
+
+  private func translateSelection(_ previous: FreeCanvasDocument, dx: CGFloat, dy: CGFloat) {
+    transform(previous) { row in
+      if row.kind == .text || row.kind == .image {
+        row.frame.origin.x += dx
+        row.frame.origin.y += dy
+      } else {
+        let move: (CGPoint) -> CGPoint = { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+        row.points = row.points.map(move)
+        row.transformContour(move)
+      }
+    }
+  }
+
+  private func transform(_ previous: FreeCanvasDocument, _ change: (inout FreeCanvasObject) -> Void) {
+    document = previous
+    for i in document.objects.indices where !document.objects[i].isLocked && selected.contains(document.objects[i].id) {
+      change(&document.objects[i])
+    }
+  }
+
+  private func erase(from: CGPoint, to: CGPoint) {
+    let radius = 5 / viewport.zoom
+    let mask: CGPath
+    if hypot(to.x - from.x, to.y - from.y) < 0.0001 {
+      mask = CGPath(ellipseIn: CGRect(x: from.x - radius, y: from.y - radius,
+                                     width: 2 * radius, height: 2 * radius), transform: nil)
+    } else {
+      let trail = CGMutablePath()
+      trail.move(to: from)
+      trail.addLine(to: to)
+      mask = trail.copy(strokingWithWidth: 2 * radius, lineCap: .round, lineJoin: .round,
+                        miterLimit: 10, transform: .identity)
+    }
+    let swept = mask.boundingBoxOfPath
+    var changed = false
+    document.objects = document.objects.compactMap { original in
+      guard !original.isLocked, original.kind == .stroke || original.kind == .shape,
+            swept.intersects(objectBounds(original)), let area = original.inkArea(),
+            !area.intersection(mask).isEmpty else { return original }
+      changed = true
+      let remainder = area.subtracting(mask)
+      guard !remainder.isEmpty else { return nil }
+      var row = original
+      row.cutContour = CanvasPathCommand.extract(remainder)
+      return row
+    }
+    if changed, document.objects.contains(where: { $0.cutContour != nil }) {
+      document.version = 2
+    }
+    selected.formIntersection(Set(document.objects.map(\.id)))
+  }
+
+  private func hit(_ point: CGPoint, textOnly: Bool = false, includeLocked: Bool = false) -> FreeCanvasObject? {
+    document.objects.reversed().first { row in
+      guard includeLocked || !row.isLocked else { return false }
+      if row.kind == .text { return objectBounds(row).contains(point) }
+      if row.kind == .image { return !textOnly && objectBounds(row).contains(point) }
+      guard !textOnly, objectBounds(row).insetBy(dx: -5 / viewport.zoom, dy: -5 / viewport.zoom).contains(point) else { return false }
+      if row.cutContour != nil {
+        return row.inkArea()?.contains(point) == true
+      }
+      if let path = shapePath(row) {
+        if row.filled == true && path.contains(point) { return true }
+        return path.copy(strokingWithWidth: row.width + 10 / viewport.zoom, lineCap: .round,
+          lineJoin: .round, miterLimit: 10, transform: .identity).contains(point)
+      }
+      return segments(row.points).contains { distance(point, $0) <= row.width / 2 + 5 / viewport.zoom }
+    }
+  }
+
+  private func selectionBounds() -> CGRect? {
+    var rect = CGRect.null
+    for row in document.objects where selected.contains(row.id) { rect = rect.union(objectBounds(row)) }
+    return rect.isNull ? nil : rect
+  }
+
+  private var singleTextSelected: Bool {
+    selected.count == 1 && document.objects.contains { selected.contains($0.id) && $0.kind == .text }
+  }
+
+  private func resizeHandlePoint(_ rect: CGRect) -> CGPoint {
+    let outline = screen(rect).insetBy(dx: -4, dy: -4)
+    return CGPoint(x: outline.maxX, y: outline.maxY)
+  }
+
+  private func isResizeHandle(_ rect: CGRect, near p: CGPoint) -> Bool {
+    let handle = resizeHandlePoint(rect)
+    return hypot(handle.x - p.x, handle.y - p.y) <= 10
+  }
+
+  private func font(_ row: FreeCanvasObject, factor: Double = 1) -> NSFont {
+    .systemFont(ofSize: min(750, max(1, row.width * factor)))
+  }
+
+  private func shapePath(_ row: FreeCanvasObject) -> CGPath? {
+    guard row.kind == .shape, let shape = row.shape, row.points.count == 2 else { return nil }
+    return shape.path(from: row.points[0], to: row.points[1])
+  }
+
+  private func objectBounds(_ row: FreeCanvasObject) -> CGRect {
+    if let contour = row.cutContour { return CanvasPathCommand.path(contour).boundingBoxOfPath }
+    if row.kind == .image { return row.frame }
+    if row.kind == .text {
+      let width = max(row.frame.width, 45)
+      let content = row.text.isEmpty ? " " : row.text + (row.text.hasSuffix("\n") ? " " : "")
+      let height = (content as NSString).boundingRect(
+        with: CGSize(width: width - 12, height: 1_000_000), options: drawingOptions,
+        attributes: [.font: font(row)]).height
+      return CGRect(origin: row.frame.origin, size: CGSize(width: width, height: max(26, ceil(height) + 10)))
+    }
+    if let path = shapePath(row) {
+      return path.boundingBoxOfPath.insetBy(dx: -max(0.5, row.width / 2), dy: -max(0.5, row.width / 2))
+    }
+    guard let first = row.points.first else { return .null }
+    var x0 = first.x, x1 = first.x, y0 = first.y, y1 = first.y
+    for p in row.points { x0 = min(x0, p.x); x1 = max(x1, p.x); y0 = min(y0, p.y); y1 = max(y1, p.y) }
+    let inset = max(0.5, row.width / 2)
+    return CGRect(x: x0 - inset, y: y0 - inset, width: x1 - x0 + 2 * inset, height: y1 - y0 + 2 * inset)
+  }
+
+  private func edit(_ row: FreeCanvasObject) {
+    selected = [row.id]
+    editing = row
+    let view = NSTextView(frame: .zero)
+    view.delegate = self
+    view.isRichText = false
+    view.isEditable = true
+    view.isSelectable = true
+    view.drawsBackground = true
+    view.backgroundColor = FreeCanvasAppearance.background(defaults)
+    view.textColor = FreeCanvasAppearance.foreground(defaults)
+    view.textContainerInset = CGSize(width: 6 * viewport.zoom, height: 5 * viewport.zoom)
+    view.textContainer?.lineFragmentPadding = 0
+    view.textContainer?.widthTracksTextView = true
+    view.textContainer?.heightTracksTextView = false
+    view.isVerticallyResizable = false
+    view.isHorizontallyResizable = false
+    view.allowsUndo = true
+    view.font = font(row, factor: viewport.zoom)
+    view.string = row.text
+    view.setAccessibilityLabel("Текст на свободном полотне")
+    editor = view
+    addSubview(view)
+    positionEditor()
+    window?.makeFirstResponder(view)
+    view.setSelectedRange(NSRange(location: (row.text as NSString).length, length: 0))
+    needsDisplay = true
+  }
+
+  func textDidChange(_ notification: Notification) { positionEditor() }
+
+  func textDidEndEditing(_ notification: Notification) { finishEditing() }
+
+  private func positionEditor() {
+    guard var row = editing, let editor = editor else { return }
+    row.text = editor.string
+    let wantedFont = font(row, factor: viewport.zoom)
+    if editor.font != wantedFont { editor.font = wantedFont }
+    editor.textContainerInset = CGSize(width: 6 * viewport.zoom, height: 5 * viewport.zoom)
+    let rect = screen(objectBounds(row))
+    editor.frame = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: max(22, rect.height + 4))
+  }
+
+  func finishEditing() {
+    guard let editor = editor, var row = editing else { return }
+    self.editor = nil
+    editing = nil
+    editor.delegate = nil
+    row.text = editor.string
+    let previous = document
+    if let index = document.objects.firstIndex(where: { $0.id == row.id }) {
+      if row.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        document.objects.remove(at: index)
+        selected.remove(row.id)
+      } else { document.objects[index] = row }
+    } else if !row.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { document.objects.append(row) }
+    else { selected.remove(row.id) }
+    editor.removeFromSuperview()
+    commit(previous)
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
+    FreeCanvasAppearance.background(defaults).setFill()
+    dirtyRect.fill()
+    if let cell = FreeCanvasAppearance.squareSpacing(defaults, zoom: viewport.zoom) {
+      drawSquares(dirtyRect, cell: cell)
+    } else {
+      drawDots(dirtyRect)
+    }
+    for row in document.objects where row.id != editing?.id {
+      drawObject(row, in: dirtyRect)
+    }
+    if let draftStroke = draftStroke { drawObject(draftStroke, in: dirtyRect) }
+    let accent = NSColor.controlAccentColor
+    if let rect = selectionBounds(), editing == nil, gestureIsNotLasso {
+      accent.setStroke()
+      accent.setFill()
+      let contour = NSBezierPath(roundedRect: screen(rect).insetBy(dx: -4, dy: -4), xRadius: 4, yRadius: 4)
+      contour.lineWidth = 1
+      contour.stroke()
+      if tool != .lock && lockSelection == .unlocked {
+        let point = resizeHandlePoint(rect)
+        NSBezierPath(ovalIn: CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8)).fill()
+      }
+    }
+    if let first = polygon.first {
+      let line = NSBezierPath()
+      line.move(to: screen(first))
+      for p in polygon.dropFirst() { line.line(to: screen(p)) }
+      if polygon.count > 2 {
+        line.close()
+        accent.withAlphaComponent(0.09).setFill()
+        line.fill()
+      }
+      accent.setStroke()
+      line.lineWidth = 1.1
+      line.setLineDash([5, 4], count: 2, phase: 0)
+      line.stroke()
+    }
+  }
+
+  private var gestureIsNotLasso: Bool {
+    if case .lasso = gesture { return false }
+    return true
+  }
+
+  private func drawSquares(_ dirty: CGRect, cell: CGFloat) {
+    let tint = FreeCanvasAppearance.foreground(defaults)
+    let scale = max(1, window?.backingScaleFactor ?? 1)
+    let pixel = 1 / scale
+    let dirty = dirty.insetBy(dx: -pixel, dy: -pixel)
+    func drawLines(spacing: CGFloat, opacity: CGFloat) {
+      let lines = NSBezierPath()
+      lines.lineWidth = pixel
+      let x = viewport.offset.x.truncatingRemainder(dividingBy: spacing)
+      let y = viewport.offset.y.truncatingRemainder(dividingBy: spacing)
+      let firstX = x + floor((dirty.minX - x) / spacing) * spacing
+      let firstY = y + floor((dirty.minY - y) / spacing) * spacing
+      for candidate in stride(from: firstX, through: dirty.maxX, by: spacing) {
+        let v = (floor(candidate * scale) + 0.5) / scale
+        lines.move(to: CGPoint(x: v, y: dirty.minY))
+        lines.line(to: CGPoint(x: v, y: dirty.maxY))
+      }
+      for candidate in stride(from: firstY, through: dirty.maxY, by: spacing) {
+        let v = (floor(candidate * scale) + 0.5) / scale
+        lines.move(to: CGPoint(x: dirty.minX, y: v))
+        lines.line(to: CGPoint(x: dirty.maxX, y: v))
+      }
+      tint.withAlphaComponent(opacity).setStroke()
+      lines.stroke()
+    }
+    drawLines(spacing: cell, opacity: 0.065)
+    drawLines(spacing: cell * 5, opacity: 0.14)
+  }
+
+  private func drawDots(_ dirty: CGRect) {
+    guard let spacing = FreeCanvasAppearance.dotSpacing(defaults, zoom: viewport.zoom) else { return }
+    let dots = NSBezierPath()
+    let insetDirty = dirty.insetBy(dx: -1, dy: -1)
+    let baseX = viewport.offset.x.truncatingRemainder(dividingBy: spacing)
+    let baseY = viewport.offset.y.truncatingRemainder(dividingBy: spacing)
+    let startX = baseX + floor((insetDirty.minX - baseX) / spacing) * spacing
+    let startY = baseY + floor((insetDirty.minY - baseY) / spacing) * spacing
+    for x in stride(from: startX, through: insetDirty.maxX, by: spacing) {
+      for y in stride(from: startY, through: insetDirty.maxY, by: spacing) {
+        dots.appendOval(in: CGRect(x: x, y: y, width: 1.6, height: 1.6))
+      }
+    }
+    FreeCanvasAppearance.foreground(defaults).withAlphaComponent(0.19).setFill()
+    dots.fill()
+  }
+
+  private func drawObject(_ row: FreeCanvasObject, in dirty: CGRect) {
+    let rect = screen(objectBounds(row))
+    guard rect.intersects(dirty.insetBy(dx: -2, dy: -2)) else { return }
+    if row.kind == .image {
+      if let id = row.imageID, let image = resolvedImage(id) {
+        image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1,
+                   respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high])
+      } else {
+        NSColor.secondaryLabelColor.withAlphaComponent(0.12).setFill()
+        rect.fill()
+        let label = "Изображение недоступно" as NSString
+        label.draw(with: rect.insetBy(dx: 6, dy: 6), options: drawingOptions,
+                   attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
+      }
+    } else if row.kind == .text {
+      (row.text as NSString).draw(with: rect.insetBy(dx: 6 * viewport.zoom, dy: 5 * viewport.zoom),
+        options: drawingOptions, attributes: [.font: font(row, factor: viewport.zoom), .foregroundColor: FreeCanvasAppearance.foreground(defaults)])
+    } else if let first = row.points.first {
+      let c = row.rgba
+      let color = c.count == 4 ? NSColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: c[3]) : ink
+      let lineWidth = max(0.35, row.width * viewport.zoom)
+      if let contour = row.cutContour, let context = NSGraphicsContext.current?.cgContext {
+        var transform = CGAffineTransform(a: viewport.zoom, b: 0, c: 0, d: viewport.zoom,
+                                          tx: viewport.offset.x, ty: viewport.offset.y)
+        if let position = CanvasPathCommand.path(contour).copy(using: &transform) {
+          context.saveGState()
+          context.setFillColor(color.cgColor)
+          context.addPath(position)
+          context.fillPath()
+          context.restoreGState()
+        }
+      } else if let path = shapePath(row), let context = NSGraphicsContext.current?.cgContext {
+        var transform = CGAffineTransform(a: viewport.zoom, b: 0, c: 0, d: viewport.zoom,
+                                          tx: viewport.offset.x, ty: viewport.offset.y)
+        if let position = path.copy(using: &transform) {
+          context.saveGState()
+          context.setFillColor(color.cgColor)
+          context.setStrokeColor(color.cgColor)
+          context.setLineWidth(lineWidth)
+          context.setLineCap(.round)
+          context.setLineJoin(.round)
+          context.addPath(position)
+          context.drawPath(using: row.filled == true ? .fillStroke : .stroke)
+          context.restoreGState()
+        }
+      } else if row.points.count == 1 {
+        color.setFill()
+        let p = screen(first)
+        NSBezierPath(ovalIn: CGRect(x: p.x - lineWidth / 2, y: p.y - lineWidth / 2,
+                                    width: lineWidth, height: lineWidth)).fill()
+      } else {
+        color.setStroke()
+        let line = NSBezierPath()
+        line.lineWidth = lineWidth
+        line.lineCapStyle = .round
+        line.lineJoinStyle = .round
+        line.move(to: screen(first))
+        for p in row.points.dropFirst() { line.line(to: screen(p)) }
+        line.stroke()
+      }
+    }
+  }
+
+  private func resolvedImage(_ id: UUID) -> NSImage? {
+    let key = id as NSUUID
+    if let cached = cachedImages.object(forKey: key) { return cached }
+    guard let image = loadImage(id) else { return nil }
+    let cost = min(Double(Int.max / 2), max(1, image.size.width * image.size.height * 4))
+    if cost.isFinite { cachedImages.setObject(image, forKey: key, cost: Int(cost)) }
+    return image
+  }
+
+  private typealias Edge = (CGPoint, CGPoint)
+  private func segments(_ points: [CGPoint]) -> [Edge] {
+    if points.count == 1 { return [(points[0], points[0])] }
+    return Array(zip(points, points.dropFirst()))
+  }
+
+  private func distance(_ p: CGPoint, _ edge: Edge) -> Double {
+    let (a, b) = edge
+    let dx = b.x - a.x, dy = b.y - a.y
+    let length2 = dx * dx + dy * dy
+    if length2 == 0 { return hypot(p.x - a.x, p.y - a.y) }
+    let s = max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length2))
+    return hypot(p.x - (a.x + s * dx), p.y - (a.y + s * dy))
+  }
+
+  private func intersects(_ row: FreeCanvasObject, lasso: CGPath) -> Bool {
+    let bounds = objectBounds(row)
+    guard bounds.intersects(lasso.boundingBoxOfPath) else { return false }
+    if let ink = row.inkArea() {
+      return !ink.intersection(lasso).isEmpty
+    }
+    let area = CGPath(rect: bounds, transform: nil)
+    return !area.intersection(lasso).isEmpty
+  }
+
+}
+
+
+/// AppKit owns the asynchronous provider; this token removes only its private staging directory.
+private final class CanvasPromisedImageFolder {
+  let url: URL
+
+  init() throws {
+    url = FileManager.default.temporaryDirectory.appendingPathComponent("SimpleNotes-Image-Drop-\(UUID())", isDirectory: true)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+  }
+
+  deinit { try? FileManager.default.removeItem(at: url) }
+}

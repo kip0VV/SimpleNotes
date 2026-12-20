@@ -38,6 +38,8 @@ jobs:
         run: ./scripts/test-reading-focus.sh
       - name: Test application regression suite
         run: ./scripts/test.sh
+      - name: Test free canvas and lasso
+        run: bash scripts/test-free-canvas.sh
       - name: Show native test diagnostics
         if: always()
         run: |

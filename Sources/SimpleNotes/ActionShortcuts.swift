@@ -112,6 +112,9 @@ extension NotesApp {
       }
       guard !flags.intersection([.command, .option, .control]).isEmpty else { return event }
       let character = Self.shortcutCharacter(keyCode: UInt32(event.keyCode))
+      if let board = self.floatingWorkspace?.canvasBoard, board.hasFocus {
+        if character == "z", flags == [.command] || flags == [.command, .shift] { return event }
+      }
       if self.mode.selectedSegment == 1, character == "z",
         flags == [.command] || flags == [.command, .shift]
       {
@@ -273,6 +276,14 @@ extension NotesApp {
     if readingFocus.isActive && !["readingFocus", "preview", "save", "zoomIn", "zoomOut", "zoomReset",
       "noteFindNext", "noteFindPrevious", "dates", "theme"].contains(id) {
       leaveReadingFocus()
+    }
+    if let workspace = floatingWorkspace, let board = workspace.canvasBoard {
+      if ["zoomIn", "zoomOut", "zoomReset"].contains(id) {
+        board.dispatchZoom(id)
+        return
+      }
+      if action.formatTag != nil { return }
+      if ["preview", "editor", "readingFocus", "noteFind"].contains(id) { workspace.showRegularNote() }
     }
     if let tag = action.formatTag {
       let control = ModernButton()

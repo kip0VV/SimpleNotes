@@ -50,14 +50,8 @@ func runLayoutChecks(notes: NotesApp) {
   check(abs(notes.topics.font!.pointSize - 21.84) < 0.01,
                "Topic picker and topic button scale with header")
   check(notes.defaults.double(forKey: "topicScale") == 1.4, "Topic scale persists")
-  notes.handleHorizontalGesture(delta: 20)
-  check(notes.menuVisible, "Default swipe reveals menu")
-  notes.handleHorizontalGesture(delta: -20)
-  check(!notes.menuVisible, "Opposite swipe hides menu")
-  notes.defaults.set(true, forKey: "reverseSidebarSwipe")
-  notes.handleHorizontalGesture(delta: -20)
-  check(notes.menuVisible, "Reversed swipe preference applies")
-  notes.defaults.set(false, forKey: "reverseSidebarSwipe")
+  notes.setMenuVisible(true)
+  check(notes.menuVisible, "Manual control reveals the menu")
   notes.suppressHoverUntil = .distantPast
   notes.manualRevealUntil = .distantPast
   notes.autoHide.state = .on

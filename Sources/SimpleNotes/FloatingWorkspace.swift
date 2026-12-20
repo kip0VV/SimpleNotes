@@ -77,6 +77,7 @@ struct WorkspaceResizeEdges: OptionSet {
 
 final class WorkspacePanelView: NSView {
   var resizeEnabled = true
+  var showingCanvas = false { didSet { window?.invalidateCursorRects(for: self) } }
   var onEdgeResize: ((CGFloat, CGFloat, WorkspaceResizeEdges) -> Void)?
   var onEdgeFinish: (() -> Void)?
   private func edges(at point: NSPoint) -> WorkspaceResizeEdges {
@@ -122,6 +123,7 @@ final class WorkspacePanelView: NSView {
         Self.diagonalCursor(descending: edge.contains(.left) == edge.contains(.top)).set()
       } else { (horizontal ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).set() }
     } else {
+      if showingCanvas { return }
       let hit = hitTest(convert(point, to: superview))
       if hit is NSTextView || (hit as? NSTextField)?.isEditable == true { NSCursor.iBeam.set() }
       else if hit === header && !header.isLocked { NSCursor.openHand.set() }
@@ -129,7 +131,7 @@ final class WorkspacePanelView: NSView {
     }
   }
   override func resetCursorRects() {
-    addCursorRect(bounds, cursor: .arrow)
+    if !showingCanvas { addCursorRect(bounds, cursor: .arrow) }
     guard resizeEnabled, !header.isLocked else { return }
     addCursorRect(NSRect(x: 0, y: 7, width: 7, height: max(0, bounds.height - 14)), cursor: .resizeLeftRight)
     addCursorRect(NSRect(x: bounds.width - 7, y: 7, width: 7, height: max(0, bounds.height - 14)), cursor: .resizeLeftRight)
@@ -775,7 +777,10 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     if id == "tools" { info?.refresh() }
     activatePanel(containing: panel(id))
     rebuildRail(); layout(); saveLayout()
-    if id == "editor" && app.mode.selectedSegment == 0 { app.window.makeFirstResponder(app.editor) }
+    if id == "editor" {
+      if let canvasBoard { canvasBoard.focusCanvas() }
+      else if app.mode.selectedSegment == 0 { app.window.makeFirstResponder(app.editor) }
+    }
   }
   @objc private func detachFromMenu(_ item: NSMenuItem) {
     if let id = item.representedObject as? String { detachPanel(id, at: nil) }
@@ -831,6 +836,9 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   let read = ModernButton(title: "Чтение", target: nil, action: nil)
   let more = NSPopUpButton(frame: .zero, pullsDown: true)
   let viewMenu = NSMenu(title: "Вид")
+  var canvasBoard: FreeCanvasView?
+  var canvasBoardID: UUID?
+  var unsavedCanvasDocuments: [URL: [UUID: FreeCanvasDocument]] = [:]
   private(set) var frames: [String: WorkspacePanelFrame] = [:]
   private var dragStart: [String: WorkspacePanelFrame] = [:]
   private var collapsePending: Set<String> = []
@@ -860,7 +868,6 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   var refreshWheel: ModernButton?
   var refreshStatus: NSTextField?
   var libraryCount: NSTextField?
-  var noteTabs: WorkspaceNoteTabs!
   var contextFormat: ContextFormatBar!
   private var toolsBeforeQuick = false
   private var hasToolsLayout = false
@@ -939,7 +946,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     for (id, _) in workspace.panels { workspace.configureDrag(id) }
     workspace.configureControls()
     workspace.captureCompactConstraints()
-    workspace.installNoteTabs()
+    workspace.installContextFormat()
     workspace.restoreLayout()
     workspace.installViewMenu()
     workspace.timer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak workspace] _ in
@@ -998,14 +1005,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     host.addSubview(toolsPanel, positioned: .above, relativeTo: nil)
     layout(); saveLayout()
   }
-  private func installNoteTabs() {
-    noteTabs = WorkspaceNoteTabs(app: app)
-    let tabs = noteTabs!; tabs.translatesAutoresizingMaskIntoConstraints = false
-    tabs.record(app.currentURL)
-    main.body.addSubview(tabs)
-    NSLayoutConstraint.activate([tabs.leadingAnchor.constraint(equalTo: main.body.leadingAnchor, constant: 24),
-      tabs.trailingAnchor.constraint(equalTo: main.body.trailingAnchor, constant: -24),
-      tabs.topAnchor.constraint(equalTo: main.body.topAnchor, constant: 7), tabs.heightAnchor.constraint(equalToConstant: 22)])
+  private func installContextFormat() {
     contextFormat = ContextFormatBar(app: app)
     let bar = contextFormat!; bar.translatesAutoresizingMaskIntoConstraints = false
     main.body.addSubview(bar)
@@ -1018,7 +1018,6 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   }
   func updateContextFormatting() { contextFormat?.update() }
   func recordActiveNote() {
-    noteTabs?.record(app.currentURL)
     selectPanel("editor")
     refreshControls()
   }
@@ -1163,6 +1162,19 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   }
   private func installViewMenu() {
     viewMenu.delegate = self
+    let normal = NSMenuItem(title: "Обычная заметка", action: #selector(showRegularNote), keyEquivalent: "")
+    normal.target = self
+    viewMenu.addItem(normal)
+    let canvas = NSMenuItem(title: "Свободное полотно", action: #selector(showFreeCanvas), keyEquivalent: "")
+    canvas.target = self
+    viewMenu.addItem(canvas)
+    let zoomEditor = NSMenuItem(title: "Развернуть заметку / вернуть размер", action: #selector(toggleEditorSize), keyEquivalent: "")
+    zoomEditor.target = self
+    viewMenu.addItem(zoomEditor)
+    let exportCanvas = NSMenuItem(title: "Экспортировать заметку и полотно…", action: #selector(exportFreeCanvasNote), keyEquivalent: "")
+    exportCanvas.target = self
+    viewMenu.addItem(exportCanvas)
+    viewMenu.addItem(.separator())
     for (id, title) in panelChoices { viewMenu.addItem(menuItem(title, id)) }
     viewMenu.addItem(.separator())
     let reading = NSMenuItem(title: "Чтение / редактирование", action: #selector(toggleReading), keyEquivalent: "")
@@ -1201,6 +1213,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   }
   func menuNeedsUpdate(_ menu: NSMenu) {
     for item in menu.items {
+      if item.action == #selector(showFreeCanvas) { item.state = canvasBoard == nil ? .off : .on }
+      if item.action == #selector(showRegularNote) { item.state = canvasBoard == nil ? .on : .off }
       if let id = item.representedObject as? String { item.state = isVisible(id) ? .on : .off }
     }
   }
@@ -1214,10 +1228,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     titleDividerOffset?.constant = reading ? 0 : 4
     titleDividerThickness?.constant = reading ? 0 : 0.5
     bodyWithoutSearch?.constant = reading ? 0 : 6
-    if let tabs = noteTabs {
-      tabs.isHidden = app.quickMode || !compact || tabs.urls.isEmpty
-      if let top = compactEditorLayout.first { top.constant = reading ? (tabs.isHidden ? 4 : 33) : (tabs.isHidden ? 12 : 35) }
-    }
+    compactEditorLayout.first?.constant = reading ? 4 : 12
     if reading { app.titleHeight.constant = 0 }
     else if compact, !app.quickMode {
       let width = max(120, main.body.bounds.width - 48)
@@ -1234,6 +1245,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     for (id, control) in settingsChecks { control.state = isVisible(id) ? .on : .off }
   }
   @objc func toggleReading() {
+    if canvasBoard != nil { showRegularNote() }
     if app.quickMode { app.expandQuickNote() }
     app.leaveReadingFocus()
     app.mode.selectedSegment = app.mode.selectedSegment == 1 ? 0 : 1
@@ -1458,9 +1470,23 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     if let group, let data = try? JSONEncoder().encode(group) {
       app.defaults.set(data, forKey: "workspacePanelGroup")
     } else { app.defaults.removeObject(forKey: "workspacePanelGroup") }
-    if let data = try? JSONEncoder().encode(frames) { app.defaults.set(data, forKey: "floatingWorkspaceLayout") }
+    var restingFrames = frames
+    for (id, frame) in maximized {
+      if id == "group" { for member in groupedPanels { restingFrames[member] = frame } }
+      else { restingFrames[id] = frame }
+    }
+    if let data = try? JSONEncoder().encode(restingFrames) { app.defaults.set(data, forKey: "floatingWorkspaceLayout") }
     app.defaults.set(embeddedVisible.sorted(), forKey: "workspaceEmbeddedPanels")
   }
+  func updateEditorChrome() {
+    let boardVisible = canvasBoard != nil && !app.quickMode
+    main.header.isHidden = app.quickMode || boardVisible
+    main.body.isHidden = boardVisible
+    canvasBoard?.isHidden = !boardVisible
+    main.contentTop.constant = app.quickMode || boardVisible ? 0 : 42
+    if main.showingCanvas != boardVisible { main.showingCanvas = boardVisible }
+  }
+
   func layout() {
     guard !adjusting, !app.readingFocus.isActive else { return }
     adjusting = true; defer { adjusting = false }
@@ -1473,9 +1499,9 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     }
     isQuick = quick
     if quick { restoreEditorLayout(activateLegacy: false) }
-    main.header.isHidden = quick; main.grip.isHidden = quick
+    updateEditorChrome()
+    main.grip.isHidden = quick
     main.resizeEnabled = !quick; sidebar.resizeEnabled = !quick
-    main.contentTop.constant = quick ? 0 : 42
     sidebar.isHidden = quick || !app.menuVisible
     for (id, view) in embedded { view.isHidden = quick || !embeddedVisible.contains(id) }
     if quick {
@@ -1580,11 +1606,22 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     for (_, panel) in panels { panel.alphaValue = 1 }
     layout(); saveLayout()
   }
+  @objc private func toggleEditorSize() {
+    setVisible("editor", true)
+    maximize("editor")
+  }
   func maximize(_ id: String) {
-    guard !locked, let frame = frames[id] else { return }
+    let target = groupedPanels.contains(id) ? (activePanel ?? id) : id
+    guard let frame = frames[target] else { return }
     let key = groupedPanels.contains(id) ? "group" : id
-    if let previous = maximized.removeValue(forKey: key) { frames[id] = previous }
-    else { maximized[key] = frame; frames[id] = WorkspacePanelFrame(x: 16, y: 16, width: host.bounds.width - 32, height: host.bounds.height - 32) }
+    if let previous = maximized.removeValue(forKey: key) {
+      frames[target] = previous
+    } else {
+      guard !locked else { return }
+      maximized[key] = frame
+      frames[target] = WorkspacePanelFrame(x: 16, y: 16, width: host.bounds.width - 32, height: host.bounds.height - 32)
+      activatePanel(containing: panel(target))
+    }
     layout(); saveLayout()
   }
   func applyStyle() {
@@ -1649,7 +1686,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       app.headerHeight.constant = 148 * max(0.7, app.defaults.double(forKey: "headerScale") == 0 ? 1 : app.defaults.double(forKey: "headerScale"))
       (app.saveNoteButton as? ModernButton)?.role = .primary
     }
-    main.header.isHidden = false
+    updateEditorChrome()
     applyStyle(); refreshControls()
   }
 }

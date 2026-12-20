@@ -110,6 +110,127 @@ final class QuietContextTable: NSTableView {
   }
 }
 
+/// An overlay thumb only: no native slot, opaque backdrop, or reserved gutter.
+final class SidebarNotesScroller: NSView {
+  private var progress: CGFloat = 0
+  private var proportion: CGFloat = 1
+  private var dragStart: (y: CGFloat, progress: CGFloat)?
+  var onScroll: ((CGFloat) -> Void)?
+  override var isFlipped: Bool { true }
+  override var isOpaque: Bool { false }
+
+  var thumbRect: CGRect {
+    let travel = bounds.height - 4
+    guard travel > 12, proportion < 1 else { return .zero }
+    let height = min(travel - 1, max(24, travel * proportion))
+    return CGRect(x: bounds.maxX - 6, y: 2 + (travel - height) * progress,
+                  width: 2.5, height: height)
+  }
+
+  func update(progress: CGFloat, proportion: CGFloat) {
+    self.progress = min(1, max(0, progress))
+    self.proportion = min(1, max(0, proportion))
+    isHidden = thumbRect.isEmpty
+    needsDisplay = true
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    let rect = thumbRect
+    guard !rect.isEmpty else { return }
+    ModernPalette.accent.withAlphaComponent(dragStart == nil ? 0.55 : 0.85).setFill()
+    NSBezierPath(roundedRect: rect, xRadius: 1.25, yRadius: 1.25).fill()
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !isHidden, let parent = superview, !thumbRect.isEmpty else { return nil }
+    let hit = thumbRect.insetBy(dx: -5, dy: -2).intersection(bounds)
+    return hit.contains(convert(point, from: parent)) ? self : nil
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    dragStart = (convert(event.locationInWindow, from: nil).y, progress)
+    needsDisplay = true
+  }
+
+  override func mouseDragged(with event: NSEvent) {
+    guard let start = dragStart, !thumbRect.isEmpty else { return }
+    let distance = bounds.height - 4 - thumbRect.height
+    guard distance > 0 else { return }
+    let dy = convert(event.locationInWindow, from: nil).y - start.y
+    onScroll?(min(1, max(0, start.progress + dy / distance)))
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    dragStart = nil
+    needsDisplay = true
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsDisplay = true
+  }
+}
+
+/// A floating library's size follows its viewport, not the former fixed sidebar width.
+final class SidebarNotesScrollView: NSScrollView {
+  private let thumbHitWidth: CGFloat = 12
+  let overlayThumb = SidebarNotesScroller(frame: .zero)
+  private var aligningOutline = false
+
+  func installOverlayThumb() {
+    overlayThumb.isHidden = true
+    overlayThumb.onScroll = { [weak self] progress in
+      guard let self else { return }
+      let clip = self.contentView
+      let document = clip.documentRect
+      let range = max(0, document.height - clip.bounds.height)
+      clip.scroll(to: CGPoint(x: clip.bounds.minX, y: document.minY + progress * range))
+      self.reflectScrolledClipView(clip)
+    }
+    addSubview(overlayThumb, positioned: .above, relativeTo: contentView)
+    tile()
+  }
+
+  override func reflectScrolledClipView(_ clip: NSClipView) {
+    super.reflectScrolledClipView(clip)
+    guard clip === contentView else { return }
+    updateOverlayThumb()
+  }
+
+  private func updateOverlayThumb() {
+    guard overlayThumb.superview === self else { return }
+    let clip = contentView
+    let viewport = clip.frame
+    overlayThumb.frame = CGRect(x: viewport.maxX - thumbHitWidth, y: viewport.minY,
+                                width: thumbHitWidth, height: viewport.height)
+    let document = clip.documentRect
+    let range = document.height - clip.bounds.height
+    if range > 0.5 {
+      overlayThumb.update(progress: (clip.bounds.minY - document.minY) / range,
+                          proportion: clip.bounds.height / document.height)
+    } else {
+      overlayThumb.update(progress: 0, proportion: 1)
+    }
+  }
+
+  override func tile() {
+    super.tile()
+    guard !aligningOutline else { return }
+    defer { updateOverlayThumb() }
+    guard let outline = documentView as? NSOutlineView,
+          let column = outline.tableColumns.first, contentView.bounds.width > 40 else { return }
+    aligningOutline = true
+    defer { aligningOutline = false }
+    let clipWidth = contentView.bounds.width
+    if abs(outline.frame.width - clipWidth) > 0.5 {
+      outline.setFrameSize(CGSize(width: clipWidth, height: outline.frame.height))
+    }
+    // Keep trailing stars and folder counts outside the invisible drag target.
+    let width = max(column.minWidth, clipWidth - thumbHitWidth - 4 - outline.intercellSpacing.width)
+    if abs(column.width - width) > 0.5 { column.width = width }
+  }
+}
+
 final class SnapOutline: NSOutlineView {
   private var contextRow: Int?
   override var clickedRow: Int { contextRow ?? super.clickedRow }

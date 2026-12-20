@@ -139,27 +139,8 @@ notes.titleField.stringValue = String(repeating: "Очень длинное на
 ws.refreshControls(); notes.window.contentView?.layoutSubtreeIfNeeded()
 check(notes.titleHeight.constant > 70 && notes.titleField.cell?.isScrollable == false, "Long title wraps and pushes divider down")
 notes.titleField.stringValue = titleBefore; ws.refreshControls()
-check(ws.noteTabs.urls.count >= 1, "Opened note recorded as a browser tab")
-let scratchTab = temporary.appendingPathComponent("Проверка двух вкладок.md")
-try "Тест.".write(to: scratchTab, atomically: true, encoding: .utf8)
-func tabChips() -> [NSStackView] {
-  let scroller = ws.noteTabs.subviews.first as? NSScrollView
-  return (scroller?.documentView as? NSStackView)?.arrangedSubviews.compactMap { $0 as? NSStackView } ?? []
-}
-notes.window.contentView?.layoutSubtreeIfNeeded()
-check(ws.noteTabs.frame.height <= 22.5, "Note tabs use a 22-point strip, not a large accent block")
-if ws.noteTabs.urls.count == 1 {
-  check(tabChips().first?.layer?.backgroundColor?.alpha == 0, "Single note tab has no competing pill")
-}
-ws.noteTabs.record(scratchTab)
-if let activeChip = tabChips().first(where: { row in
-  (row.arrangedSubviews.first as? NSButton)?.title == notes.currentURL?.deletingPathExtension().lastPathComponent
-}) {
-  check(activeChip.layer?.backgroundColor == ModernPalette.hover.cgColor, "Several tabs use neutral active highlight, not accent")
-  check(activeChip.arrangedSubviews.count == 2 && (activeChip.arrangedSubviews.last as? NSButton)?.image != nil,
-        "Close control stays inside the note tab")
-} else { check(false, "Active note remains identifiable among multiple tabs") }
-ws.noteTabs.removeDeletedEntries(in: scratchTab)
+check(ws.main.body.subviews.allSatisfy { !String(describing: type(of: $0)).contains("NoteTabs") },
+      "Ordinary notes do not mount a note-tab strip")
 
 let originalFormattingBody = notes.editor.string
 let formattingText = "🙂 Слово на строке"

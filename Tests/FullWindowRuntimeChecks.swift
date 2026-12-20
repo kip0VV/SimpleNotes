@@ -55,7 +55,6 @@ func runFullWindowRuntimeChecks(fixture: URL) throws {
     notes.hoverTimer?.invalidate()
     notes.previewRenderWork?.cancel()
     notes.indexQueue.cancelAllOperations()
-    if let monitor = notes.gestureMonitor { NSEvent.removeMonitor(monitor) }
     if let monitor = notes.actionKeyMonitor { NSEvent.removeMonitor(monitor) }
     notes.window.orderOut(nil)
   }

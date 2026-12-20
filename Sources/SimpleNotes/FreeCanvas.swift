@@ -1,0 +1,522 @@
+import Cocoa
+import Darwin
+import ImageIO
+import UniformTypeIdentifiers
+
+struct FreeCanvasDocument: Codable, Equatable {
+  var version = 1
+  var objects: [FreeCanvasObject] = []
+}
+
+struct FreeCanvasObject: Codable, Equatable {
+  enum Kind: String, Codable { case stroke, text, shape, image }
+  var id = UUID()
+  var kind: Kind
+  var points: [CGPoint] = []
+  var frame: CGRect = .zero
+  var text = ""
+  var rgba: [Double] = [0.55, 0.43, 0.87, 1]
+  var width: Double = 3
+  var shape: FreeCanvasShape? = nil
+  var filled: Bool? = nil
+  var imageID: UUID? = nil
+  var locked: Bool? = nil
+  var cutContour: [CanvasPathCommand]? = nil
+  var isLocked: Bool { locked == true }
+
+  func inkArea() -> CGPath? {
+    guard kind == .stroke || kind == .shape, let first = points.first else { return nil }
+    if let cutContour { return CanvasPathCommand.path(cutContour) }
+    if points.count == 1 {
+      return CGPath(ellipseIn: CGRect(x: first.x - width / 2, y: first.y - width / 2,
+                                     width: width, height: width), transform: nil)
+    }
+    let centerline: CGPath
+    if kind == .shape, let shape, points.count == 2 {
+      centerline = shape.path(from: first, to: points[1])
+    } else {
+      let line = CGMutablePath()
+      line.addLines(between: points)
+      centerline = line
+    }
+    let outline = centerline.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .round,
+                                  miterLimit: 10, transform: .identity)
+    return kind == .shape && filled == true ? centerline.union(outline) : outline
+  }
+
+  mutating func transformContour(_ transform: (CGPoint) -> CGPoint) {
+    guard let cutContour else { return }
+    self.cutContour = cutContour.map { command in
+      CanvasPathCommand(verb: command.verb, points: command.points.map(transform))
+    }
+  }
+}
+
+struct CanvasPathCommand: Codable, Equatable {
+  enum Verb: String, Codable { case move, line, quad, cubic, close }
+  var verb: Verb
+  var points: [CGPoint]
+
+  static func extract(_ path: CGPath) -> [Self] {
+    var commands: [Self] = []
+    path.applyWithBlock { pointer in
+      let element = pointer.pointee
+      let verb: Verb
+      let count: Int
+      switch element.type {
+      case .moveToPoint: (verb, count) = (.move, 1)
+      case .addLineToPoint: (verb, count) = (.line, 1)
+      case .addQuadCurveToPoint: (verb, count) = (.quad, 2)
+      case .addCurveToPoint: (verb, count) = (.cubic, 3)
+      case .closeSubpath: (verb, count) = (.close, 0)
+      @unknown default: return
+      }
+      commands.append(Self(verb: verb, points: (0..<count).map { element.points[$0] }))
+    }
+    return commands
+  }
+
+  static func path(_ commands: [Self]) -> CGPath {
+    let path = CGMutablePath()
+    for command in commands {
+      let p = command.points
+      switch (command.verb, p.count) {
+      case (.move, 1): path.move(to: p[0])
+      case (.line, 1): path.addLine(to: p[0])
+      case (.quad, 2): path.addQuadCurve(to: p[1], control: p[0])
+      case (.cubic, 3): path.addCurve(to: p[2], control1: p[0], control2: p[1])
+      case (.close, 0): path.closeSubpath()
+      default: continue
+      }
+    }
+    return path
+  }
+}
+
+enum FreeCanvasShape: String, Codable, CaseIterable {
+  case rectangle, square, ellipse, circle, line, arrow
+
+  var title: String {
+    switch self {
+    case .rectangle: return "Прямоугольник"
+    case .square: return "Квадрат"
+    case .ellipse: return "Овал"
+    case .circle: return "Круг"
+    case .line: return "Линия"
+    case .arrow: return "Стрелка"
+    }
+  }
+
+  var symbol: String {
+    switch self {
+    case .rectangle: return "rectangle"
+    case .square: return "square"
+    case .ellipse: return "oval"
+    case .circle: return "circle"
+    case .line: return "line.diagonal"
+    case .arrow: return "arrow.up.right"
+    }
+  }
+
+  var supportsFill: Bool { self != .line && self != .arrow }
+
+  /// Only creation constrains square/circle; their stored endpoints can be resized later.
+  func end(from start: CGPoint, to end: CGPoint) -> CGPoint {
+    guard self == .square || self == .circle else { return end }
+    let dx = end.x - start.x, dy = end.y - start.y
+    let size = max(abs(dx), abs(dy))
+    return CGPoint(x: start.x + (dx < 0 ? -size : size),
+                   y: start.y + (dy < 0 ? -size : size))
+  }
+
+  func path(from start: CGPoint, to end: CGPoint) -> CGPath {
+    let path = CGMutablePath()
+    let rect = CGRect(x: min(start.x, end.x), y: min(start.y, end.y),
+                      width: abs(end.x - start.x), height: abs(end.y - start.y))
+    switch self {
+    case .rectangle, .square: path.addRect(rect)
+    case .ellipse, .circle: path.addEllipse(in: rect)
+    case .line, .arrow:
+      path.move(to: start)
+      path.addLine(to: end)
+      let length = hypot(end.x - start.x, end.y - start.y)
+      if self == .arrow && length > 0.001 {
+        let ux = (end.x - start.x) / length, uy = (end.y - start.y) / length
+        let head = min(24, length * 0.32), halfWidth = head * 0.5
+        let base = CGPoint(x: end.x - head * ux, y: end.y - head * uy)
+        path.move(to: CGPoint(x: base.x - halfWidth * uy, y: base.y + halfWidth * ux))
+        path.addLine(to: end)
+        path.addLine(to: CGPoint(x: base.x + halfWidth * uy, y: base.y - halfWidth * ux))
+      }
+    }
+    return path
+  }
+}
+
+struct FreeCanvasViewport: Codable, Equatable {
+  var offset: CGPoint = .zero
+  var zoom: Double = 1
+}
+
+enum FreeCanvasAppearance {
+  static let notification = Notification.Name("SimpleNotesFreeCanvasAppearanceChanged")
+  static func background(_ defaults: UserDefaults) -> NSColor {
+    switch defaults.string(forKey: "freeCanvas.background") {
+    case "light": return NSColor(srgbRed: 0.96, green: 0.96, blue: 0.97, alpha: 1)
+    case "dark": return NSColor(srgbRed: 0.13, green: 0.13, blue: 0.15, alpha: 1)
+    case "custom":
+      return EditorStyle.color(defaults.string(forKey: "freeCanvas.backgroundHex") ?? "#242428")
+        ?? NSColor.windowBackgroundColor
+    default: return .windowBackgroundColor
+    }
+  }
+
+  static func foreground(_ defaults: UserDefaults) -> NSColor {
+    if [nil, "theme"].contains(defaults.string(forKey: "freeCanvas.background")) { return .labelColor }
+    guard let rgb = background(defaults).usingColorSpace(.sRGB) else { return .labelColor }
+    func linear(_ value: CGFloat) -> CGFloat {
+      value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+    let luminance = 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent)
+      + 0.0722 * linear(rgb.blueComponent)
+    return luminance > 0.179 ? .black : .white
+  }
+
+  static func squareSpacing(_ defaults: UserDefaults, zoom: CGFloat) -> CGFloat? {
+    let base: CGFloat
+    switch defaults.string(forKey: "freeCanvas.grid") {
+    case "squareSparse": base = 40
+    case "squareRegular": base = 24
+    case "squareDense": base = 14
+    default: return nil
+    }
+    guard zoom.isFinite, zoom > 0 else { return nil }
+    var pitch = base * zoom
+    while pitch < 7 { pitch *= 5 }
+    return pitch
+  }
+
+  static func dotSpacing(_ defaults: UserDefaults, zoom: CGFloat) -> CGFloat? {
+    switch defaults.string(forKey: "freeCanvas.grid") {
+    case "none", "squareSparse", "squareRegular", "squareDense": return nil
+    case "sparse": return max(16, 40 * zoom)
+    case "dense": return max(8, 14 * zoom)
+    default: return max(12, 24 * zoom)
+    }
+  }
+}
+
+enum FreeCanvasShortcut: String, CaseIterable {
+  case select, pen, text, eraser, lasso, hand, shape, lock
+  var key: String { "freeCanvas.shortcut." + rawValue }
+  var title: String {
+    switch self {
+    case .select: return "Выделение"
+    case .pen: return "Перо"
+    case .text: return "Текст"
+    case .eraser: return "Ластик"
+    case .lasso: return "Лассо"
+    case .hand: return "Ладонь"
+    case .shape: return "Фигуры"
+    case .lock: return "Замок"
+    }
+  }
+  var standard: String {
+    switch self {
+    case .select: return "v"
+    case .pen: return "p"
+    case .text: return "t"
+    case .eraser: return "e"
+    case .lasso: return "l"
+    case .hand: return "h"
+    case .shape: return "s"
+    case .lock: return "k"
+    }
+  }
+  func binding(_ defaults: UserDefaults) -> String { defaults.string(forKey: key) ?? standard }
+}
+
+struct FreeCanvasStore {
+  let root: URL
+  static let attribute = "io.github.kip0vv.SimpleNotes.canvas-id"
+
+  private static func fileError(_ note: URL, _ code: Int32) -> NSError {
+    NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: note.path])
+  }
+  static func id(for note: URL) throws -> UUID? {
+    var bytes = [UInt8](repeating: 0, count: 36)
+    let size = bytes.withUnsafeMutableBytes { getxattr(note.path, attribute, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW) }
+    if size < 0 {
+      let code = errno
+      if code == ENOATTR || code == ENOTSUP { return nil }
+      throw fileError(note, code)
+    }
+    guard size == 36, let id = UUID(uuidString: String(decoding: bytes, as: UTF8.self)) else {
+      throw CocoaError(.fileReadCorruptFile)
+    }
+    return id
+  }
+  static func setID(_ id: UUID, on note: URL, create: Bool = false) throws {
+    let bytes = Array(id.uuidString.utf8)
+    let options = XATTR_NOFOLLOW | (create ? XATTR_CREATE : 0)
+    guard bytes.withUnsafeBytes({ setxattr(note.path, attribute, $0.baseAddress, $0.count, 0, options) }) == 0 else {
+      throw fileError(note, errno)
+    }
+  }
+  private func file(_ id: UUID) -> URL {
+    root.appendingPathComponent(".simplenotes-canvases", isDirectory: true)
+      .appendingPathComponent(id.uuidString + ".json")
+  }
+  func ensureID(for note: URL) throws -> UUID {
+    if let id = try Self.id(for: note) { return id }
+    let id = UUID()
+    do { try Self.setID(id, on: note, create: true) }
+    catch {
+      if let existing = try Self.id(for: note) { return existing }
+      throw error
+    }
+    return id
+  }
+  func load(_ id: UUID) throws -> FreeCanvasDocument {
+    let bytes: Data
+    do { bytes = try Data(contentsOf: file(id)) }
+    catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
+      return FreeCanvasDocument()
+    }
+    let document = try JSONDecoder().decode(FreeCanvasDocument.self, from: bytes)
+    guard (1...2).contains(document.version) else {
+      throw NSError(domain: "SimpleNotes.Canvas", code: 1, userInfo: [NSLocalizedDescriptionKey: "Это полотно сохранено в другой версии SimpleNotes. Исходный файл не изменён."])
+    }
+    return document
+  }
+  func save(_ document: FreeCanvasDocument, id: UUID) throws {
+    let destination = file(id)
+    try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try JSONEncoder().encode(document).write(to: destination, options: .atomic)
+  }
+  private func imageFile(_ id: UUID) -> URL {
+    root.appendingPathComponent(".simplenotes-canvases/images", isDirectory: true)
+      .appendingPathComponent(id.uuidString + ".png")
+  }
+
+  /// Copy imported bytes into the library; external file paths are never retained.
+  func importImage(_ data: Data) throws -> (id: UUID, size: CGSize) {
+    guard !data.isEmpty, data.count <= 64 * 1024 * 1024,
+      let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: 4096,
+      ] as CFDictionary) else {
+      throw NSError(domain: "SimpleNotes.Canvas", code: 2, userInfo: [
+        NSLocalizedDescriptionKey: "Не удалось открыть изображение. Проверь формат и размер файла (до 64 МБ)."])
+    }
+    let bytes = NSMutableData()
+    guard let writer = CGImageDestinationCreateWithData(bytes as CFMutableData, UTType.png.identifier as CFString, 1, nil) else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    CGImageDestinationAddImage(writer, image, nil)
+    guard CGImageDestinationFinalize(writer) else { throw CocoaError(.fileWriteUnknown) }
+    let id = UUID()
+    let destination = imageFile(id)
+    try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try (bytes as Data).write(to: destination, options: .atomic)
+    return (id, CGSize(width: image.width, height: image.height))
+  }
+
+  func loadImage(_ id: UUID) -> NSImage? { NSImage(contentsOf: imageFile(id)) }
+
+  func exportNote(_ note: URL, id: UUID, to directory: URL) throws -> URL {
+    let document = try load(id)
+    let manager = FileManager.default
+    let staged = directory.appendingPathComponent(".simplenotes-export-" + UUID().uuidString)
+    try manager.createDirectory(at: staged, withIntermediateDirectories: false)
+    defer { try? manager.removeItem(at: staged) }
+    try Data(contentsOf: note).write(to: staged.appendingPathComponent("Заметка." + note.pathExtension))
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    try encoder.encode(document).write(to: staged.appendingPathComponent("Полотно.json"))
+    let assets = Set(document.objects.compactMap(\.imageID))
+    if !assets.isEmpty {
+      let images = staged.appendingPathComponent("images", isDirectory: true)
+      try manager.createDirectory(at: images, withIntermediateDirectories: false)
+      for imageID in assets {
+        let source = imageFile(imageID)
+        try manager.copyItem(at: source, to: images.appendingPathComponent(source.lastPathComponent))
+      }
+    }
+    let name = note.deletingPathExtension().lastPathComponent
+    var number = 1
+    while true {
+      let suffix = number == 1 ? "" : " (\(number))"
+      let destination = directory.appendingPathComponent(name + " — заметка и полотно" + suffix)
+      do {
+        try SafeNoteWrite.moveExclusively(staged, to: destination)
+        return destination
+      } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(EEXIST) {
+        number += 1
+      }
+    }
+  }
+
+  func cloneIDIfPresent(from source: URL, to copy: URL) throws {
+    guard let id = try Self.id(for: source) else { return }
+    let new = UUID()
+    let destination = file(new)
+    if FileManager.default.fileExists(atPath: file(id).path) { try save(load(id), id: new) }
+    do { try Self.setID(new, on: copy) }
+    catch { try? FileManager.default.removeItem(at: destination); throw error }
+  }
+  func cloneTree(from source: URL, to copy: URL) throws {
+    guard try source.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+      if ["md", "txt", "markdown"].contains(source.pathExtension.lowercased()) { try cloneIDIfPresent(from: source, to: copy) }
+      return
+    }
+    for child in try FileManager.default.contentsOfDirectory(at: source, includingPropertiesForKeys: [.isSymbolicLinkKey], options: [.skipsHiddenFiles]) {
+      guard try child.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else { continue }
+      try cloneTree(from: child, to: copy.appendingPathComponent(child.lastPathComponent))
+    }
+  }
+}
+
+extension FloatingWorkspace {
+  private func canvasPreference(_ id: UUID, _ suffix: String) -> String {
+    "freeCanvas." + id.uuidString + "." + suffix
+  }
+
+  func showSavedCanvasMode(for note: URL?) {
+    guard !app.quickMode, let note,
+      let id = try? FreeCanvasStore.id(for: note),
+      app.defaults.bool(forKey: canvasPreference(id, "visible")) else {
+      let wasCanvas = canvasBoard != nil
+      closeCanvas()
+      if wasCanvas, app.mode.selectedSegment == 0 { app.window.makeFirstResponder(app.editor) }
+      return
+    }
+    if canvasBoard != nil, canvasBoardID == id { return }
+    openCanvas(id)
+  }
+
+  @objc func showFreeCanvas() {
+    if app.quickMode { app.expandQuickNote() }
+    guard !app.quickMode else { return }
+    app.leaveReadingFocus()
+    if app.currentURL == nil {
+      if app.titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        app.editor.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        app.titleField.stringValue = "Свободная заметка"
+      }
+      guard app.saveCurrent() else { return }
+    }
+    guard let note = app.currentURL else { return }
+    do {
+      let id = try FreeCanvasStore(root: app.root).ensureID(for: note)
+      app.defaults.set(true, forKey: canvasPreference(id, "visible"))
+      setVisible("editor", true)
+      openCanvas(id)
+    } catch { app.showError("Не удалось открыть свободное полотно: " + error.localizedDescription) }
+  }
+
+  @objc func exportFreeCanvasNote() {
+    guard !app.quickMode, let note = app.currentURL, let id = try? FreeCanvasStore.id(for: note) else {
+      app.showError("Сначала открой заметку со свободным полотном.")
+      return
+    }
+    canvasBoard?.finishEditing()
+    guard flushPendingCanvases() else { return }
+    if app.dirty {
+      guard app.saveCurrent(preservingExistingFile: true) else { return }
+    }
+    let panel = NSOpenPanel()
+    panel.title = "Куда сохранить заметку и полотно?"
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.canCreateDirectories = true
+    panel.canDownloadUbiquitousContents = false
+    panel.prompt = "Экспортировать"
+    guard panel.runModal() == .OK, let directory = panel.url else { return }
+    do {
+      let result = try FreeCanvasStore(root: app.root).exportNote(note, id: id, to: directory)
+      NSWorkspace.shared.activateFileViewerSelecting([result])
+    } catch { app.showError("Не удалось экспортировать заметку и полотно: " + error.localizedDescription) }
+  }
+
+  @objc func showRegularNote() {
+    if let id = canvasBoardID { app.defaults.set(false, forKey: canvasPreference(id, "visible")) }
+    closeCanvas()
+    if app.mode.selectedSegment == 0 { app.window.makeFirstResponder(app.editor) }
+  }
+
+  private func openCanvas(_ id: UUID) {
+    if canvasBoard != nil, canvasBoardID == id { return }
+    closeCanvas()
+    let store = FreeCanvasStore(root: app.root)
+    do {
+      let document: FreeCanvasDocument
+      if let pending = unsavedCanvasDocuments[store.root]?[id] { document = pending }
+      else { document = try store.load(id) }
+      let viewport = app.defaults.data(forKey: canvasPreference(id, "viewport"))
+        .flatMap { try? JSONDecoder().decode(FreeCanvasViewport.self, from: $0) } ?? FreeCanvasViewport()
+      let board = FreeCanvasView(document: document, viewport: viewport, defaults: app.defaults,
+        onChange: { [weak self] value in
+          guard let self else { return }
+          do {
+            try store.save(value, id: id)
+            self.unsavedCanvasDocuments[store.root]?[id] = nil
+          } catch {
+            self.unsavedCanvasDocuments[store.root, default: [:]][id] = value
+            self.app.showError("Полотно не сохранилось на диск. Не закрывай приложение, пока не устранишь ошибку: " + error.localizedDescription)
+          }
+        }, onViewport: { [weak self] state in
+          guard let self else { return }
+          self.app.defaults.set(try? JSONEncoder().encode(state), forKey: self.canvasPreference(id, "viewport"))
+        }, importImage: store.importImage, loadImage: store.loadImage)
+      board.onBlankDoubleClick = { [weak self] in self?.maximize("editor") }
+      board.translatesAutoresizingMaskIntoConstraints = false
+      let body = main.body
+      // The note editor must be a hidden sibling, not a live view behind the canvas.
+      // Otherwise its tracking areas can still supply an I-beam over the board.
+      main.addSubview(board, positioned: .above, relativeTo: body)
+      NSLayoutConstraint.activate([
+        board.topAnchor.constraint(equalTo: body.topAnchor),
+        board.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+        board.leadingAnchor.constraint(equalTo: body.leadingAnchor),
+        board.trailingAnchor.constraint(equalTo: body.trailingAnchor),
+      ])
+      canvasBoard = board
+      canvasBoardID = id
+      updateEditorChrome()
+      activatePanel(containing: board)
+      board.focusCanvas()
+    } catch {
+      app.defaults.set(false, forKey: canvasPreference(id, "visible"))
+      app.showError("Не удалось прочитать полотно: " + error.localizedDescription)
+    }
+  }
+
+  func flushPendingCanvases() -> Bool {
+    for (root, documents) in unsavedCanvasDocuments {
+      var pending = documents
+      for (id, document) in documents {
+        do {
+          try FreeCanvasStore(root: root).save(document, id: id)
+          pending[id] = nil
+        } catch {
+          unsavedCanvasDocuments[root] = pending
+          app.showError("Не удалось сохранить полотно. Приложение пока не закрыто: " + error.localizedDescription)
+          return false
+        }
+      }
+      unsavedCanvasDocuments[root] = nil
+    }
+    return true
+  }
+
+  func closeCanvas() {
+    canvasBoard?.finishEditing()
+    canvasBoard?.removeFromSuperview()
+    canvasBoard = nil
+    canvasBoardID = nil
+    updateEditorChrome()
+  }
+}

@@ -1,915 +1,650 @@
 // !$*UTF8*$!
 {
-"archiveVersion" = 1;
-"classes" = {
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
 
-};
-"objectVersion" = 56;
-"objects" = {
-"C7CCC70BD7BC0E8406F93942" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/DayPlanCarry.swift";
-"sourceTree" = "<group>";
-};
-"1283E3D088FDAB1D50484B0E" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "C7CCC70BD7BC0E8406F93942";
-};
-"C85D8DF77CFCD3EE0865066A" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "C7CCC70BD7BC0E8406F93942";
-};
-"19ADCA9ACC0342F641FA149C" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "C7CCC70BD7BC0E8406F93942";
-};
-"B6CDB6E5D160E013280D3C68" = {
-"isa" = "PBXFileReference";
-"explicitFileType" = "wrapper.application";
-"includeInIndex" = 0;
-"path" = "SimpleNotes.app";
-"sourceTree" = "BUILT_PRODUCTS_DIR";
-};
-"4C47665D1BA4105DF9684DC4" = {
-"isa" = "PBXFileReference";
-"explicitFileType" = "wrapper.app-extension";
-"includeInIndex" = 0;
-"path" = "SimpleNotesDateBoard.appex";
-"sourceTree" = "BUILT_PRODUCTS_DIR";
-};
-"4392B557A0B1E63BB960875F" = {
-"isa" = "PBXFileReference";
-"explicitFileType" = "wrapper.app-extension";
-"includeInIndex" = 0;
-"path" = "SimpleNotesDayPlan.appex";
-"sourceTree" = "BUILT_PRODUCTS_DIR";
-};
-"32C515660AC0E2FC1FC8350D" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/ActionShortcuts.swift";
-"sourceTree" = "<group>";
-};
-"2D8BBAF89622851581E246E1" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "32C515660AC0E2FC1FC8350D";
-};
-"1804A376CAF44B5A0CBDEF45" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/ColorFormatting.swift";
-"sourceTree" = "<group>";
-};
-"93CDC98CAADAEDD741F6AD3A" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "1804A376CAF44B5A0CBDEF45";
-};
-"96158505E9E07CF0242EBEF5" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/DateBoard.swift";
-"sourceTree" = "<group>";
-};
-"1B9CA0B0B46446D5FEEE0CD3" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "96158505E9E07CF0242EBEF5";
-};
-"4423B022A05DF7A7FDEDCDDC" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/EditorStyle.swift";
-"sourceTree" = "<group>";
-};
-"1AC5A6BC824D98879E507470" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "4423B022A05DF7A7FDEDCDDC";
-};
-"21B50D35D3424738A545331D" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/ExternalNoteUpdates.swift";
-"sourceTree" = "<group>";
-};
-"C3D96049655E4D12BEC7DC13" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "21B50D35D3424738A545331D";
-};
-"9B010525A4CDC6695B3EEB0F" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/FloatingWorkspace.swift";
-"sourceTree" = "<group>";
-};
-"E804390E9472579B027D19E0" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "9B010525A4CDC6695B3EEB0F";
-};
-"DEF613C2B707780B6B4AAEC8" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/Formatting.swift";
-"sourceTree" = "<group>";
-};
-"9F58354D5A21581E2146A4A6" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "DEF613C2B707780B6B4AAEC8";
-};
-"5A4608A78EE360ACBC2152AF" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/GraphiteTheme.swift";
-"sourceTree" = "<group>";
-};
-"635B4348433FA931219B1236" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "5A4608A78EE360ACBC2152AF";
-};
-"7025F3B892C0F8C86A44A1A7" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/InteractionViews.swift";
-"sourceTree" = "<group>";
-};
-"3CF5E9BC426D43CAA3D4F8C7" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "7025F3B892C0F8C86A44A1A7";
-};
-"5DC41A12615119C56B2FAB6B" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/LibraryState.swift";
-"sourceTree" = "<group>";
-};
-"5C7B1BDE540CAD0869E4D85D" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "5DC41A12615119C56B2FAB6B";
-};
-"1F8D3EDC766D1880BDB2E886" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/MarkdownPreview.swift";
-"sourceTree" = "<group>";
-};
-"3923E90BB465CEAC49F288D9" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "1F8D3EDC766D1880BDB2E886";
-};
-"014B22E117C9AC4128D35A03" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/ModernInterface.swift";
-"sourceTree" = "<group>";
-};
-"CA08C6F28AB2AD66D0099DAC" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "014B22E117C9AC4128D35A03";
-};
-"CDD18388AD9532D2BA41C2D9" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/NoteCalendar.swift";
-"sourceTree" = "<group>";
-};
-"ACD09405848CEFF518AA4A22" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "CDD18388AD9532D2BA41C2D9";
-};
-"BA1A4CC5D643027A2048BCF1" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/NoteCalendarActions.swift";
-"sourceTree" = "<group>";
-};
-"2E8BAB4FAD0275757FB64DE8" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "BA1A4CC5D643027A2048BCF1";
-};
-"CAA438B61763506A658669ED" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/NoteCalendarEditor.swift";
-"sourceTree" = "<group>";
-};
-"EE4406D292F3DA9BA261165D" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "CAA438B61763506A658669ED";
-};
-"708AAC0BC77A52B61DCBE16B" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/NoteFind.swift";
-"sourceTree" = "<group>";
-};
-"735E492B73DBC64928AC3B6A" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "708AAC0BC77A52B61DCBE16B";
-};
-"551907B8352A83FA1888D7BD" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/NoteHistoryActions.swift";
-"sourceTree" = "<group>";
-};
-"421CC1307B2BE3FD2AC53F1A" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "551907B8352A83FA1888D7BD";
-};
-"FC991CFED8D8BD79D1996DD4" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/NoteHistoryController.swift";
-"sourceTree" = "<group>";
-};
-"C957C94C6B0394E56A14AB4F" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "FC991CFED8D8BD79D1996DD4";
-};
-"B21EB1E0E042E6E99C7E0044" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/NoteIndex.swift";
-"sourceTree" = "<group>";
-};
-"7096DBCF80B853FAF96A1F48" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "B21EB1E0E042E6E99C7E0044";
-};
-"796DAE902C4C5DDB1A35FF1A" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/NoteMetadata.swift";
-"sourceTree" = "<group>";
-};
-"96A0A4A755C5378188AAA775" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "796DAE902C4C5DDB1A35FF1A";
-};
-"D97940158863159411984B52" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/NoteNode.swift";
-"sourceTree" = "<group>";
-};
-"785FF1F086901CFA9578778B" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "D97940158863159411984B52";
-};
-"302C7D987F19F8C2B6D05692" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/NotePDFExporter.swift";
-"sourceTree" = "<group>";
-};
-"702685C785B5CF8B374E1C36" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "302C7D987F19F8C2B6D05692";
-};
-"67CEE8645FF49605C8093942" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/NoteVersionHistory.swift";
-"sourceTree" = "<group>";
-};
-"1BC449E114F5E41A4A5CF765" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "67CEE8645FF49605C8093942";
-};
-"DE0FAAC6BD107A142EDC2748" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/NoteZoom.swift";
-"sourceTree" = "<group>";
-};
-"4E896D1FA48BA51F2DA0000B" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "DE0FAAC6BD107A142EDC2748";
-};
-"FBB02DF6CA9B50B55489C51C" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/NotesApp.swift";
-"sourceTree" = "<group>";
-};
-"AE1F4CD1039F7A33E8CCDD8E" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "FBB02DF6CA9B50B55489C51C";
-};
-"2D09F9A74450C831CE1CD424" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/NotesLibraryActions.swift";
-"sourceTree" = "<group>";
-};
-"DC5703B5C72ECB5B586419F8" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "2D09F9A74450C831CE1CD424";
-};
-"A2A9EE0689259BF45EA87150" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/NotesSettingsController.swift";
-"sourceTree" = "<group>";
-};
-"9A5C87BAE5C442D448E3A8B5" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "A2A9EE0689259BF45EA87150";
-};
-"E0292FE67E940EC31CCFAE9C" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/PreviewLoading.swift";
-"sourceTree" = "<group>";
-};
-"D46FDB0F5F90DC914473BC1B" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "E0292FE67E940EC31CCFAE9C";
-};
-"B137C50CA7FA2D2A055ED934" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/QuickNoteService.swift";
-"sourceTree" = "<group>";
-};
-"03CC16DB8E6C9DA9390C284A" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "B137C50CA7FA2D2A055ED934";
-};
-"E2BDBF72BAC849F3F1AEAD04" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/QuickNoteWindow.swift";
-"sourceTree" = "<group>";
-};
-"F5AF59E95F2A3F01F939681B" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "E2BDBF72BAC849F3F1AEAD04";
-};
-"574769CDB1C33BD193100209" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/ReadingFocus.swift";
-"sourceTree" = "<group>";
-};
-"0B6F68CE130A38A6115C0728" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "574769CDB1C33BD193100209";
-};
-"6A3252C4AB5CFC8C056D6713" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/ReadingFocusController.swift";
-"sourceTree" = "<group>";
-};
-"4467AEB2E968ECB405EC87CF" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "6A3252C4AB5CFC8C056D6713";
-};
-"1EF25599511916D9310FD416" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/ReminderDateInput.swift";
-"sourceTree" = "<group>";
-};
-"65C6B62833638A4A74CC610D" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "1EF25599511916D9310FD416";
-};
-"FC9EA6A47694577326C31DBC" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/ReminderList.swift";
-"sourceTree" = "<group>";
-};
-"8FEEE2B53E4E6F12C050A50B" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "FC9EA6A47694577326C31DBC";
-};
-"034EE8C29BF66E7E78793A88" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/ReminderSchedule.swift";
-"sourceTree" = "<group>";
-};
-"3335BEE730D5C0109783867B" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "034EE8C29BF66E7E78793A88";
-};
-"124A05998482FF9C5D4C0DC5" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/RemindersAndShortcuts.swift";
-"sourceTree" = "<group>";
-};
-"B175794E438CBB3F096AB2A2" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "124A05998482FF9C5D4C0DC5";
-};
-"F8374B805C1D1BA7A970B1A7" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/RemindersWindowController.swift";
-"sourceTree" = "<group>";
-};
-"1A2752EBC63EDDB196F64200" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "F8374B805C1D1BA7A970B1A7";
-};
-"284E0B80025F56A7B1D3CDA7" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/SafeNoteWrite.swift";
-"sourceTree" = "<group>";
-};
-"863110868EA621EEE29B375D" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "284E0B80025F56A7B1D3CDA7";
-};
-"F1A081FF8E4BCD385414556B" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/SemanticEmbedding.swift";
-"sourceTree" = "<group>";
-};
-"F45F941CC22FBCAB994EB7C9" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "F1A081FF8E4BCD385414556B";
-};
-"6A0A05BF0F20AFBDAC741901" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/SemanticGrouping.swift";
-"sourceTree" = "<group>";
-};
-"EE73F977AD73B11074D1C3F1" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "6A0A05BF0F20AFBDAC741901";
-};
-"3EC6C19176BFBFC87FA6315D" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/SemanticGroupingActions.swift";
-"sourceTree" = "<group>";
-};
-"C6980C6CA7B5B439E9F70D5E" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "3EC6C19176BFBFC87FA6315D";
-};
-"43B4783AEB3C207D4320B82B" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/TaskCheckboxes.swift";
-"sourceTree" = "<group>";
-};
-"848EE07FB45D90A31E4296C2" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "43B4783AEB3C207D4320B82B";
-};
-"FB3E3F80DBE7F68CC0F79F55" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/TreeSnapshot.swift";
-"sourceTree" = "<group>";
-};
-"F3F305A3B380AFC9BC40A8DB" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "FB3E3F80DBE7F68CC0F79F55";
-};
-"F8B53684251C65ADF774BEF1" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/WidgetBoardBridge.swift";
-"sourceTree" = "<group>";
-};
-"8A5DADB32052D9C67A88583B" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "F8B53684251C65ADF774BEF1";
-};
-"27D44427D63FA85B91E81E06" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/WorkspaceEditing.swift";
-"sourceTree" = "<group>";
-};
-"EE912A2375440901AB9DEBD9" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "27D44427D63FA85B91E81E06";
-};
-"0B5470202583B2814AB8B3AB" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Sources/SimpleNotes/main.swift";
-"sourceTree" = "<group>";
-};
-"D853141B98FB4192DEA78ACD" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "0B5470202583B2814AB8B3AB";
-};
-"DB144D8479B21552821731EA" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "sourcecode.swift";
-"path" = "Widgets/DateBoardWidget.swift";
-"sourceTree" = "<group>";
-};
-"E844A97FA473E96BB5E25F8A" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "DB144D8479B21552821731EA";
-};
-"4DE0318AFD44849BDBEC21A3" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "DB144D8479B21552821731EA";
-};
-"9CCD11486CB5CFFBAC839C56" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "folder.assetcatalog";
-"path" = "Resources/Assets.xcassets";
-"sourceTree" = "<group>";
-};
-"F6E8F35E9EA7D3A5C6028095" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "9CCD11486CB5CFFBAC839C56";
-};
-"E8D9F3F725BE884242AEC91E" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "file";
-"path" = "Resources/katex.css";
-"sourceTree" = "<group>";
-};
-"268A4EEC9D08A32377553B53" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "E8D9F3F725BE884242AEC91E";
-};
-"07F6A8B7A559655338864C5A" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "file";
-"path" = "Resources/katex.js";
-"sourceTree" = "<group>";
-};
-"432614F424B4E253AD9A64BA" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "07F6A8B7A559655338864C5A";
-};
-"713FE9055D9B56058EA1CC02" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "file";
-"path" = "Resources/markdown-it.min.js";
-"sourceTree" = "<group>";
-};
-"833C5BC986275A2B7DACE508" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "713FE9055D9B56058EA1CC02";
-};
-"CAFEE5B03553ACD9C19E5289" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "file";
-"path" = "Resources/markdown-math.js";
-"sourceTree" = "<group>";
-};
-"396D41240FEED7088513CBFC" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "CAFEE5B03553ACD9C19E5289";
-};
-"531E5A9A0AB49ED03CE06967" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "file";
-"path" = "Resources/note-colors.css";
-"sourceTree" = "<group>";
-};
-"060C532F53AECB476F6032FF" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "531E5A9A0AB49ED03CE06967";
-};
-"8206D62B7DA898DF9141082A" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "file";
-"path" = "Resources/note-colors.js";
-"sourceTree" = "<group>";
-};
-"5B982E4D420FA7D2460452A7" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "8206D62B7DA898DF9141082A";
-};
-"15C21462E36863BA641D59F4" = {
-"isa" = "PBXFileReference";
-"lastKnownFileType" = "file";
-"path" = "Resources/note-find.js";
-"sourceTree" = "<group>";
-};
-"12007C5F91AA46ECA0720C59" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "15C21462E36863BA641D59F4";
-};
-"FBDC4F23F93125BBEEAE800C" = {
-"isa" = "PBXGroup";
-"children" = ("B6CDB6E5D160E013280D3C68", "4C47665D1BA4105DF9684DC4", "4392B557A0B1E63BB960875F");
-"name" = "Products";
-"sourceTree" = "<group>";
-};
-"E50290A24C49A459B43487C5" = {
-"isa" = "PBXGroup";
-"children" = ("32C515660AC0E2FC1FC8350D", "1804A376CAF44B5A0CBDEF45", "96158505E9E07CF0242EBEF5", "C7CCC70BD7BC0E8406F93942", "4423B022A05DF7A7FDEDCDDC", "21B50D35D3424738A545331D", "9B010525A4CDC6695B3EEB0F", "DEF613C2B707780B6B4AAEC8", "5A4608A78EE360ACBC2152AF", "7025F3B892C0F8C86A44A1A7", "5DC41A12615119C56B2FAB6B", "1F8D3EDC766D1880BDB2E886", "014B22E117C9AC4128D35A03", "CDD18388AD9532D2BA41C2D9", "BA1A4CC5D643027A2048BCF1", "CAA438B61763506A658669ED", "708AAC0BC77A52B61DCBE16B", "551907B8352A83FA1888D7BD", "FC991CFED8D8BD79D1996DD4", "B21EB1E0E042E6E99C7E0044", "796DAE902C4C5DDB1A35FF1A", "D97940158863159411984B52", "302C7D987F19F8C2B6D05692", "67CEE8645FF49605C8093942", "DE0FAAC6BD107A142EDC2748", "FBB02DF6CA9B50B55489C51C", "2D09F9A74450C831CE1CD424", "A2A9EE0689259BF45EA87150", "E0292FE67E940EC31CCFAE9C", "B137C50CA7FA2D2A055ED934", "E2BDBF72BAC849F3F1AEAD04", "574769CDB1C33BD193100209", "6A3252C4AB5CFC8C056D6713", "1EF25599511916D9310FD416", "FC9EA6A47694577326C31DBC", "034EE8C29BF66E7E78793A88", "124A05998482FF9C5D4C0DC5", "F8374B805C1D1BA7A970B1A7", "284E0B80025F56A7B1D3CDA7", "F1A081FF8E4BCD385414556B", "6A0A05BF0F20AFBDAC741901", "3EC6C19176BFBFC87FA6315D", "43B4783AEB3C207D4320B82B", "FB3E3F80DBE7F68CC0F79F55", "F8B53684251C65ADF774BEF1", "27D44427D63FA85B91E81E06", "0B5470202583B2814AB8B3AB", "DB144D8479B21552821731EA", "9CCD11486CB5CFFBAC839C56", "E8D9F3F725BE884242AEC91E", "07F6A8B7A559655338864C5A", "713FE9055D9B56058EA1CC02", "CAFEE5B03553ACD9C19E5289", "531E5A9A0AB49ED03CE06967", "8206D62B7DA898DF9141082A", "15C21462E36863BA641D59F4", "FBDC4F23F93125BBEEAE800C");
-"sourceTree" = "<group>";
-};
-"D799BAE6088A90139B415FCC" = {
-"isa" = "PBXContainerItemProxy";
-"containerPortal" = "98F54143AB4E86B28C3AFEE0";
-"proxyType" = 1;
-"remoteGlobalIDString" = "FF700E0204CA58FE8CBBF19A";
-"remoteInfo" = "SimpleNotesDateBoard";
-};
-"DE58E2B17C19600779694943" = {
-"isa" = "PBXTargetDependency";
-"target" = "FF700E0204CA58FE8CBBF19A";
-"targetProxy" = "D799BAE6088A90139B415FCC";
-};
-"5457AB9FB521F7F7EF0268A3" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "4C47665D1BA4105DF9684DC4";
-"settings" = {
-"ATTRIBUTES" = ("RemoveHeadersOnCopy");
-};
-};
-"F670406790C85DDB0ABB9A09" = {
-"isa" = "PBXContainerItemProxy";
-"containerPortal" = "98F54143AB4E86B28C3AFEE0";
-"proxyType" = 1;
-"remoteGlobalIDString" = "A2620CBC10F5198DD03E3F5A";
-"remoteInfo" = "SimpleNotesDayPlan";
-};
-"98DF455D74AE4525AEC7AA94" = {
-"isa" = "PBXTargetDependency";
-"target" = "A2620CBC10F5198DD03E3F5A";
-"targetProxy" = "F670406790C85DDB0ABB9A09";
-};
-"D74132E60E763136582413B9" = {
-"isa" = "PBXBuildFile";
-"fileRef" = "4392B557A0B1E63BB960875F";
-"settings" = {
-"ATTRIBUTES" = ("RemoveHeadersOnCopy");
-};
-};
-"CFFF27C96089B93150F3553B" = {
-"isa" = "PBXCopyFilesBuildPhase";
-"buildActionMask" = 2147483647;
-"files" = ("5457AB9FB521F7F7EF0268A3", "D74132E60E763136582413B9");
-"runOnlyForDeploymentPostprocessing" = 0;
-"dstPath" = "";
-"dstSubfolderSpec" = 13;
-"name" = "Embed App Extensions";
-};
-"E9B2E96ABC5F6856F2BE79CF" = {
-"isa" = "XCBuildConfiguration";
-"buildSettings" = {
-"SDKROOT" = "macosx";
-"SWIFT_VERSION" = "5.0";
-"CODE_SIGN_STYLE" = "Automatic";
-"CLANG_ENABLE_MODULES" = "YES";
-"MACOSX_DEPLOYMENT_TARGET" = "13.0";
-"PRODUCT_NAME" = "SimpleNotes";
-"PRODUCT_BUNDLE_IDENTIFIER" = "io.github.kip0vv.SimpleNotes";
-"INFOPLIST_FILE" = "Widgets/HostInfo.plist";
-"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
-"CODE_SIGN_ENTITLEMENTS" = "Widgets/SimpleNotes.entitlements";
-"ENABLE_HARDENED_RUNTIME" = "YES";
-"SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
-};
-"name" = "Debug";
-};
-"5A8C91857F674E16E2724F47" = {
-"isa" = "XCBuildConfiguration";
-"buildSettings" = {
-"SDKROOT" = "macosx";
-"SWIFT_VERSION" = "5.0";
-"CODE_SIGN_STYLE" = "Automatic";
-"CLANG_ENABLE_MODULES" = "YES";
-"MACOSX_DEPLOYMENT_TARGET" = "13.0";
-"PRODUCT_NAME" = "SimpleNotes";
-"PRODUCT_BUNDLE_IDENTIFIER" = "io.github.kip0vv.SimpleNotes";
-"INFOPLIST_FILE" = "Widgets/HostInfo.plist";
-"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
-"CODE_SIGN_ENTITLEMENTS" = "Widgets/SimpleNotes.entitlements";
-"ENABLE_HARDENED_RUNTIME" = "YES";
-"SWIFT_OPTIMIZATION_LEVEL" = "-O";
-};
-"name" = "Release";
-};
-"5333CCA39857637925FB3D0C" = {
-"isa" = "XCConfigurationList";
-"buildConfigurations" = ("E9B2E96ABC5F6856F2BE79CF", "5A8C91857F674E16E2724F47");
-"defaultConfigurationIsVisible" = 0;
-"defaultConfigurationName" = "Release";
-};
-"8EEBAB68363C2B0DAE00DB30" = {
-"isa" = "XCBuildConfiguration";
-"buildSettings" = {
-"SDKROOT" = "macosx";
-"SWIFT_VERSION" = "5.0";
-"CODE_SIGN_STYLE" = "Automatic";
-"CLANG_ENABLE_MODULES" = "YES";
-"MACOSX_DEPLOYMENT_TARGET" = "14.0";
-"PRODUCT_NAME" = "SimpleNotesDateBoard";
-"PRODUCT_BUNDLE_IDENTIFIER" = "io.github.kip0vv.SimpleNotes.DateBoardWidget";
-"INFOPLIST_FILE" = "Widgets/Info.plist";
-"CODE_SIGN_ENTITLEMENTS" = "Widgets/Widget.entitlements";
-"SKIP_INSTALL" = "YES";
-"APPLICATION_EXTENSION_API_ONLY" = "YES";
-"ENABLE_HARDENED_RUNTIME" = "YES";
-"SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
-};
-"name" = "Debug";
-};
-"9B3B545F8CBA1ACB550689D3" = {
-"isa" = "XCBuildConfiguration";
-"buildSettings" = {
-"SDKROOT" = "macosx";
-"SWIFT_VERSION" = "5.0";
-"CODE_SIGN_STYLE" = "Automatic";
-"CLANG_ENABLE_MODULES" = "YES";
-"MACOSX_DEPLOYMENT_TARGET" = "14.0";
-"PRODUCT_NAME" = "SimpleNotesDateBoard";
-"PRODUCT_BUNDLE_IDENTIFIER" = "io.github.kip0vv.SimpleNotes.DateBoardWidget";
-"INFOPLIST_FILE" = "Widgets/Info.plist";
-"CODE_SIGN_ENTITLEMENTS" = "Widgets/Widget.entitlements";
-"SKIP_INSTALL" = "YES";
-"APPLICATION_EXTENSION_API_ONLY" = "YES";
-"ENABLE_HARDENED_RUNTIME" = "YES";
-"SWIFT_OPTIMIZATION_LEVEL" = "-O";
-};
-"name" = "Release";
-};
-"396EC487DD7DEE6C0D886F96" = {
-"isa" = "XCConfigurationList";
-"buildConfigurations" = ("8EEBAB68363C2B0DAE00DB30", "9B3B545F8CBA1ACB550689D3");
-"defaultConfigurationIsVisible" = 0;
-"defaultConfigurationName" = "Release";
-};
-"02F17478BF70F20DA898A19C" = {
-"isa" = "XCBuildConfiguration";
-"buildSettings" = {
-"SDKROOT" = "macosx";
-"SWIFT_VERSION" = "5.0";
-"CODE_SIGN_STYLE" = "Automatic";
-"CLANG_ENABLE_MODULES" = "YES";
-"MACOSX_DEPLOYMENT_TARGET" = "14.0";
-"PRODUCT_NAME" = "SimpleNotesDayPlan";
-"PRODUCT_BUNDLE_IDENTIFIER" = "io.github.kip0vv.SimpleNotes.DayPlanWidget";
-"INFOPLIST_FILE" = "Widgets/DayPlanInfo.plist";
-"CODE_SIGN_ENTITLEMENTS" = "Widgets/Widget.entitlements";
-"SKIP_INSTALL" = "YES";
-"APPLICATION_EXTENSION_API_ONLY" = "YES";
-"ENABLE_HARDENED_RUNTIME" = "YES";
-"SWIFT_ACTIVE_COMPILATION_CONDITIONS" = "$(inherited) DAY_PLAN_EXTENSION";
-"SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
-};
-"name" = "Debug";
-};
-"18B40326063F739B2D63CDDA" = {
-"isa" = "XCBuildConfiguration";
-"buildSettings" = {
-"SDKROOT" = "macosx";
-"SWIFT_VERSION" = "5.0";
-"CODE_SIGN_STYLE" = "Automatic";
-"CLANG_ENABLE_MODULES" = "YES";
-"MACOSX_DEPLOYMENT_TARGET" = "14.0";
-"PRODUCT_NAME" = "SimpleNotesDayPlan";
-"PRODUCT_BUNDLE_IDENTIFIER" = "io.github.kip0vv.SimpleNotes.DayPlanWidget";
-"INFOPLIST_FILE" = "Widgets/DayPlanInfo.plist";
-"CODE_SIGN_ENTITLEMENTS" = "Widgets/Widget.entitlements";
-"SKIP_INSTALL" = "YES";
-"APPLICATION_EXTENSION_API_ONLY" = "YES";
-"ENABLE_HARDENED_RUNTIME" = "YES";
-"SWIFT_ACTIVE_COMPILATION_CONDITIONS" = "$(inherited) DAY_PLAN_EXTENSION";
-"SWIFT_OPTIMIZATION_LEVEL" = "-O";
-};
-"name" = "Release";
-};
-"EB59508A0DEFB685DBAAD00E" = {
-"isa" = "XCConfigurationList";
-"buildConfigurations" = ("02F17478BF70F20DA898A19C", "18B40326063F739B2D63CDDA");
-"defaultConfigurationIsVisible" = 0;
-"defaultConfigurationName" = "Release";
-};
-"89E1FD6268CC0F221A2BE178" = {
-"isa" = "XCBuildConfiguration";
-"buildSettings" = {
-"SDKROOT" = "macosx";
-"SWIFT_VERSION" = "5.0";
-"CODE_SIGN_STYLE" = "Automatic";
-"CLANG_ENABLE_MODULES" = "YES";
-"MACOSX_DEPLOYMENT_TARGET" = "14.0";
-"SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
-};
-"name" = "Debug";
-};
-"E6DE6C99132752C914FEF632" = {
-"isa" = "XCBuildConfiguration";
-"buildSettings" = {
-"SDKROOT" = "macosx";
-"SWIFT_VERSION" = "5.0";
-"CODE_SIGN_STYLE" = "Automatic";
-"CLANG_ENABLE_MODULES" = "YES";
-"MACOSX_DEPLOYMENT_TARGET" = "14.0";
-"SWIFT_OPTIMIZATION_LEVEL" = "-O";
-};
-"name" = "Release";
-};
-"65F43380A7FDA05CA228D639" = {
-"isa" = "XCConfigurationList";
-"buildConfigurations" = ("89E1FD6268CC0F221A2BE178", "E6DE6C99132752C914FEF632");
-"defaultConfigurationIsVisible" = 0;
-"defaultConfigurationName" = "Release";
-};
-"971ED9D05B25DB6C4D7680D4" = {
-"isa" = "PBXSourcesBuildPhase";
-"buildActionMask" = 2147483647;
-"files" = ("2D8BBAF89622851581E246E1", "93CDC98CAADAEDD741F6AD3A", "1B9CA0B0B46446D5FEEE0CD3", "1283E3D088FDAB1D50484B0E", "1AC5A6BC824D98879E507470", "C3D96049655E4D12BEC7DC13", "E804390E9472579B027D19E0", "9F58354D5A21581E2146A4A6", "635B4348433FA931219B1236", "3CF5E9BC426D43CAA3D4F8C7", "5C7B1BDE540CAD0869E4D85D", "3923E90BB465CEAC49F288D9", "CA08C6F28AB2AD66D0099DAC", "ACD09405848CEFF518AA4A22", "2E8BAB4FAD0275757FB64DE8", "EE4406D292F3DA9BA261165D", "735E492B73DBC64928AC3B6A", "421CC1307B2BE3FD2AC53F1A", "C957C94C6B0394E56A14AB4F", "7096DBCF80B853FAF96A1F48", "96A0A4A755C5378188AAA775", "785FF1F086901CFA9578778B", "702685C785B5CF8B374E1C36", "1BC449E114F5E41A4A5CF765", "4E896D1FA48BA51F2DA0000B", "AE1F4CD1039F7A33E8CCDD8E", "DC5703B5C72ECB5B586419F8", "9A5C87BAE5C442D448E3A8B5", "D46FDB0F5F90DC914473BC1B", "03CC16DB8E6C9DA9390C284A", "F5AF59E95F2A3F01F939681B", "0B6F68CE130A38A6115C0728", "4467AEB2E968ECB405EC87CF", "65C6B62833638A4A74CC610D", "8FEEE2B53E4E6F12C050A50B", "3335BEE730D5C0109783867B", "B175794E438CBB3F096AB2A2", "1A2752EBC63EDDB196F64200", "863110868EA621EEE29B375D", "F45F941CC22FBCAB994EB7C9", "EE73F977AD73B11074D1C3F1", "C6980C6CA7B5B439E9F70D5E", "848EE07FB45D90A31E4296C2", "F3F305A3B380AFC9BC40A8DB", "8A5DADB32052D9C67A88583B", "EE912A2375440901AB9DEBD9", "D853141B98FB4192DEA78ACD");
-"runOnlyForDeploymentPostprocessing" = 0;
-};
-"364863F9F2E558B0F50473FC" = {
-"isa" = "PBXResourcesBuildPhase";
-"buildActionMask" = 2147483647;
-"files" = ("F6E8F35E9EA7D3A5C6028095", "268A4EEC9D08A32377553B53", "432614F424B4E253AD9A64BA", "833C5BC986275A2B7DACE508", "396D41240FEED7088513CBFC", "060C532F53AECB476F6032FF", "5B982E4D420FA7D2460452A7", "12007C5F91AA46ECA0720C59");
-"runOnlyForDeploymentPostprocessing" = 0;
-};
-"78AE8C6BEB2A40A6D824CCEE" = {
-"isa" = "PBXFrameworksBuildPhase";
-"buildActionMask" = 2147483647;
-"files" = ();
-"runOnlyForDeploymentPostprocessing" = 0;
-};
-"7D1043473D55BFA90E8530D3" = {
-"isa" = "PBXNativeTarget";
-"buildConfigurationList" = "5333CCA39857637925FB3D0C";
-"buildPhases" = ("971ED9D05B25DB6C4D7680D4", "364863F9F2E558B0F50473FC", "78AE8C6BEB2A40A6D824CCEE", "CFFF27C96089B93150F3553B");
-"buildRules" = ();
-"dependencies" = ("DE58E2B17C19600779694943", "98DF455D74AE4525AEC7AA94");
-"name" = "SimpleNotes";
-"productName" = "SimpleNotes";
-"productReference" = "B6CDB6E5D160E013280D3C68";
-"productType" = "com.apple.product-type.application";
-};
-"2D81737A052BBAAD15A6D3C1" = {
-"isa" = "PBXSourcesBuildPhase";
-"buildActionMask" = 2147483647;
-"files" = ("E844A97FA473E96BB5E25F8A", "C85D8DF77CFCD3EE0865066A");
-"runOnlyForDeploymentPostprocessing" = 0;
-};
-"7683A40AB86681224A5404DF" = {
-"isa" = "PBXFrameworksBuildPhase";
-"buildActionMask" = 2147483647;
-"files" = ();
-"runOnlyForDeploymentPostprocessing" = 0;
-};
-"FF700E0204CA58FE8CBBF19A" = {
-"isa" = "PBXNativeTarget";
-"buildConfigurationList" = "396EC487DD7DEE6C0D886F96";
-"buildPhases" = ("2D81737A052BBAAD15A6D3C1", "7683A40AB86681224A5404DF");
-"buildRules" = ();
-"dependencies" = ();
-"name" = "SimpleNotesDateBoard";
-"productName" = "SimpleNotesDateBoard";
-"productReference" = "4C47665D1BA4105DF9684DC4";
-"productType" = "com.apple.product-type.app-extension";
-};
-"EEEFEF9A5672A8BBC3190B7B" = {
-"isa" = "PBXSourcesBuildPhase";
-"buildActionMask" = 2147483647;
-"files" = ("4DE0318AFD44849BDBEC21A3", "19ADCA9ACC0342F641FA149C");
-"runOnlyForDeploymentPostprocessing" = 0;
-};
-"F0D406A24CDB8A21C01C19B9" = {
-"isa" = "PBXFrameworksBuildPhase";
-"buildActionMask" = 2147483647;
-"files" = ();
-"runOnlyForDeploymentPostprocessing" = 0;
-};
-"A2620CBC10F5198DD03E3F5A" = {
-"isa" = "PBXNativeTarget";
-"buildConfigurationList" = "EB59508A0DEFB685DBAAD00E";
-"buildPhases" = ("EEEFEF9A5672A8BBC3190B7B", "F0D406A24CDB8A21C01C19B9");
-"buildRules" = ();
-"dependencies" = ();
-"name" = "SimpleNotesDayPlan";
-"productName" = "SimpleNotesDayPlan";
-"productReference" = "4392B557A0B1E63BB960875F";
-"productType" = "com.apple.product-type.app-extension";
-};
-"98F54143AB4E86B28C3AFEE0" = {
-"isa" = "PBXProject";
-"attributes" = {
-"LastUpgradeCheck" = "1600";
-};
-"buildConfigurationList" = "65F43380A7FDA05CA228D639";
-"compatibilityVersion" = "Xcode 14.0";
-"developmentRegion" = "ru";
-"hasScannedForEncodings" = 0;
-"knownRegions" = ("ru", "en", "Base");
-"mainGroup" = "E50290A24C49A459B43487C5";
-"productRefGroup" = "FBDC4F23F93125BBEEAE800C";
-"projectDirPath" = "";
-"projectRoot" = "";
-"targets" = ("7D1043473D55BFA90E8530D3", "FF700E0204CA58FE8CBBF19A", "A2620CBC10F5198DD03E3F5A");
-};
-};
-"rootObject" = "98F54143AB4E86B28C3AFEE0";
+/* Begin PBXBuildFile section */
+		FCA4CA5E0000000000000012 /* Sources/SimpleNotes/FreeCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCA4CA5E0000000000000002 /* Sources/SimpleNotes/FreeCanvasView.swift */; };
+		FCA4CA5E0000000000000011 /* Sources/SimpleNotes/FreeCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCA4CA5E0000000000000001 /* Sources/SimpleNotes/FreeCanvas.swift */; };
+		03CC16DB8E6C9DA9390C284A /* Sources/SimpleNotes/QuickNoteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B137C50CA7FA2D2A055ED934 /* Sources/SimpleNotes/QuickNoteService.swift */; };
+		060C532F53AECB476F6032FF /* Resources/note-colors.css in Resources */ = {isa = PBXBuildFile; fileRef = 531E5A9A0AB49ED03CE06967 /* Resources/note-colors.css */; };
+		0B6F68CE130A38A6115C0728 /* Sources/SimpleNotes/ReadingFocus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 574769CDB1C33BD193100209 /* Sources/SimpleNotes/ReadingFocus.swift */; };
+		12007C5F91AA46ECA0720C59 /* Resources/note-find.js in Resources */ = {isa = PBXBuildFile; fileRef = 15C21462E36863BA641D59F4 /* Resources/note-find.js */; };
+		1283E3D088FDAB1D50484B0E /* Sources/SimpleNotes/DayPlanCarry.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7CCC70BD7BC0E8406F93942 /* Sources/SimpleNotes/DayPlanCarry.swift */; };
+		19ADCA9ACC0342F641FA149C /* Sources/SimpleNotes/DayPlanCarry.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7CCC70BD7BC0E8406F93942 /* Sources/SimpleNotes/DayPlanCarry.swift */; };
+		1A2752EBC63EDDB196F64200 /* Sources/SimpleNotes/RemindersWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8374B805C1D1BA7A970B1A7 /* Sources/SimpleNotes/RemindersWindowController.swift */; };
+		1AC5A6BC824D98879E507470 /* Sources/SimpleNotes/EditorStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4423B022A05DF7A7FDEDCDDC /* Sources/SimpleNotes/EditorStyle.swift */; };
+		1B9CA0B0B46446D5FEEE0CD3 /* Sources/SimpleNotes/DateBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96158505E9E07CF0242EBEF5 /* Sources/SimpleNotes/DateBoard.swift */; };
+		1BC449E114F5E41A4A5CF765 /* Sources/SimpleNotes/NoteVersionHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67CEE8645FF49605C8093942 /* Sources/SimpleNotes/NoteVersionHistory.swift */; };
+		268A4EEC9D08A32377553B53 /* Resources/katex.css in Resources */ = {isa = PBXBuildFile; fileRef = E8D9F3F725BE884242AEC91E /* Resources/katex.css */; };
+		2D8BBAF89622851581E246E1 /* Sources/SimpleNotes/ActionShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32C515660AC0E2FC1FC8350D /* Sources/SimpleNotes/ActionShortcuts.swift */; };
+		2E8BAB4FAD0275757FB64DE8 /* Sources/SimpleNotes/NoteCalendarActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA1A4CC5D643027A2048BCF1 /* Sources/SimpleNotes/NoteCalendarActions.swift */; };
+		3335BEE730D5C0109783867B /* Sources/SimpleNotes/ReminderSchedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 034EE8C29BF66E7E78793A88 /* Sources/SimpleNotes/ReminderSchedule.swift */; };
+		3923E90BB465CEAC49F288D9 /* Sources/SimpleNotes/MarkdownPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F8D3EDC766D1880BDB2E886 /* Sources/SimpleNotes/MarkdownPreview.swift */; };
+		396D41240FEED7088513CBFC /* Resources/markdown-math.js in Resources */ = {isa = PBXBuildFile; fileRef = CAFEE5B03553ACD9C19E5289 /* Resources/markdown-math.js */; };
+		3CF5E9BC426D43CAA3D4F8C7 /* Sources/SimpleNotes/InteractionViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7025F3B892C0F8C86A44A1A7 /* Sources/SimpleNotes/InteractionViews.swift */; };
+		421CC1307B2BE3FD2AC53F1A /* Sources/SimpleNotes/NoteHistoryActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 551907B8352A83FA1888D7BD /* Sources/SimpleNotes/NoteHistoryActions.swift */; };
+		432614F424B4E253AD9A64BA /* Resources/katex.js in Resources */ = {isa = PBXBuildFile; fileRef = 07F6A8B7A559655338864C5A /* Resources/katex.js */; };
+		4467AEB2E968ECB405EC87CF /* Sources/SimpleNotes/ReadingFocusController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A3252C4AB5CFC8C056D6713 /* Sources/SimpleNotes/ReadingFocusController.swift */; };
+		4DE0318AFD44849BDBEC21A3 /* Widgets/DateBoardWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB144D8479B21552821731EA /* Widgets/DateBoardWidget.swift */; };
+		4E896D1FA48BA51F2DA0000B /* Sources/SimpleNotes/NoteZoom.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE0FAAC6BD107A142EDC2748 /* Sources/SimpleNotes/NoteZoom.swift */; };
+		5457AB9FB521F7F7EF0268A3 /* SimpleNotesDateBoard.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 4C47665D1BA4105DF9684DC4 /* SimpleNotesDateBoard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		5B982E4D420FA7D2460452A7 /* Resources/note-colors.js in Resources */ = {isa = PBXBuildFile; fileRef = 8206D62B7DA898DF9141082A /* Resources/note-colors.js */; };
+		5C7B1BDE540CAD0869E4D85D /* Sources/SimpleNotes/LibraryState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DC41A12615119C56B2FAB6B /* Sources/SimpleNotes/LibraryState.swift */; };
+		635B4348433FA931219B1236 /* Sources/SimpleNotes/GraphiteTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A4608A78EE360ACBC2152AF /* Sources/SimpleNotes/GraphiteTheme.swift */; };
+		65C6B62833638A4A74CC610D /* Sources/SimpleNotes/ReminderDateInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EF25599511916D9310FD416 /* Sources/SimpleNotes/ReminderDateInput.swift */; };
+		702685C785B5CF8B374E1C36 /* Sources/SimpleNotes/NotePDFExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 302C7D987F19F8C2B6D05692 /* Sources/SimpleNotes/NotePDFExporter.swift */; };
+		7096DBCF80B853FAF96A1F48 /* Sources/SimpleNotes/NoteIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = B21EB1E0E042E6E99C7E0044 /* Sources/SimpleNotes/NoteIndex.swift */; };
+		735E492B73DBC64928AC3B6A /* Sources/SimpleNotes/NoteFind.swift in Sources */ = {isa = PBXBuildFile; fileRef = 708AAC0BC77A52B61DCBE16B /* Sources/SimpleNotes/NoteFind.swift */; };
+		785FF1F086901CFA9578778B /* Sources/SimpleNotes/NoteNode.swift in Sources */ = {isa = PBXBuildFile; fileRef = D97940158863159411984B52 /* Sources/SimpleNotes/NoteNode.swift */; };
+		833C5BC986275A2B7DACE508 /* Resources/markdown-it.min.js in Resources */ = {isa = PBXBuildFile; fileRef = 713FE9055D9B56058EA1CC02 /* Resources/markdown-it.min.js */; };
+		848EE07FB45D90A31E4296C2 /* Sources/SimpleNotes/TaskCheckboxes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43B4783AEB3C207D4320B82B /* Sources/SimpleNotes/TaskCheckboxes.swift */; };
+		863110868EA621EEE29B375D /* Sources/SimpleNotes/SafeNoteWrite.swift in Sources */ = {isa = PBXBuildFile; fileRef = 284E0B80025F56A7B1D3CDA7 /* Sources/SimpleNotes/SafeNoteWrite.swift */; };
+		8A5DADB32052D9C67A88583B /* Sources/SimpleNotes/WidgetBoardBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8B53684251C65ADF774BEF1 /* Sources/SimpleNotes/WidgetBoardBridge.swift */; };
+		8FEEE2B53E4E6F12C050A50B /* Sources/SimpleNotes/ReminderList.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC9EA6A47694577326C31DBC /* Sources/SimpleNotes/ReminderList.swift */; };
+		93CDC98CAADAEDD741F6AD3A /* Sources/SimpleNotes/ColorFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1804A376CAF44B5A0CBDEF45 /* Sources/SimpleNotes/ColorFormatting.swift */; };
+		96A0A4A755C5378188AAA775 /* Sources/SimpleNotes/NoteMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = 796DAE902C4C5DDB1A35FF1A /* Sources/SimpleNotes/NoteMetadata.swift */; };
+		9A5C87BAE5C442D448E3A8B5 /* Sources/SimpleNotes/NotesSettingsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2A9EE0689259BF45EA87150 /* Sources/SimpleNotes/NotesSettingsController.swift */; };
+		9F58354D5A21581E2146A4A6 /* Sources/SimpleNotes/Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEF613C2B707780B6B4AAEC8 /* Sources/SimpleNotes/Formatting.swift */; };
+		ACD09405848CEFF518AA4A22 /* Sources/SimpleNotes/NoteCalendar.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDD18388AD9532D2BA41C2D9 /* Sources/SimpleNotes/NoteCalendar.swift */; };
+		AE1F4CD1039F7A33E8CCDD8E /* Sources/SimpleNotes/NotesApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBB02DF6CA9B50B55489C51C /* Sources/SimpleNotes/NotesApp.swift */; };
+		B175794E438CBB3F096AB2A2 /* Sources/SimpleNotes/RemindersAndShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 124A05998482FF9C5D4C0DC5 /* Sources/SimpleNotes/RemindersAndShortcuts.swift */; };
+		C3D96049655E4D12BEC7DC13 /* Sources/SimpleNotes/ExternalNoteUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21B50D35D3424738A545331D /* Sources/SimpleNotes/ExternalNoteUpdates.swift */; };
+		C6980C6CA7B5B439E9F70D5E /* Sources/SimpleNotes/SemanticGroupingActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EC6C19176BFBFC87FA6315D /* Sources/SimpleNotes/SemanticGroupingActions.swift */; };
+		C85D8DF77CFCD3EE0865066A /* Sources/SimpleNotes/DayPlanCarry.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7CCC70BD7BC0E8406F93942 /* Sources/SimpleNotes/DayPlanCarry.swift */; };
+		C957C94C6B0394E56A14AB4F /* Sources/SimpleNotes/NoteHistoryController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC991CFED8D8BD79D1996DD4 /* Sources/SimpleNotes/NoteHistoryController.swift */; };
+		CA08C6F28AB2AD66D0099DAC /* Sources/SimpleNotes/ModernInterface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 014B22E117C9AC4128D35A03 /* Sources/SimpleNotes/ModernInterface.swift */; };
+		D46FDB0F5F90DC914473BC1B /* Sources/SimpleNotes/PreviewLoading.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0292FE67E940EC31CCFAE9C /* Sources/SimpleNotes/PreviewLoading.swift */; };
+		D74132E60E763136582413B9 /* SimpleNotesDayPlan.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 4392B557A0B1E63BB960875F /* SimpleNotesDayPlan.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		D853141B98FB4192DEA78ACD /* Sources/SimpleNotes/main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B5470202583B2814AB8B3AB /* Sources/SimpleNotes/main.swift */; };
+		DC5703B5C72ECB5B586419F8 /* Sources/SimpleNotes/NotesLibraryActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D09F9A74450C831CE1CD424 /* Sources/SimpleNotes/NotesLibraryActions.swift */; };
+		E804390E9472579B027D19E0 /* Sources/SimpleNotes/FloatingWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B010525A4CDC6695B3EEB0F /* Sources/SimpleNotes/FloatingWorkspace.swift */; };
+		E844A97FA473E96BB5E25F8A /* Widgets/DateBoardWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB144D8479B21552821731EA /* Widgets/DateBoardWidget.swift */; };
+		EE4406D292F3DA9BA261165D /* Sources/SimpleNotes/NoteCalendarEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAA438B61763506A658669ED /* Sources/SimpleNotes/NoteCalendarEditor.swift */; };
+		EE73F977AD73B11074D1C3F1 /* Sources/SimpleNotes/SemanticGrouping.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A0A05BF0F20AFBDAC741901 /* Sources/SimpleNotes/SemanticGrouping.swift */; };
+		EE912A2375440901AB9DEBD9 /* Sources/SimpleNotes/WorkspaceEditing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27D44427D63FA85B91E81E06 /* Sources/SimpleNotes/WorkspaceEditing.swift */; };
+		F3F305A3B380AFC9BC40A8DB /* Sources/SimpleNotes/TreeSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB3E3F80DBE7F68CC0F79F55 /* Sources/SimpleNotes/TreeSnapshot.swift */; };
+		F45F941CC22FBCAB994EB7C9 /* Sources/SimpleNotes/SemanticEmbedding.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A081FF8E4BCD385414556B /* Sources/SimpleNotes/SemanticEmbedding.swift */; };
+		F5AF59E95F2A3F01F939681B /* Sources/SimpleNotes/QuickNoteWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2BDBF72BAC849F3F1AEAD04 /* Sources/SimpleNotes/QuickNoteWindow.swift */; };
+		F6E8F35E9EA7D3A5C6028095 /* Resources/Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9CCD11486CB5CFFBAC839C56 /* Resources/Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		D799BAE6088A90139B415FCC /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = FF700E0204CA58FE8CBBF19A;
+			remoteInfo = SimpleNotesDateBoard;
+		};
+		F670406790C85DDB0ABB9A09 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A2620CBC10F5198DD03E3F5A;
+			remoteInfo = SimpleNotesDayPlan;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		CFFF27C96089B93150F3553B /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				5457AB9FB521F7F7EF0268A3 /* SimpleNotesDateBoard.appex in Embed App Extensions */,
+				D74132E60E763136582413B9 /* SimpleNotesDayPlan.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		FCA4CA5E0000000000000002 /* Sources/SimpleNotes/FreeCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/FreeCanvasView.swift; sourceTree = "<group>"; };
+		FCA4CA5E0000000000000001 /* Sources/SimpleNotes/FreeCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/FreeCanvas.swift; sourceTree = "<group>"; };
+		014B22E117C9AC4128D35A03 /* Sources/SimpleNotes/ModernInterface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/ModernInterface.swift; sourceTree = "<group>"; };
+		034EE8C29BF66E7E78793A88 /* Sources/SimpleNotes/ReminderSchedule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/ReminderSchedule.swift; sourceTree = "<group>"; };
+		07F6A8B7A559655338864C5A /* Resources/katex.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = Resources/katex.js; sourceTree = "<group>"; };
+		0B5470202583B2814AB8B3AB /* Sources/SimpleNotes/main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/main.swift; sourceTree = "<group>"; };
+		124A05998482FF9C5D4C0DC5 /* Sources/SimpleNotes/RemindersAndShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/RemindersAndShortcuts.swift; sourceTree = "<group>"; };
+		15C21462E36863BA641D59F4 /* Resources/note-find.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "Resources/note-find.js"; sourceTree = "<group>"; };
+		1804A376CAF44B5A0CBDEF45 /* Sources/SimpleNotes/ColorFormatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/ColorFormatting.swift; sourceTree = "<group>"; };
+		1EF25599511916D9310FD416 /* Sources/SimpleNotes/ReminderDateInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/ReminderDateInput.swift; sourceTree = "<group>"; };
+		1F8D3EDC766D1880BDB2E886 /* Sources/SimpleNotes/MarkdownPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/MarkdownPreview.swift; sourceTree = "<group>"; };
+		21B50D35D3424738A545331D /* Sources/SimpleNotes/ExternalNoteUpdates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/ExternalNoteUpdates.swift; sourceTree = "<group>"; };
+		27D44427D63FA85B91E81E06 /* Sources/SimpleNotes/WorkspaceEditing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/WorkspaceEditing.swift; sourceTree = "<group>"; };
+		284E0B80025F56A7B1D3CDA7 /* Sources/SimpleNotes/SafeNoteWrite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/SafeNoteWrite.swift; sourceTree = "<group>"; };
+		2D09F9A74450C831CE1CD424 /* Sources/SimpleNotes/NotesLibraryActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NotesLibraryActions.swift; sourceTree = "<group>"; };
+		302C7D987F19F8C2B6D05692 /* Sources/SimpleNotes/NotePDFExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NotePDFExporter.swift; sourceTree = "<group>"; };
+		32C515660AC0E2FC1FC8350D /* Sources/SimpleNotes/ActionShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/ActionShortcuts.swift; sourceTree = "<group>"; };
+		3EC6C19176BFBFC87FA6315D /* Sources/SimpleNotes/SemanticGroupingActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/SemanticGroupingActions.swift; sourceTree = "<group>"; };
+		4392B557A0B1E63BB960875F /* SimpleNotesDayPlan.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SimpleNotesDayPlan.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		43B4783AEB3C207D4320B82B /* Sources/SimpleNotes/TaskCheckboxes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/TaskCheckboxes.swift; sourceTree = "<group>"; };
+		4423B022A05DF7A7FDEDCDDC /* Sources/SimpleNotes/EditorStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/EditorStyle.swift; sourceTree = "<group>"; };
+		4C47665D1BA4105DF9684DC4 /* SimpleNotesDateBoard.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SimpleNotesDateBoard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		531E5A9A0AB49ED03CE06967 /* Resources/note-colors.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = "Resources/note-colors.css"; sourceTree = "<group>"; };
+		551907B8352A83FA1888D7BD /* Sources/SimpleNotes/NoteHistoryActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NoteHistoryActions.swift; sourceTree = "<group>"; };
+		574769CDB1C33BD193100209 /* Sources/SimpleNotes/ReadingFocus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/ReadingFocus.swift; sourceTree = "<group>"; };
+		5A4608A78EE360ACBC2152AF /* Sources/SimpleNotes/GraphiteTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/GraphiteTheme.swift; sourceTree = "<group>"; };
+		5DC41A12615119C56B2FAB6B /* Sources/SimpleNotes/LibraryState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/LibraryState.swift; sourceTree = "<group>"; };
+		67CEE8645FF49605C8093942 /* Sources/SimpleNotes/NoteVersionHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NoteVersionHistory.swift; sourceTree = "<group>"; };
+		6A0A05BF0F20AFBDAC741901 /* Sources/SimpleNotes/SemanticGrouping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/SemanticGrouping.swift; sourceTree = "<group>"; };
+		6A3252C4AB5CFC8C056D6713 /* Sources/SimpleNotes/ReadingFocusController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/ReadingFocusController.swift; sourceTree = "<group>"; };
+		7025F3B892C0F8C86A44A1A7 /* Sources/SimpleNotes/InteractionViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/InteractionViews.swift; sourceTree = "<group>"; };
+		708AAC0BC77A52B61DCBE16B /* Sources/SimpleNotes/NoteFind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NoteFind.swift; sourceTree = "<group>"; };
+		713FE9055D9B56058EA1CC02 /* Resources/markdown-it.min.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "Resources/markdown-it.min.js"; sourceTree = "<group>"; };
+		796DAE902C4C5DDB1A35FF1A /* Sources/SimpleNotes/NoteMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NoteMetadata.swift; sourceTree = "<group>"; };
+		8206D62B7DA898DF9141082A /* Resources/note-colors.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "Resources/note-colors.js"; sourceTree = "<group>"; };
+		96158505E9E07CF0242EBEF5 /* Sources/SimpleNotes/DateBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/DateBoard.swift; sourceTree = "<group>"; };
+		9B010525A4CDC6695B3EEB0F /* Sources/SimpleNotes/FloatingWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/FloatingWorkspace.swift; sourceTree = "<group>"; };
+		9CCD11486CB5CFFBAC839C56 /* Resources/Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Resources/Assets.xcassets; sourceTree = "<group>"; };
+		A2A9EE0689259BF45EA87150 /* Sources/SimpleNotes/NotesSettingsController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NotesSettingsController.swift; sourceTree = "<group>"; };
+		B137C50CA7FA2D2A055ED934 /* Sources/SimpleNotes/QuickNoteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/QuickNoteService.swift; sourceTree = "<group>"; };
+		B21EB1E0E042E6E99C7E0044 /* Sources/SimpleNotes/NoteIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NoteIndex.swift; sourceTree = "<group>"; };
+		B6CDB6E5D160E013280D3C68 /* SimpleNotes.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SimpleNotes.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BA1A4CC5D643027A2048BCF1 /* Sources/SimpleNotes/NoteCalendarActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NoteCalendarActions.swift; sourceTree = "<group>"; };
+		C7CCC70BD7BC0E8406F93942 /* Sources/SimpleNotes/DayPlanCarry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/DayPlanCarry.swift; sourceTree = "<group>"; };
+		CAA438B61763506A658669ED /* Sources/SimpleNotes/NoteCalendarEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NoteCalendarEditor.swift; sourceTree = "<group>"; };
+		CAFEE5B03553ACD9C19E5289 /* Resources/markdown-math.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "Resources/markdown-math.js"; sourceTree = "<group>"; };
+		CDD18388AD9532D2BA41C2D9 /* Sources/SimpleNotes/NoteCalendar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NoteCalendar.swift; sourceTree = "<group>"; };
+		D97940158863159411984B52 /* Sources/SimpleNotes/NoteNode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NoteNode.swift; sourceTree = "<group>"; };
+		DB144D8479B21552821731EA /* Widgets/DateBoardWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Widgets/DateBoardWidget.swift; sourceTree = "<group>"; };
+		DE0FAAC6BD107A142EDC2748 /* Sources/SimpleNotes/NoteZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NoteZoom.swift; sourceTree = "<group>"; };
+		DEF613C2B707780B6B4AAEC8 /* Sources/SimpleNotes/Formatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/Formatting.swift; sourceTree = "<group>"; };
+		E0292FE67E940EC31CCFAE9C /* Sources/SimpleNotes/PreviewLoading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/PreviewLoading.swift; sourceTree = "<group>"; };
+		E2BDBF72BAC849F3F1AEAD04 /* Sources/SimpleNotes/QuickNoteWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/QuickNoteWindow.swift; sourceTree = "<group>"; };
+		E8D9F3F725BE884242AEC91E /* Resources/katex.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = Resources/katex.css; sourceTree = "<group>"; };
+		F1A081FF8E4BCD385414556B /* Sources/SimpleNotes/SemanticEmbedding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/SemanticEmbedding.swift; sourceTree = "<group>"; };
+		F8374B805C1D1BA7A970B1A7 /* Sources/SimpleNotes/RemindersWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/RemindersWindowController.swift; sourceTree = "<group>"; };
+		F8B53684251C65ADF774BEF1 /* Sources/SimpleNotes/WidgetBoardBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/WidgetBoardBridge.swift; sourceTree = "<group>"; };
+		FB3E3F80DBE7F68CC0F79F55 /* Sources/SimpleNotes/TreeSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/TreeSnapshot.swift; sourceTree = "<group>"; };
+		FBB02DF6CA9B50B55489C51C /* Sources/SimpleNotes/NotesApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NotesApp.swift; sourceTree = "<group>"; };
+		FC991CFED8D8BD79D1996DD4 /* Sources/SimpleNotes/NoteHistoryController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NoteHistoryController.swift; sourceTree = "<group>"; };
+		FC9EA6A47694577326C31DBC /* Sources/SimpleNotes/ReminderList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/ReminderList.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		7683A40AB86681224A5404DF /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		78AE8C6BEB2A40A6D824CCEE /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0D406A24CDB8A21C01C19B9 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		E50290A24C49A459B43487C5 = {
+			isa = PBXGroup;
+			children = (
+				32C515660AC0E2FC1FC8350D /* Sources/SimpleNotes/ActionShortcuts.swift */,
+				1804A376CAF44B5A0CBDEF45 /* Sources/SimpleNotes/ColorFormatting.swift */,
+				96158505E9E07CF0242EBEF5 /* Sources/SimpleNotes/DateBoard.swift */,
+				C7CCC70BD7BC0E8406F93942 /* Sources/SimpleNotes/DayPlanCarry.swift */,
+				4423B022A05DF7A7FDEDCDDC /* Sources/SimpleNotes/EditorStyle.swift */,
+				21B50D35D3424738A545331D /* Sources/SimpleNotes/ExternalNoteUpdates.swift */,
+				9B010525A4CDC6695B3EEB0F /* Sources/SimpleNotes/FloatingWorkspace.swift */,
+				DEF613C2B707780B6B4AAEC8 /* Sources/SimpleNotes/Formatting.swift */,
+				5A4608A78EE360ACBC2152AF /* Sources/SimpleNotes/GraphiteTheme.swift */,
+				7025F3B892C0F8C86A44A1A7 /* Sources/SimpleNotes/InteractionViews.swift */,
+				5DC41A12615119C56B2FAB6B /* Sources/SimpleNotes/LibraryState.swift */,
+				1F8D3EDC766D1880BDB2E886 /* Sources/SimpleNotes/MarkdownPreview.swift */,
+				014B22E117C9AC4128D35A03 /* Sources/SimpleNotes/ModernInterface.swift */,
+				CDD18388AD9532D2BA41C2D9 /* Sources/SimpleNotes/NoteCalendar.swift */,
+				BA1A4CC5D643027A2048BCF1 /* Sources/SimpleNotes/NoteCalendarActions.swift */,
+				CAA438B61763506A658669ED /* Sources/SimpleNotes/NoteCalendarEditor.swift */,
+				708AAC0BC77A52B61DCBE16B /* Sources/SimpleNotes/NoteFind.swift */,
+				551907B8352A83FA1888D7BD /* Sources/SimpleNotes/NoteHistoryActions.swift */,
+				FC991CFED8D8BD79D1996DD4 /* Sources/SimpleNotes/NoteHistoryController.swift */,
+				B21EB1E0E042E6E99C7E0044 /* Sources/SimpleNotes/NoteIndex.swift */,
+				796DAE902C4C5DDB1A35FF1A /* Sources/SimpleNotes/NoteMetadata.swift */,
+				D97940158863159411984B52 /* Sources/SimpleNotes/NoteNode.swift */,
+				302C7D987F19F8C2B6D05692 /* Sources/SimpleNotes/NotePDFExporter.swift */,
+				67CEE8645FF49605C8093942 /* Sources/SimpleNotes/NoteVersionHistory.swift */,
+				DE0FAAC6BD107A142EDC2748 /* Sources/SimpleNotes/NoteZoom.swift */,
+				FBB02DF6CA9B50B55489C51C /* Sources/SimpleNotes/NotesApp.swift */,
+				2D09F9A74450C831CE1CD424 /* Sources/SimpleNotes/NotesLibraryActions.swift */,
+				A2A9EE0689259BF45EA87150 /* Sources/SimpleNotes/NotesSettingsController.swift */,
+				E0292FE67E940EC31CCFAE9C /* Sources/SimpleNotes/PreviewLoading.swift */,
+				B137C50CA7FA2D2A055ED934 /* Sources/SimpleNotes/QuickNoteService.swift */,
+				E2BDBF72BAC849F3F1AEAD04 /* Sources/SimpleNotes/QuickNoteWindow.swift */,
+				574769CDB1C33BD193100209 /* Sources/SimpleNotes/ReadingFocus.swift */,
+				6A3252C4AB5CFC8C056D6713 /* Sources/SimpleNotes/ReadingFocusController.swift */,
+				FCA4CA5E0000000000000002 /* Sources/SimpleNotes/FreeCanvasView.swift */,
+				FCA4CA5E0000000000000001 /* Sources/SimpleNotes/FreeCanvas.swift */,
+				1EF25599511916D9310FD416 /* Sources/SimpleNotes/ReminderDateInput.swift */,
+				FC9EA6A47694577326C31DBC /* Sources/SimpleNotes/ReminderList.swift */,
+				034EE8C29BF66E7E78793A88 /* Sources/SimpleNotes/ReminderSchedule.swift */,
+				124A05998482FF9C5D4C0DC5 /* Sources/SimpleNotes/RemindersAndShortcuts.swift */,
+				F8374B805C1D1BA7A970B1A7 /* Sources/SimpleNotes/RemindersWindowController.swift */,
+				284E0B80025F56A7B1D3CDA7 /* Sources/SimpleNotes/SafeNoteWrite.swift */,
+				F1A081FF8E4BCD385414556B /* Sources/SimpleNotes/SemanticEmbedding.swift */,
+				6A0A05BF0F20AFBDAC741901 /* Sources/SimpleNotes/SemanticGrouping.swift */,
+				3EC6C19176BFBFC87FA6315D /* Sources/SimpleNotes/SemanticGroupingActions.swift */,
+				43B4783AEB3C207D4320B82B /* Sources/SimpleNotes/TaskCheckboxes.swift */,
+				FB3E3F80DBE7F68CC0F79F55 /* Sources/SimpleNotes/TreeSnapshot.swift */,
+				F8B53684251C65ADF774BEF1 /* Sources/SimpleNotes/WidgetBoardBridge.swift */,
+				27D44427D63FA85B91E81E06 /* Sources/SimpleNotes/WorkspaceEditing.swift */,
+				0B5470202583B2814AB8B3AB /* Sources/SimpleNotes/main.swift */,
+				DB144D8479B21552821731EA /* Widgets/DateBoardWidget.swift */,
+				9CCD11486CB5CFFBAC839C56 /* Resources/Assets.xcassets */,
+				E8D9F3F725BE884242AEC91E /* Resources/katex.css */,
+				07F6A8B7A559655338864C5A /* Resources/katex.js */,
+				713FE9055D9B56058EA1CC02 /* Resources/markdown-it.min.js */,
+				CAFEE5B03553ACD9C19E5289 /* Resources/markdown-math.js */,
+				531E5A9A0AB49ED03CE06967 /* Resources/note-colors.css */,
+				8206D62B7DA898DF9141082A /* Resources/note-colors.js */,
+				15C21462E36863BA641D59F4 /* Resources/note-find.js */,
+				FBDC4F23F93125BBEEAE800C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		FBDC4F23F93125BBEEAE800C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B6CDB6E5D160E013280D3C68 /* SimpleNotes.app */,
+				4C47665D1BA4105DF9684DC4 /* SimpleNotesDateBoard.appex */,
+				4392B557A0B1E63BB960875F /* SimpleNotesDayPlan.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		7D1043473D55BFA90E8530D3 /* SimpleNotes */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5333CCA39857637925FB3D0C /* Build configuration list for PBXNativeTarget "SimpleNotes" */;
+			buildPhases = (
+				971ED9D05B25DB6C4D7680D4 /* Sources */,
+				364863F9F2E558B0F50473FC /* Resources */,
+				78AE8C6BEB2A40A6D824CCEE /* Frameworks */,
+				CFFF27C96089B93150F3553B /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				DE58E2B17C19600779694943 /* PBXTargetDependency */,
+				98DF455D74AE4525AEC7AA94 /* PBXTargetDependency */,
+			);
+			name = SimpleNotes;
+			productName = SimpleNotes;
+			productReference = B6CDB6E5D160E013280D3C68 /* SimpleNotes.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A2620CBC10F5198DD03E3F5A /* SimpleNotesDayPlan */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EB59508A0DEFB685DBAAD00E /* Build configuration list for PBXNativeTarget "SimpleNotesDayPlan" */;
+			buildPhases = (
+				EEEFEF9A5672A8BBC3190B7B /* Sources */,
+				F0D406A24CDB8A21C01C19B9 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SimpleNotesDayPlan;
+			productName = SimpleNotesDayPlan;
+			productReference = 4392B557A0B1E63BB960875F /* SimpleNotesDayPlan.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		FF700E0204CA58FE8CBBF19A /* SimpleNotesDateBoard */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 396EC487DD7DEE6C0D886F96 /* Build configuration list for PBXNativeTarget "SimpleNotesDateBoard" */;
+			buildPhases = (
+				2D81737A052BBAAD15A6D3C1 /* Sources */,
+				7683A40AB86681224A5404DF /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SimpleNotesDateBoard;
+			productName = SimpleNotesDateBoard;
+			productReference = 4C47665D1BA4105DF9684DC4 /* SimpleNotesDateBoard.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		98F54143AB4E86B28C3AFEE0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = 65F43380A7FDA05CA228D639 /* Build configuration list for PBXProject "SimpleNotes" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = ru;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				ru,
+				en,
+				Base,
+			);
+			mainGroup = E50290A24C49A459B43487C5;
+			productRefGroup = FBDC4F23F93125BBEEAE800C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				7D1043473D55BFA90E8530D3 /* SimpleNotes */,
+				FF700E0204CA58FE8CBBF19A /* SimpleNotesDateBoard */,
+				A2620CBC10F5198DD03E3F5A /* SimpleNotesDayPlan */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		364863F9F2E558B0F50473FC /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F6E8F35E9EA7D3A5C6028095 /* Resources/Assets.xcassets in Resources */,
+				268A4EEC9D08A32377553B53 /* Resources/katex.css in Resources */,
+				432614F424B4E253AD9A64BA /* Resources/katex.js in Resources */,
+				833C5BC986275A2B7DACE508 /* Resources/markdown-it.min.js in Resources */,
+				396D41240FEED7088513CBFC /* Resources/markdown-math.js in Resources */,
+				060C532F53AECB476F6032FF /* Resources/note-colors.css in Resources */,
+				5B982E4D420FA7D2460452A7 /* Resources/note-colors.js in Resources */,
+				12007C5F91AA46ECA0720C59 /* Resources/note-find.js in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		2D81737A052BBAAD15A6D3C1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E844A97FA473E96BB5E25F8A /* Widgets/DateBoardWidget.swift in Sources */,
+				C85D8DF77CFCD3EE0865066A /* Sources/SimpleNotes/DayPlanCarry.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		971ED9D05B25DB6C4D7680D4 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2D8BBAF89622851581E246E1 /* Sources/SimpleNotes/ActionShortcuts.swift in Sources */,
+				93CDC98CAADAEDD741F6AD3A /* Sources/SimpleNotes/ColorFormatting.swift in Sources */,
+				1B9CA0B0B46446D5FEEE0CD3 /* Sources/SimpleNotes/DateBoard.swift in Sources */,
+				1283E3D088FDAB1D50484B0E /* Sources/SimpleNotes/DayPlanCarry.swift in Sources */,
+				1AC5A6BC824D98879E507470 /* Sources/SimpleNotes/EditorStyle.swift in Sources */,
+				C3D96049655E4D12BEC7DC13 /* Sources/SimpleNotes/ExternalNoteUpdates.swift in Sources */,
+				E804390E9472579B027D19E0 /* Sources/SimpleNotes/FloatingWorkspace.swift in Sources */,
+				9F58354D5A21581E2146A4A6 /* Sources/SimpleNotes/Formatting.swift in Sources */,
+				635B4348433FA931219B1236 /* Sources/SimpleNotes/GraphiteTheme.swift in Sources */,
+				3CF5E9BC426D43CAA3D4F8C7 /* Sources/SimpleNotes/InteractionViews.swift in Sources */,
+				5C7B1BDE540CAD0869E4D85D /* Sources/SimpleNotes/LibraryState.swift in Sources */,
+				3923E90BB465CEAC49F288D9 /* Sources/SimpleNotes/MarkdownPreview.swift in Sources */,
+				CA08C6F28AB2AD66D0099DAC /* Sources/SimpleNotes/ModernInterface.swift in Sources */,
+				ACD09405848CEFF518AA4A22 /* Sources/SimpleNotes/NoteCalendar.swift in Sources */,
+				2E8BAB4FAD0275757FB64DE8 /* Sources/SimpleNotes/NoteCalendarActions.swift in Sources */,
+				EE4406D292F3DA9BA261165D /* Sources/SimpleNotes/NoteCalendarEditor.swift in Sources */,
+				735E492B73DBC64928AC3B6A /* Sources/SimpleNotes/NoteFind.swift in Sources */,
+				421CC1307B2BE3FD2AC53F1A /* Sources/SimpleNotes/NoteHistoryActions.swift in Sources */,
+				C957C94C6B0394E56A14AB4F /* Sources/SimpleNotes/NoteHistoryController.swift in Sources */,
+				7096DBCF80B853FAF96A1F48 /* Sources/SimpleNotes/NoteIndex.swift in Sources */,
+				96A0A4A755C5378188AAA775 /* Sources/SimpleNotes/NoteMetadata.swift in Sources */,
+				785FF1F086901CFA9578778B /* Sources/SimpleNotes/NoteNode.swift in Sources */,
+				702685C785B5CF8B374E1C36 /* Sources/SimpleNotes/NotePDFExporter.swift in Sources */,
+				1BC449E114F5E41A4A5CF765 /* Sources/SimpleNotes/NoteVersionHistory.swift in Sources */,
+				4E896D1FA48BA51F2DA0000B /* Sources/SimpleNotes/NoteZoom.swift in Sources */,
+				AE1F4CD1039F7A33E8CCDD8E /* Sources/SimpleNotes/NotesApp.swift in Sources */,
+				DC5703B5C72ECB5B586419F8 /* Sources/SimpleNotes/NotesLibraryActions.swift in Sources */,
+				9A5C87BAE5C442D448E3A8B5 /* Sources/SimpleNotes/NotesSettingsController.swift in Sources */,
+				D46FDB0F5F90DC914473BC1B /* Sources/SimpleNotes/PreviewLoading.swift in Sources */,
+				03CC16DB8E6C9DA9390C284A /* Sources/SimpleNotes/QuickNoteService.swift in Sources */,
+				F5AF59E95F2A3F01F939681B /* Sources/SimpleNotes/QuickNoteWindow.swift in Sources */,
+				0B6F68CE130A38A6115C0728 /* Sources/SimpleNotes/ReadingFocus.swift in Sources */,
+				4467AEB2E968ECB405EC87CF /* Sources/SimpleNotes/ReadingFocusController.swift in Sources */,
+				FCA4CA5E0000000000000012 /* Sources/SimpleNotes/FreeCanvasView.swift in Sources */,
+				FCA4CA5E0000000000000011 /* Sources/SimpleNotes/FreeCanvas.swift in Sources */,
+				65C6B62833638A4A74CC610D /* Sources/SimpleNotes/ReminderDateInput.swift in Sources */,
+				8FEEE2B53E4E6F12C050A50B /* Sources/SimpleNotes/ReminderList.swift in Sources */,
+				3335BEE730D5C0109783867B /* Sources/SimpleNotes/ReminderSchedule.swift in Sources */,
+				B175794E438CBB3F096AB2A2 /* Sources/SimpleNotes/RemindersAndShortcuts.swift in Sources */,
+				1A2752EBC63EDDB196F64200 /* Sources/SimpleNotes/RemindersWindowController.swift in Sources */,
+				863110868EA621EEE29B375D /* Sources/SimpleNotes/SafeNoteWrite.swift in Sources */,
+				F45F941CC22FBCAB994EB7C9 /* Sources/SimpleNotes/SemanticEmbedding.swift in Sources */,
+				EE73F977AD73B11074D1C3F1 /* Sources/SimpleNotes/SemanticGrouping.swift in Sources */,
+				C6980C6CA7B5B439E9F70D5E /* Sources/SimpleNotes/SemanticGroupingActions.swift in Sources */,
+				848EE07FB45D90A31E4296C2 /* Sources/SimpleNotes/TaskCheckboxes.swift in Sources */,
+				F3F305A3B380AFC9BC40A8DB /* Sources/SimpleNotes/TreeSnapshot.swift in Sources */,
+				8A5DADB32052D9C67A88583B /* Sources/SimpleNotes/WidgetBoardBridge.swift in Sources */,
+				EE912A2375440901AB9DEBD9 /* Sources/SimpleNotes/WorkspaceEditing.swift in Sources */,
+				D853141B98FB4192DEA78ACD /* Sources/SimpleNotes/main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EEEFEF9A5672A8BBC3190B7B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4DE0318AFD44849BDBEC21A3 /* Widgets/DateBoardWidget.swift in Sources */,
+				19ADCA9ACC0342F641FA149C /* Sources/SimpleNotes/DayPlanCarry.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		98DF455D74AE4525AEC7AA94 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A2620CBC10F5198DD03E3F5A /* SimpleNotesDayPlan */;
+			targetProxy = F670406790C85DDB0ABB9A09 /* PBXContainerItemProxy */;
+		};
+		DE58E2B17C19600779694943 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = FF700E0204CA58FE8CBBF19A /* SimpleNotesDateBoard */;
+			targetProxy = D799BAE6088A90139B415FCC /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		02F17478BF70F20DA898A19C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = Widgets/Widget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = JJ645Z2RN5;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Widgets/DayPlanInfo.plist;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.kip0vv.SimpleNotes.DayPlanWidget;
+				PRODUCT_NAME = SimpleNotesDayPlan;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DAY_PLAN_EXTENSION";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		18B40326063F739B2D63CDDA /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = Widgets/Widget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = JJ645Z2RN5;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Widgets/DayPlanInfo.plist;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.kip0vv.SimpleNotes.DayPlanWidget;
+				PRODUCT_NAME = SimpleNotesDayPlan;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DAY_PLAN_EXTENSION";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		5A8C91857F674E16E2724F47 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = Widgets/SimpleNotes.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = JJ645Z2RN5;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Widgets/HostInfo.plist;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.kip0vv.SimpleNotes;
+				PRODUCT_NAME = SimpleNotes;
+				SDKROOT = macosx;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		89E1FD6268CC0F221A2BE178 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		8EEBAB68363C2B0DAE00DB30 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = Widgets/Widget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = JJ645Z2RN5;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Widgets/Info.plist;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.kip0vv.SimpleNotes.DateBoardWidget;
+				PRODUCT_NAME = SimpleNotesDateBoard;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		9B3B545F8CBA1ACB550689D3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = Widgets/Widget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = JJ645Z2RN5;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Widgets/Info.plist;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.kip0vv.SimpleNotes.DateBoardWidget;
+				PRODUCT_NAME = SimpleNotesDateBoard;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		E6DE6C99132752C914FEF632 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		E9B2E96ABC5F6856F2BE79CF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = Widgets/SimpleNotes.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = JJ645Z2RN5;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Widgets/HostInfo.plist;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.kip0vv.SimpleNotes;
+				PRODUCT_NAME = SimpleNotes;
+				SDKROOT = macosx;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		396EC487DD7DEE6C0D886F96 /* Build configuration list for PBXNativeTarget "SimpleNotesDateBoard" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8EEBAB68363C2B0DAE00DB30 /* Debug */,
+				9B3B545F8CBA1ACB550689D3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5333CCA39857637925FB3D0C /* Build configuration list for PBXNativeTarget "SimpleNotes" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E9B2E96ABC5F6856F2BE79CF /* Debug */,
+				5A8C91857F674E16E2724F47 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		65F43380A7FDA05CA228D639 /* Build configuration list for PBXProject "SimpleNotes" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				89E1FD6268CC0F221A2BE178 /* Debug */,
+				E6DE6C99132752C914FEF632 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EB59508A0DEFB685DBAAD00E /* Build configuration list for PBXNativeTarget "SimpleNotesDayPlan" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				02F17478BF70F20DA898A19C /* Debug */,
+				18B40326063F739B2D63CDDA /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 98F54143AB4E86B28C3AFEE0 /* Project object */;
 }

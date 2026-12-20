@@ -1,0 +1,413 @@
+import Cocoa
+setbuf(stdout, nil)
+
+try runFreeCanvasChecks()
+let _ = NSApplication.shared
+let domain = Bundle.main.bundleIdentifier!
+let defaults = UserDefaults.standard
+defaults.removePersistentDomain(forName: domain)
+defer { defaults.removePersistentDomain(forName: domain) }
+let fm = FileManager.default
+let library = fm.temporaryDirectory.appendingPathComponent("canvas-runtime-" + UUID().uuidString)
+try fm.createDirectory(at: library, withIntermediateDirectories: true)
+defer { try? fm.removeItem(at: library) }
+let file = library.appendingPathComponent("Test.md")
+let math = "Текст заметки остаётся на месте"
+try math.write(to: file, atomically: true, encoding: .utf8)
+for i in 0..<32 {
+  let sidebarNote = library.appendingPathComponent(String(format: "Длинное название заметки %02d.md", i))
+  try "Тест".write(to: sidebarNote, atomically: true, encoding: .utf8)
+}
+defaults.set(library.path, forKey: "notesDirectory")
+defaults.set(false, forKey: "notificationsEnabled")
+let notes = NotesApp()
+notes.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+notes.openNote(file)
+do {
+  let mode = NSApp.mainMenu?.item(withTitle: "Вид")?.submenu
+  let canvasItem = mode?.item(withTitle: "Свободное полотно")
+  precondition(canvasItem != nil && NSApp.sendAction(canvasItem!.action!, to: canvasItem!.target, from: canvasItem))
+  let workspace = notes.floatingWorkspace!
+  workspace.setVisible("sidebar", true)
+  let deadline = Date().addingTimeInterval(4)
+  while notes.outline.numberOfRows < 30 && Date() < deadline {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+  }
+  notes.window.contentView!.layoutSubtreeIfNeeded()
+  let libraryScroll = notes.outline.enclosingScrollView as! SidebarNotesScrollView
+  let thumb = libraryScroll.overlayThumb
+  libraryScroll.tile()
+  let initialWidth = libraryScroll.contentView.bounds.width
+  precondition(notes.outline.numberOfRows >= 30 && !thumb.isHidden)
+  precondition(!libraryScroll.hasVerticalScroller &&
+               abs(libraryScroll.contentView.frame.maxX - libraryScroll.bounds.maxX) < 1,
+               "There is no native slot or reserved gutter")
+  precondition(thumb.thumbRect.width > 0 && thumb.thumbRect.width <= 3.5,
+               "Only the narrow accent thumb is drawn")
+  precondition(abs(notes.outline.tableColumns[0].width - (initialWidth - 16)) < 6,
+               "The notes column fills the clip area")
+  let clipView = libraryScroll.contentView
+  let startY = clipView.bounds.minY
+  let thumbStart = thumb.thumbRect.minY
+  func dragThumb(_ type: NSEvent.EventType, by dy: CGFloat) {
+    let point = thumb.convert(CGPoint(x: thumb.thumbRect.midX, y: thumbStart + 10 + dy), to: nil)
+    let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+      timestamp: 0, windowNumber: notes.window.windowNumber, context: nil,
+      eventNumber: 1, clickCount: 1, pressure: 0)!
+    switch type {
+    case .leftMouseDown: thumb.mouseDown(with: event)
+    case .leftMouseDragged: thumb.mouseDragged(with: event)
+    default: thumb.mouseUp(with: event)
+    }
+  }
+  dragThumb(.leftMouseDown, by: 0)
+  dragThumb(.leftMouseDragged, by: 28)
+  dragThumb(.leftMouseUp, by: 28)
+  precondition(clipView.bounds.minY > startY && thumb.thumbRect.minY > thumbStart,
+               "The thumb moves the document and follows its scroll offset")
+  clipView.scroll(to: CGPoint(x: clipView.bounds.minX, y: startY))
+  libraryScroll.reflectScrolledClipView(clipView)
+  precondition(abs(thumb.thumbRect.minY - thumbStart) < 1, "The thumb also follows native scrolling")
+  workspace.resize("sidebar", dx: 54, dy: 0, edges: .right)
+  workspace.finishGesture()
+  notes.window.contentView!.layoutSubtreeIfNeeded()
+  let wider = libraryScroll.contentView.bounds.width
+  precondition(wider >= initialWidth + 32 && abs(notes.outline.tableColumns[0].width - (wider - 16)) < 6,
+               "Note names expand with the floating library")
+  let clip = libraryScroll.contentView
+  let row = notes.outline.view(atColumn: 0, row: 0, makeIfNecessary: true)!
+  let star = row.subviews.compactMap { $0 as? NSButton }.last!
+  precondition(clip.convert(star.bounds, from: star).maxX <= clip.bounds.maxX - 12,
+               "The trailing favorite control stays outside the scrollbar hit area")
+  print("Sidebar runtime: 30+ notes, clip-width layout, expansion, overlay only, and thumb drag passed")
+  if let previewPath = ProcessInfo.processInfo.environment["SIMPLENOTES_SIDEBAR_PREVIEW"],
+     let bitmap = workspace.sidebar.bitmapImageRepForCachingDisplay(in: workspace.sidebar.bounds) {
+    workspace.sidebar.cacheDisplay(in: workspace.sidebar.bounds, to: bitmap)
+    try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: previewPath))
+  }
+  workspace.resize("sidebar", dx: -54, dy: 0, edges: .right)
+  workspace.finishGesture()
+  let board = workspace.canvasBoard!
+  notes.window.contentView!.layoutSubtreeIfNeeded()
+  precondition(workspace.main.header.isHidden && workspace.main.contentTop.constant == 0,
+               "Canvas has no top chrome")
+  precondition(workspace.main.body.subviews.allSatisfy { !String(describing: type(of: $0)).contains("NoteTabs") })
+  precondition(workspace.main.body.isHidden && board.superview === workspace.main,
+               "Canvas and Markdown are exclusive siblings, so hidden text cannot register a cursor")
+  let surface = board.subviews.first!
+  precondition(surface.bounds.width > 180 && surface.bounds.height > 100)
+  let dock = board.subviews.compactMap { $0 as? NSScrollView }.first!
+  precondition(dock.frame.width >= 48 && dock.frame.width <= 60 && dock.frame.height > dock.frame.width * 3 &&
+               dock.frame.minX < 20 && abs(dock.frame.midY - board.bounds.midY) < 1,
+               "Tools form a slim vertical column centered at the left edge")
+  func controlIDs(_ view: NSView) -> [String] {
+    let own = (view as? NSButton)?.identifier.map { [$0.rawValue] } ?? []
+    return own + view.subviews.flatMap(controlIDs)
+  }
+  let dockIDs = controlIDs(dock)
+  let primary = ["select", "lasso", "pen", "eraser", "text", "shape", "canvasMoreTools"]
+  precondition(dockIDs.filter { primary.contains($0) } == primary, "Frequent tools appear first in the correct order")
+  precondition(dockIDs.contains("canvasPenOptions") && !dockIDs.contains("canvasSelectionDisclosure"))
+  precondition(!dockIDs.contains("hand") && !dockIDs.contains("lock"),
+               "Secondary tools do not duplicate primary controls")
+  if let previewPath = ProcessInfo.processInfo.environment["SIMPLENOTES_CANVAS_PREVIEW"] {
+    defaults.set("squareRegular", forKey: "freeCanvas.grid")
+    for theme in ["light", "dark"] {
+      defaults.set(theme, forKey: "freeCanvas.background")
+      NotificationCenter.default.post(name: FreeCanvasAppearance.notification, object: nil)
+      board.layoutSubtreeIfNeeded()
+      if let bitmap = board.bitmapImageRepForCachingDisplay(in: board.bounds) {
+        board.cacheDisplay(in: board.bounds, to: bitmap)
+        try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(previewPath)-\(theme).png"))
+      }
+    }
+  }
+  func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, flags: NSEvent.ModifierFlags = [], clicks: Int = 1) {
+    let point = surface.convert(CGPoint(x: x, y: y), to: nil)
+    let e = NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: 0,
+      windowNumber: notes.window.windowNumber, context: nil, eventNumber: 1, clickCount: clicks, pressure: 1)!
+    switch type {
+    case .leftMouseDown: surface.mouseDown(with: e)
+    case .leftMouseDragged: surface.mouseDragged(with: e)
+    case .leftMouseUp: surface.mouseUp(with: e)
+    default: break
+    }
+  }
+  func tool(_ shortcut: FreeCanvasShortcut) {
+    let key = shortcut.binding(notes.defaults)
+    surface.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+      windowNumber: notes.window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
+      isARepeat: false, keyCode: 0)!)
+  }
+  let initialPanel = workspace.frames["editor"]!
+  mouse(.leftMouseDown, 30, 60, clicks: 2)
+  let expanded = workspace.frames["editor"]!
+  precondition(expanded.width >= initialPanel.width && expanded.height >= initialPanel.height)
+  mouse(.leftMouseDown, 30, 60, clicks: 2)
+  precondition(workspace.frames["editor"] == initialPanel, "Second double-click restores the exact former frame")
+  func space(_ type: NSEvent.EventType) -> NSEvent {
+    NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
+      windowNumber: notes.window.windowNumber, context: nil, characters: " ",
+      charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)!
+  }
+  tool(.pen)
+  surface.keyDown(with: space(.keyDown))
+  mouse(.leftMouseDown, 245, 180)
+  mouse(.leftMouseDragged, 280, 190)
+  mouse(.leftMouseUp, 280, 190)
+  let viewportPref = "freeCanvas." + (try FreeCanvasStore.id(for: file)!).uuidString + ".viewport"
+  let panned = try JSONDecoder().decode(FreeCanvasViewport.self, from: defaults.data(forKey: viewportPref)!)
+  precondition(panned.offset == CGPoint(x: 35, y: 10), "Holding Space temporarily pans instead of drawing")
+  mouse(.leftMouseDown, 280, 190)
+  mouse(.leftMouseDragged, 245, 180)
+  mouse(.leftMouseUp, 245, 180)
+  surface.keyUp(with: space(.keyUp))
+  mouse(.leftMouseDown, 245, 180)
+  mouse(.leftMouseUp, 245, 180)
+  let spaceTestStore = FreeCanvasStore(root: library)
+  let spaceTestID = try FreeCanvasStore.id(for: file)!
+  let afterSpaceRelease = try spaceTestStore.load(spaceTestID)
+  precondition(afterSpaceRelease.objects.last?.kind == .stroke, "Releasing Space returns to the previous tool")
+  surface.undoManager?.undo()
+  func hover(_ x: CGFloat, _ y: CGFloat) {
+    let point = surface.convert(CGPoint(x: x, y: y), to: nil)
+    let e = NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [], timestamp: 0,
+      windowNumber: notes.window.windowNumber, context: nil, eventNumber: 1, clickCount: 0, pressure: 0)!
+    surface.mouseMoved(with: e)
+  }
+  tool(.pen)
+  hover(250, 120)
+  let penCursor = NSCursor.current
+  precondition(penCursor !== NSCursor.iBeam && penCursor.hotSpot == CGPoint(x: 7, y: 7)
+               && penCursor.image.size == CGSize(width: 15, height: 15),
+               "Pen cursor has exact drawing hotspot and cannot be the old text cursor")
+  tool(.lasso)
+  hover(250, 120)
+  precondition(NSCursor.current === penCursor, "Lasso uses the same badge-free precision cursor")
+  for badgeFreeTool in [FreeCanvasShortcut.shape, .lock, .eraser] {
+    tool(badgeFreeTool)
+    hover(250, 120)
+    precondition(NSCursor.current.image.size == CGSize(width: 15, height: 15)
+                 && NSCursor.current.hotSpot == CGPoint(x: 7, y: 7),
+                 "The tool cursor has no badge and is centered on the target")
+  }
+  tool(.text)
+  hover(250, 120)
+  precondition(NSCursor.current !== NSCursor.iBeam, "Text placement is not native text editing")
+  mouse(.leftMouseDown, 125, 30)
+  hover(130, 35)
+  precondition(NSCursor.current === NSCursor.iBeam, "Only the live text block uses the I-beam")
+  let box = surface.subviews.compactMap { $0 as? NSTextView }.first!
+  box.string = "Подпись к схеме"
+  board.finishEditing()
+  tool(.pen)
+  mouse(.leftMouseDown, 40, 100)
+  mouse(.leftMouseDragged, 100, 100)
+  mouse(.leftMouseUp, 105, 100)
+  mouse(.leftMouseDown, 40, 145)
+  mouse(.leftMouseDragged, 100, 145)
+  mouse(.leftMouseUp, 105, 145)
+  let store = FreeCanvasStore(root: library)
+  let canvasID = try FreeCanvasStore.id(for: file)!
+  let before = try store.load(canvasID)
+  precondition(before.objects.count == 3 && before.objects.first?.text == "Подпись к схеме")
+  tool(.eraser)
+  mouse(.leftMouseDown, 60, 100)
+  mouse(.leftMouseUp, 60, 100)
+  let erased = try store.load(canvasID)
+  precondition(erased.version == 2 && erased.objects.count == 3 && erased.objects[2] == before.objects[2])
+  let clipped = erased.objects[1]
+  let head = clipped.points.first!
+  let visibleInk = clipped.inkArea()!
+  precondition(visibleInk.contains(head) && visibleInk.contains(CGPoint(x: head.x + 50, y: head.y))
+    && !visibleInk.contains(CGPoint(x: head.x + 20, y: head.y)),
+               "A click cuts out only the area below the eraser, keeping both ends")
+  surface.undoManager?.undo()
+  let restored = try store.load(canvasID)
+  precondition(restored == before)
+  tool(.lasso)
+  mouse(.leftMouseDown, 25, 80)
+  mouse(.leftMouseDragged, 125, 80)
+  mouse(.leftMouseDragged, 125, 165)
+  mouse(.leftMouseDragged, 25, 165)
+  mouse(.leftMouseUp, 25, 82)
+  mouse(.leftMouseDown, 70, 125)
+  mouse(.leftMouseDragged, 110, 147)
+  mouse(.leftMouseUp, 110, 147)
+  let movedGroup = try store.load(canvasID)
+  precondition(movedGroup.objects.count == 3 && movedGroup.objects[0] == before.objects[0])
+  for idx in [1, 2] {
+    let a = before.objects[idx].points[0], b = movedGroup.objects[idx].points[0]
+    precondition(b.x == a.x + 40 && b.y == a.y + 22, "Dragging the empty center moves the entire lasso group")
+  }
+  surface.undoManager?.undo()
+  mouse(.leftMouseDown, 310, 170)
+  mouse(.leftMouseDragged, 338, 189)
+  mouse(.leftMouseUp, 338, 189)
+  let blankPan = try JSONDecoder().decode(FreeCanvasViewport.self, from: defaults.data(forKey: viewportPref)!)
+  let documentAfterBlankPan = try store.load(canvasID)
+  precondition(blankPan.offset == CGPoint(x: 28, y: 19) && documentAfterBlankPan == before,
+               "Dragging blank canvas with the pointer moves viewport without moving any objects")
+  mouse(.leftMouseDown, 338, 189)
+  mouse(.leftMouseDragged, 310, 170)
+  mouse(.leftMouseUp, 310, 170)
+  mouse(.leftMouseDown, 70, 125)
+  mouse(.leftMouseUp, 70, 125)
+  surface.tryToPerform(#selector(NSResponder.deleteBackward(_:)), with: nil)
+  let afterBlankClick = try store.load(canvasID)
+  precondition(afterBlankClick == before, "Clicking the blank area clears the lasso selection")
+  tool(.shape)
+  mouse(.leftMouseDown, 320, 40)
+  mouse(.leftMouseDragged, 395, 96)
+  mouse(.leftMouseUp, 395, 96)
+  let beforeResize = try store.load(canvasID)
+  guard let shape = beforeResize.objects.last, shape.kind == .shape, shape.points.count == 2 else {
+    preconditionFailure("Shapes should be persisted as editable objects")
+  }
+  tool(.select)
+  mouse(.leftMouseDown, 395, 68)
+  mouse(.leftMouseUp, 395, 68)
+  mouse(.leftMouseDown, 400, 101)
+  mouse(.leftMouseDragged, 426, 101)
+  mouse(.leftMouseUp, 426, 101)
+  let afterResize = try store.load(canvasID)
+  guard let resized = afterResize.objects.last, resized.points.count == 2 else {
+    preconditionFailure("Resized shape should still be independently editable")
+  }
+  precondition(resized.id == shape.id && resized.points[1].x > shape.points[1].x + 12
+    && abs(resized.points[1].y - shape.points[1].y) < 0.1, "Corner handle can change width without changing height")
+  tool(.eraser)
+  mouse(.leftMouseDown, 350, 60)
+  mouse(.leftMouseDragged, 350, 101)
+  mouse(.leftMouseUp, 350, 101)
+  let afterShapeCut = try store.load(canvasID)
+  let remainingShape = afterShapeCut.objects.last!
+  precondition(remainingShape.id == shape.id && remainingShape.cutContour != nil,
+               "An erased stripe leaves the rest of the same shape intact")
+  surface.undoManager?.undo()
+  surface.undoManager?.undo()
+  surface.undoManager?.undo()
+  let restoredBeforeShape = try store.load(canvasID)
+  precondition(restoredBeforeShape == before)
+  // The actual lasso gesture must not include an outline around its selection.
+  tool(.shape)
+  mouse(.leftMouseDown, 230, 160)
+  mouse(.leftMouseDragged, 420, 325)
+  mouse(.leftMouseUp, 420, 325)
+  tool(.pen)
+  mouse(.leftMouseDown, 310, 245)
+  mouse(.leftMouseDragged, 335, 245)
+  mouse(.leftMouseUp, 350, 245)
+  let shapeAndDash = try store.load(canvasID)
+  precondition(shapeAndDash.objects.count == before.objects.count + 2)
+  tool(.lasso)
+  mouse(.leftMouseDown, 292, 228)
+  mouse(.leftMouseDragged, 372, 228)
+  mouse(.leftMouseDragged, 372, 265)
+  mouse(.leftMouseDragged, 292, 265)
+  mouse(.leftMouseUp, 292, 228)
+  surface.tryToPerform(#selector(NSResponder.deleteBackward(_:)), with: nil)
+  let afterInteriorLasso = try store.load(canvasID)
+  precondition(afterInteriorLasso.objects == Array(shapeAndDash.objects.dropLast()),
+               "Lasso inside an outline removes the dash without removing the surrounding shape")
+  surface.undoManager?.undo()
+  surface.undoManager?.undo()
+  surface.undoManager?.undo()
+  precondition(try! store.load(canvasID) == before)
+  let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 80, pixelsHigh: 40, bitsPerSample: 8,
+    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+  for y in 0..<40 { for x in 0..<80 { rep.setColor(NSColor(deviceRed: 0.1, green: 0.3, blue: 0.8, alpha: 1), atX: x, y: y) } }
+  let png = rep.representation(using: .png, properties: [:])!
+  let boardPasteboard = NSPasteboard(name: NSPasteboard.Name("FreeCanvasTests-" + UUID().uuidString))
+  defer { boardPasteboard.releaseGlobally() }
+  boardPasteboard.clearContents()
+  precondition(boardPasteboard.setData(png, forType: .png))
+  precondition(board.pasteImage(from: boardPasteboard))
+  let pasted = try store.load(canvasID)
+  guard let image = pasted.objects.last, image.kind == .image, let asset = image.imageID else {
+    preconditionFailure("Pasted image should be a saved, selectable object")
+  }
+  precondition(store.loadImage(asset) != nil)
+  let right = image.frame.maxX + 4
+  let centerY = image.frame.maxY + 4
+  mouse(.leftMouseDown, right, centerY)
+  mouse(.leftMouseDragged, right + 26, centerY)
+  mouse(.leftMouseUp, right + 26, centerY)
+  let stretched = try store.load(canvasID)
+  precondition(stretched.objects.last!.frame.width > image.frame.width + 12
+    && stretched.objects.last!.frame.height == image.frame.height, "Image stretches horizontally without changing height")
+  let imageFile = library.appendingPathComponent("source.png")
+  try png.write(to: imageFile)
+  boardPasteboard.clearContents()
+  precondition(boardPasteboard.writeObjects([imageFile as NSURL]))
+  precondition(board.pasteImage(from: boardPasteboard))
+  try fm.removeItem(at: imageFile)
+  let durable = try store.load(canvasID)
+  precondition(durable.objects.filter { $0.kind == .image }.count == 2
+    && durable.objects.compactMap(\.imageID).allSatisfy { store.loadImage($0) != nil })
+  surface.undoManager?.undo()
+  surface.undoManager?.undo()
+  surface.undoManager?.undo()
+  let restoredBeforeImages = try store.load(canvasID)
+  precondition(restoredBeforeImages == before)
+  boardPasteboard.clearContents()
+  precondition(boardPasteboard.setData(png, forType: .png))
+  precondition(board.pasteImage(from: boardPasteboard))
+  let newlyPasted = try store.load(canvasID).objects.last!
+  let target = CGPoint(x: 405, y: 200)
+  mouse(.leftMouseDown, newlyPasted.frame.midX, newlyPasted.frame.midY)
+  mouse(.leftMouseDragged, target.x, target.y)
+  mouse(.leftMouseUp, target.x, target.y)
+  let placed = try store.load(canvasID)
+  let placedImage = placed.objects.last!
+  let center = CGPoint(x: placedImage.frame.midX, y: placedImage.frame.midY)
+  tool(.lock)
+  let lockControl = board.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }.first {
+    $0.identifier?.rawValue == "canvasContextualLock"
+  }!
+  precondition(lockControl.superview?.isHidden == false && lockControl.bounds.width <= 26)
+  precondition(lockControl.toolTip == "Закрепить")
+  lockControl.performClick(nil)
+  precondition(lockControl.toolTip == "Снять замок")
+  let locked = try store.load(canvasID)
+  precondition(locked.objects.last!.isLocked)
+  tool(.select)
+  mouse(.leftMouseDown, center.x, center.y)
+  mouse(.leftMouseDragged, center.x + 23, center.y + 12)
+  mouse(.leftMouseUp, center.x + 23, center.y + 12)
+  surface.tryToPerform(#selector(NSResponder.deleteBackward(_:)), with: nil)
+  let afterLockedGesture = try store.load(canvasID)
+  precondition(lockControl.superview?.isHidden == false && lockControl.toolTip == "Снять замок")
+  precondition(afterLockedGesture == locked, "Normal selection, drag and delete ignore locked images")
+  tool(.lock)
+  mouse(.leftMouseDown, center.x, center.y)
+  mouse(.leftMouseUp, center.x, center.y)
+  mouse(.leftMouseDown, 54, 100, flags: [.shift])
+  mouse(.leftMouseUp, 54, 100, flags: [.shift])
+  precondition(!board.applyLockSelection() && lockControl.superview?.isHidden == true,
+               "Mixed locked/unlocked selection does not show a toggle")
+  mouse(.leftMouseDown, center.x, center.y)
+  mouse(.leftMouseUp, center.x, center.y)
+  precondition(board.applyLockSelection())
+  let unlocked = try store.load(canvasID)
+  precondition(!unlocked.objects.last!.isLocked)
+  for _ in 0..<4 { surface.undoManager?.undo() }
+  let restoredBeforeLock = try store.load(canvasID)
+  precondition(restoredBeforeLock == before)
+  let textItem = mode?.item(withTitle: "Обычная заметка")
+  precondition(textItem != nil && NSApp.sendAction(textItem!.action!, to: textItem!.target, from: textItem))
+  precondition(workspace.canvasBoard == nil && !workspace.main.body.isHidden && !workspace.main.header.isHidden && notes.editor.string == math)
+  print("Free canvas runtime: View menu, text, pen, eraser, deselection, figures, image paste and resizing, lock and undo passed")
+
+  precondition(NSApp.sendAction(canvasItem!.action!, to: canvasItem!.target, from: canvasItem))
+  let reopened = try store.load(canvasID)
+  precondition(workspace.canvasBoard != nil && reopened == before)
+  guard let reopenedBoard = workspace.canvasBoard else { preconditionFailure("Canvas reopens") }
+  reopenedBoard.dispatchZoom("zoomFit")
+  let key = "freeCanvas." + canvasID.uuidString + ".viewport"
+  let viewport = try JSONDecoder().decode(FreeCanvasViewport.self, from: defaults.data(forKey: key)!)
+  precondition(viewport.zoom > 0 && viewport.offset != .zero && (try? store.load(canvasID)) == before,
+               "Fit updates viewport not document contents")
+  workspace.showRegularNote()
+  notes.window.orderOut(nil)
+}
