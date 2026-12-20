@@ -47,7 +47,7 @@ func runFreeCanvasChecks() throws {
   precondition(swatches.filter { $0.title == "Белый" }.count == 1
                && swatches.filter { $0.title == "Чёрный" }.count == 1
                && !swatches.contains { $0.title == "Цвет текста" })
-  precondition(swatches.count == 10)
+  precondition(swatches.count == 9, "Removing automatic ink leaves nine explicit colors")
   let white = swatches.first { $0.title == "Белый" }?.color
   let black = swatches.first { $0.title == "Чёрный" }?.color
   precondition(white == .white && black == .black)
