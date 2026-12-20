@@ -50,6 +50,7 @@ do {
                "The library stays closed while using the canvas near the edge")
   precondition(NSApp.sendAction(sidebarItem.action!, to: sidebarItem.target, from: sidebarItem))
   precondition(workspace.isVisible("sidebar"), "The View menu still opens the library on the canvas")
+  try checkExplicitCanvasSidebarClose(notes, workspace: workspace, sidebarMenuItem: sidebarItem, edge: edge)
   print("Canvas sidebar: queued hover canceled, edge reveal blocked, manual opening preserved")
   let deadline = Date().addingTimeInterval(4)
   while notes.outline.numberOfRows < 30 && Date() < deadline {

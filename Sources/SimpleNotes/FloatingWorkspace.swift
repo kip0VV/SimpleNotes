@@ -1551,7 +1551,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       if let group, let shared = frames[group.active] {
         for id in group.members {
           frames[id] = shared
-          panel(id).isHidden = id != group.active
+          panel(id).isHidden = id != group.active || (id == "sidebar" && !app.menuVisible)
         }
       }
       for (id, panel) in panels {

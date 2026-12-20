@@ -695,7 +695,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   func handleHover(_ point: NSPoint, in outer: NSView) {
     // The full canvas shares the window edge with the library hot zone.
     // While drawing, keep the library under explicit user control.
-    guard floatingWorkspace?.canvasBoard == nil else { return }
+    guard floatingWorkspace?.canvasBoard == nil else { cancelSidebarHover(); return }
     guard !sidebarResizeActive, floatingWorkspace?.groupedPanels.contains("sidebar") != true else { return }
     guard !quickMode, !readingFocus.isActive, !menuTracking, Date() >= suppressHoverUntil else { return }
     if menuVisible && Date() < manualRevealUntil { return }
@@ -717,21 +717,20 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     hoverTimer?.invalidate()
     pendingVisibility = desired
     hoverTimer = Timer.scheduledTimer(withTimeInterval: desired ? 0.12 : 0.5, repeats: false) {
-      [weak self] _ in
-      guard let self else { return }
-      self.pendingVisibility = nil
-      self.hoverTimer = nil
-      guard self.floatingWorkspace?.canvasBoard == nil,
-            !self.menuTracking, NSEvent.pressedMouseButtons == 0 else { return }
-      self.setMenuVisible(desired, animated: true)
+      [weak self] timer in
+      guard let self, self.hoverTimer === timer else { return }
+      self.cancelSidebarHover()
+      guard !self.menuTracking, NSEvent.pressedMouseButtons == 0 else { return }
+      self.setMenuVisible(desired, animated: true, automatic: true)
     }
   }
-  func setMenuVisible(_ visible: Bool, animated: Bool = false) {
+  func setMenuVisible(_ visible: Bool, animated: Bool = false, automatic: Bool = false) {
+    cancelSidebarHover()
+    // On the canvas, only commands that explicitly show or hide the library
+    // may change its visibility. This also covers non-hover callbacks.
+    guard !automatic || floatingWorkspace?.canvasBoard == nil else { return }
     if let workspace = floatingWorkspace, !quickMode, !readingFocus.isActive { workspace.setSidebarVisible(visible); return }
     guard !quickMode, !readingFocus.isActive else { return }
-    hoverTimer?.invalidate()
-    hoverTimer = nil
-    pendingVisibility = nil
     animationGeneration += 1
     menuVisible = visible
     sidebarView.isHidden = false
@@ -761,7 +760,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   @objc func toggleAutoHide() {
     autoHide.state = autoHide.state == .on ? .off : .on
     defaults.set(autoHide.state == .on, forKey: "autoHideSidebar")
-    if autoHide.state == .off { setMenuVisible(true, animated: true) }
+    if autoHide.state == .off { setMenuVisible(true, animated: true, automatic: true) }
   }
   @objc func showSettings() {
     hoverTimer?.invalidate()
