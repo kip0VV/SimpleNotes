@@ -34,10 +34,6 @@ final class FreeCanvasView: NSView {
   private weak var lockPane: NSView?
   private var shapePopover: NSPopover?
   private var palette: NSPopover?
-  private let suggestedInks: [NSColor] = [
-    .labelColor, .systemPurple, .systemBlue, .systemTeal,
-    .systemGreen, .systemOrange, .systemRed, .systemPink,
-  ]
 
   init(document: FreeCanvasDocument, viewport: FreeCanvasViewport, defaults: UserDefaults,
        onChange: @escaping (FreeCanvasDocument) -> Void,
@@ -236,10 +232,16 @@ final class FreeCanvasView: NSView {
 
   @objc private func refreshDockAppearance() {
     // Resolve named colors using this window, not whichever window was last drawing.
-    effectiveAppearance.performAsCurrentDrawingAppearance {
-      let ink = FreeCanvasAppearance.foreground(boardDefaults).usingColorSpace(.sRGB)
-      darkTools = (ink?.redComponent ?? 0) > 0.5
+    let previous = darkTools
+    darkTools = CanvasPopoverStyle(defaults: boardDefaults, windowAppearance: effectiveAppearance).dark
+    if previous != darkTools {
+      // The popovers own native windows and won't be recolored by walking the dock.
+      // Rebuild their controls in the new appearance on the next open.
+      modePopover?.close()
+      shapePopover?.close()
+      palette?.close()
     }
+    syncInkUI()
     func apply(_ view: NSView) {
       if let panel = view as? CanvasFloatingPanel { panel.apply(dark: darkTools) }
       if let tool = view as? CanvasToolButton {
@@ -407,15 +409,11 @@ final class FreeCanvasView: NSView {
     }
     shapePopover?.performClose(sender)
     palette?.performClose(sender)
-    let panel = NSPopover()
-    panel.behavior = .transient
-    let backing = NSView(frame: CGRect(x: 0, y: 0, width: 153, height: 96))
-    backing.appearance = NSAppearance(named: darkTools ? .darkAqua : .aqua)
-    let controller = NSViewController()
-    controller.view = backing
+    let style = CanvasPopoverStyle(dark: darkTools)
+    let (panel, backing) = style.makePanel(width: 153, height: 96)
     let header = NSTextField(labelWithString: title)
     header.font = .systemFont(ofSize: 11, weight: .semibold)
-    header.textColor = .secondaryLabelColor
+    header.textColor = style.titleInk
     let rows = NSStackView(views: [header])
     rows.orientation = .vertical
     rows.alignment = .leading
@@ -445,8 +443,6 @@ final class FreeCanvasView: NSView {
       rows.leadingAnchor.constraint(equalTo: backing.leadingAnchor, constant: 12),
       rows.centerYAnchor.constraint(equalTo: backing.centerYAnchor),
     ])
-    panel.contentSize = backing.frame.size
-    panel.contentViewController = controller
     modePopover = panel
     modePopoverAnchor = sender
     panel.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxX)
@@ -463,14 +459,11 @@ final class FreeCanvasView: NSView {
     if let current = shapePopover, current.isShown { current.performClose(sender); return }
     palette?.performClose(sender)
     modePopover?.performClose(sender)
-    let panel = NSPopover()
-    panel.behavior = .transient
-    let controller = NSViewController()
-    let content = NSView(frame: CGRect(x: 0, y: 0, width: 154, height: 128))
-    content.appearance = NSAppearance(named: darkTools ? .darkAqua : .aqua)
-    controller.view = content
+    let style = CanvasPopoverStyle(dark: darkTools)
+    let (panel, content) = style.makePanel(width: 154, height: 128)
     let title = NSTextField(labelWithString: "Фигуры")
     title.font = .systemFont(ofSize: 11, weight: .semibold)
+    title.textColor = style.titleInk
 
     let rows = NSStackView()
     rows.orientation = .vertical
@@ -504,8 +497,6 @@ final class FreeCanvasView: NSView {
       stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 11),
       stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
     ])
-    panel.contentSize = content.frame.size
-    panel.contentViewController = controller
     shapePopover = panel
     panel.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxX)
   }
@@ -526,24 +517,19 @@ final class FreeCanvasView: NSView {
     if let current = palette, current.isShown { current.performClose(sender); return }
     shapePopover?.performClose(sender)
     modePopover?.performClose(sender)
-    let panel = NSPopover()
-    panel.behavior = .transient
-    let controller = NSViewController()
-    let backing = NSView(frame: CGRect(x: 0, y: 0, width: 212, height: 100))
-    backing.appearance = NSAppearance(named: darkTools ? .darkAqua : .aqua)
-    controller.view = backing
+    let style = CanvasPopoverStyle(dark: darkTools)
+    let (panel, backing) = style.makePanel(width: 264, height: 100)
     let colors = NSStackView()
     colors.alignment = .centerY
     colors.spacing = 2
-    for (index, color) in suggestedInks.enumerated() {
-      let item = NSButton(image: swatchImage(color, chevron: false), target: self,
+    for (index, preset) in CanvasPopoverStyle.suggestedInks.enumerated() {
+      let item = NSButton(image: swatchImage(preset.color, chevron: false), target: self,
                           action: #selector(choosePreset(_:)))
       item.tag = index
       item.isBordered = false
       item.widthAnchor.constraint(equalToConstant: 22).isActive = true
       item.heightAnchor.constraint(equalToConstant: 23).isActive = true
-      let labels = ["Цвет текста", "Фиолетовый", "Синий", "Бирюзовый", "Зелёный", "Оранжевый", "Красный", "Розовый"]
-      item.setAccessibilityLabel(labels[index])
+      item.setAccessibilityLabel(preset.title)
       colors.addArrangedSubview(item)
     }
     let custom = NSButton(title: "Свой цвет…", target: self, action: #selector(showCustomColor))
@@ -556,7 +542,7 @@ final class FreeCanvasView: NSView {
     width.widthAnchor.constraint(equalToConstant: 94).isActive = true
     let widthLabel = NSTextField(labelWithString: "Толщина")
     widthLabel.font = .systemFont(ofSize: 11)
-    widthLabel.textColor = .secondaryLabelColor
+    widthLabel.textColor = style.titleInk
     let preview = CanvasWidthPreview(frame: .zero)
     preview.widthAnchor.constraint(equalToConstant: 25).isActive = true
     preview.heightAnchor.constraint(equalToConstant: 23).isActive = true
@@ -576,15 +562,14 @@ final class FreeCanvasView: NSView {
       stack.leadingAnchor.constraint(equalTo: backing.leadingAnchor, constant: 12),
       stack.centerYAnchor.constraint(equalTo: backing.centerYAnchor),
     ])
-    panel.contentSize = backing.frame.size
-    panel.contentViewController = controller
     palette = panel
     panel.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxX)
   }
 
   @objc private func choosePreset(_ sender: NSButton) {
-    guard suggestedInks.indices.contains(sender.tag) else { return }
-    surface.ink = suggestedInks[sender.tag]
+    let presets = CanvasPopoverStyle.suggestedInks
+    guard presets.indices.contains(sender.tag) else { return }
+    surface.ink = presets[sender.tag].color
     syncInkUI()
   }
 
@@ -609,8 +594,8 @@ final class FreeCanvasView: NSView {
       let dot = NSBezierPath(ovalIn: CGRect(x: 2, y: 2, width: 14, height: 14))
       color.setFill()
       dot.fill()
-      NSColor.labelColor.withAlphaComponent(0.35).setStroke()
-      dot.lineWidth = 0.75
+      CanvasPopoverStyle.swatchOutline(color).setStroke()
+      dot.lineWidth = 1
       dot.stroke()
       if chevron {
         let v = NSBezierPath()
@@ -652,6 +637,56 @@ final class FreeCanvasView: NSView {
   @objc private func returnToRegularNote() { onReturnToNote?() }
   @objc private func resetZoom() { surface.zoomBy(1 / surface.viewport.zoom) }
   @objc private func zoomToContents() { surface.fitContents() }
+}
+
+/// A native canvas popover inherits the canvas contrast, not the application's theme.
+struct CanvasPopoverStyle {
+  let dark: Bool
+
+  init(dark: Bool) { self.dark = dark }
+
+  init(defaults: UserDefaults, windowAppearance: NSAppearance) {
+    var resolvedDark = false
+    windowAppearance.performAsCurrentDrawingAppearance {
+      let ink = FreeCanvasAppearance.foreground(defaults).usingColorSpace(.sRGB)
+      resolvedDark = (ink?.redComponent ?? 0) > 0.5
+    }
+    dark = resolvedDark
+  }
+
+  var titleInk: NSColor { NSColor(white: dark ? 0.88 : 0.23, alpha: 1) }
+  var panelBackground: NSColor {
+    dark ? NSColor(srgbRed: 0.135, green: 0.135, blue: 0.145, alpha: 1)
+      : NSColor(srgbRed: 0.98, green: 0.98, blue: 0.985, alpha: 1)
+  }
+
+  func makePanel(width: CGFloat, height: CGFloat) -> (NSPopover, NSView) {
+    let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    let panel = NSPopover()
+    panel.behavior = .transient
+    panel.appearance = appearance
+    let backing = NSView(frame: CGRect(x: 0, y: 0, width: width, height: height))
+    backing.appearance = appearance
+    backing.wantsLayer = true
+    backing.layer?.backgroundColor = panelBackground.cgColor
+    let controller = NSViewController()
+    controller.view = backing
+    panel.contentViewController = controller
+    panel.contentSize = backing.frame.size
+    return (panel, backing)
+  }
+
+  static let suggestedInks: [(title: String, color: NSColor)] = [
+    ("Белый", .white), ("Чёрный", .black),
+    ("Фиолетовый", .systemPurple), ("Синий", .systemBlue), ("Бирюзовый", .systemTeal),
+    ("Зелёный", .systemGreen), ("Оранжевый", .systemOrange), ("Красный", .systemRed), ("Розовый", .systemPink)
+  ]
+
+  static func swatchOutline(_ color: NSColor) -> NSColor {
+    guard let rgb = color.usingColorSpace(.sRGB) else { return NSColor(white: 0.52, alpha: 1) }
+    let luminosity = 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
+    return NSColor(white: luminosity > 0.5 ? 0.56 : 0.64, alpha: 1)
+  }
 }
 
 private final class CanvasFloatingPanel: NSView {

@@ -22,6 +22,37 @@ func runFreeCanvasChecks() throws {
   precondition(FreeCanvasAppearance.foreground(config) == .black)
   config.set("#17171A", forKey: "freeCanvas.backgroundHex")
   precondition(FreeCanvasAppearance.foreground(config) == .white)
+  func checkPopover(canvas: String, backgroundHex: String? = nil,
+                    windowAppearance: NSAppearance.Name, expected: NSAppearance.Name) {
+    config.set(canvas, forKey: "freeCanvas.background")
+    config.set(backgroundHex, forKey: "freeCanvas.backgroundHex")
+    let style = CanvasPopoverStyle(defaults: config, windowAppearance: NSAppearance(named: windowAppearance)!)
+    let (popover, backing) = style.makePanel(width: 154, height: 128)
+    precondition(popover.appearance?.name == expected)
+    precondition(backing.appearance?.name == expected)
+    precondition(popover.contentViewController?.view === backing)
+    precondition(backing.layer?.backgroundColor == style.panelBackground.cgColor)
+    precondition(backing.layer?.backgroundColor?.alpha == 1, "The canvas must not bleed through")
+    let panelLevel = style.panelBackground.usingColorSpace(.sRGB)!.redComponent
+    let labelLevel = style.titleInk.usingColorSpace(.sRGB)!.redComponent
+    precondition(abs(panelLevel - labelLevel) > 0.65)
+  }
+  checkPopover(canvas: "light", windowAppearance: .darkAqua, expected: .aqua)
+  checkPopover(canvas: "dark", windowAppearance: .aqua, expected: .darkAqua)
+  checkPopover(canvas: "custom", backgroundHex: "#FFFFFF", windowAppearance: .darkAqua, expected: .aqua)
+  checkPopover(canvas: "custom", backgroundHex: "#17171A", windowAppearance: .aqua, expected: .darkAqua)
+  checkPopover(canvas: "theme", windowAppearance: .darkAqua, expected: .darkAqua)
+  checkPopover(canvas: "theme", windowAppearance: .aqua, expected: .aqua)
+  let swatches = CanvasPopoverStyle.suggestedInks
+  precondition(swatches.filter { $0.title == "Белый" }.count == 1
+               && swatches.filter { $0.title == "Чёрный" }.count == 1
+               && !swatches.contains { $0.title == "Цвет текста" })
+  precondition(swatches.count == 10)
+  let white = swatches.first { $0.title == "Белый" }?.color
+  let black = swatches.first { $0.title == "Чёрный" }?.color
+  precondition(white == .white && black == .black)
+  precondition(CanvasPopoverStyle.swatchOutline(.white).whiteComponent < 0.75)
+  precondition(CanvasPopoverStyle.swatchOutline(.black).whiteComponent > 0.35)
   // All six shape tools use visible ink, not their bounding boxes.
   func region(_ rect: CGRect) -> CGPath { CGPath(rect: rect, transform: nil) }
   for shape in FreeCanvasShape.allCases {
