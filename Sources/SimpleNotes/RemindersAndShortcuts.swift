@@ -112,7 +112,7 @@ extension NotesApp: UNUserNotificationCenterDelegate {
     let alert = NSAlert()
     alert.messageText = "Горячая клавиша быстрой заметки"
     alert.informativeText =
-      "Системная команда откроет SimpleNotes и создаст заметку даже после полного выхода из приложения. В самом SimpleNotes также доступно ⌘N."
+      "Работает даже когда SimpleNotes закрыта."
     let recorder = ShortcutRecorder(frame: NSRect(x: 0, y: 0, width: 380, height: 54))
     alert.accessoryView = recorder
     alert.addButton(withTitle: "Назначить")

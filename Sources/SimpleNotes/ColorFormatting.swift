@@ -14,10 +14,9 @@ extension NotesApp {
   }
 
   func makeColorControls() -> [NSView] {
-    let control = NSPopUpButton(frame: .zero, pullsDown: true)
+    let control = ModernPopUpButton(frame: .zero, pullsDown: true)
     control.addItem(withTitle: "Раскрасить")
     control.setAccessibilityLabel("Раскрасить выделенный текст")
-    control.toolTip = "Выдели слова → Раскрасить: стиль, цвет текста или фон."
     func item(_ title: String, _ style: String) -> NSMenuItem {
       let entry = NSMenuItem(title: title, action: #selector(colorText(_:)), keyEquivalent: "")
       entry.target = self

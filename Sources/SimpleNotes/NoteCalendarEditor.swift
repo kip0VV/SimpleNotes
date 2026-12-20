@@ -5,7 +5,7 @@ final class NoteCalendarEditor: NSWindowController {
   let startInput = NSDatePicker()
   let endInput = NSDatePicker()
   let allDay = NSButton(checkboxWithTitle: "Весь день", target: nil, action: nil)
-  let calendarInput = NSPopUpButton()
+  let calendarInput = ModernPopUpButton(frame: .zero, pullsDown: false)
   let errorLabel = NSTextField(wrappingLabelWithString: "")
   let saveButton = ModernButton(title: "Добавить событие", target: nil, action: nil)
   let removeButton = ModernButton(title: "Удалить событие…", target: nil, action: nil)

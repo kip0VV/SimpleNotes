@@ -142,7 +142,7 @@ extension NotesApp {
       button.toolTip = reminder.path + "\n" + details
       button.setAccessibilityLabel(name + ", " + details)
       button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-      let actions = NSPopUpButton(frame: .zero, pullsDown: true)
+      let actions = ModernPopUpButton(frame: .zero, pullsDown: true)
       actions.isBordered = false
       (actions.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
       actions.addItem(withTitle: "⋯")

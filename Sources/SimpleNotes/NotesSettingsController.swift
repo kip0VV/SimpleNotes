@@ -43,7 +43,7 @@ final class CanvasSideButtonRecorder: NSView {
 
   private func updateCaption() {
     caption.stringValue = mouseBinding.map(FreeCanvasShortcut.bindingLabel)
-      ?? "Наведи сюда и нажми боковую кнопку"
+      ?? "Кнопка мыши"
   }
 }
 
@@ -66,7 +66,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   var calendarAccessRequest: UUID?
   var calendarAccessError = ""
   var workspaceTabs: NSTabView?
-  let theme = NSPopUpButton()
+  let theme = ModernPopUpButton(frame: .zero, pullsDown: false)
   private var previews: [NSButton] = []
   @objc private func pickTheme(_ sender: NSButton) {
     theme.selectItem(at: sender.tag)
@@ -76,7 +76,6 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   private func themePreview(_ index: Int) -> NSButton {
     let button = NSButton(title: ["Система", "Светлая", "Тёмная"][index], target: self, action: #selector(pickTheme(_:)))
     button.tag = index
-    button.toolTip = theme.itemTitle(at: index)
     button.isBordered = false
     button.imagePosition = .imageAbove
     button.font = .systemFont(ofSize: 11, weight: .medium)
@@ -100,7 +99,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     button.heightAnchor.constraint(equalToConstant: 82).isActive = true
     return button
   }
-  let pdfNotes = NSPopUpButton()
+  let pdfNotes = ModernPopUpButton(frame: .zero, pullsDown: false)
   let pdfExport = ModernButton(title: "Экспортировать PDF…", target: nil, action: nil)
   let pdfStatus = NSTextField(wrappingLabelWithString: "")
   let pdfExporter = NotePDFExporter()
@@ -132,11 +131,11 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   let shortcut = NSTextField(labelWithString: "")
   var actionLabels: [String: NSTextField] = [:]
   private var canvasShortcutLabels: [FreeCanvasShortcut: NSTextField] = [:]
-  private let canvasShortcutMode = NSPopUpButton()
+  private let canvasShortcutMode = ModernPopUpButton(frame: .zero, pullsDown: false)
   private let canvasShortcutStatus = NSTextField(wrappingLabelWithString: "")
-  private let canvasBackground = NSPopUpButton()
+  private let canvasBackground = ModernPopUpButton(frame: .zero, pullsDown: false)
   private let canvasBackgroundColor = NSColorWell()
-  private let canvasGrid = NSPopUpButton()
+  private let canvasGrid = ModernPopUpButton(frame: .zero, pullsDown: false)
   private let canvasBackgroundValues = ["theme", "light", "dark", "custom"]
   private let canvasGridOptions = [
     (value: "none", title: "Без узора"),
@@ -256,12 +255,8 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     let choices = NSStackView(views: previews)
     choices.spacing = 7
     stack.addArrangedSubview(choices)
-    row(button("Шрифт…", #selector(chooseFont)), button("Загрузить стиль…", #selector(importStyle)),
+    row(button("Шрифт…", #selector(chooseFont)), button("Импорт стиля…", #selector(importStyle)),
       button("Сбросить стиль", #selector(resetStyle)))
-    let styleHint = NSTextField(wrappingLabelWithString: "Шрифт и стиль применяются ко всем заметкам. Можно загрузить свой стиль в формате JSON.")
-    styleHint.textColor = .secondaryLabelColor
-    stack.addArrangedSubview(styleHint)
-    styleHint.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     let datesRow = preferenceRow(dates)
     stack.addArrangedSubview(datesRow)
     datesRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -298,8 +293,8 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     refreshWidgets.role = .secondary
     widget.addArrangedSubview(refreshWidgets)
     let widgetHint = NSTextField(wrappingLabelWithString: WidgetBoardBridge.available
-      ? "В меню «Изменить виджеты» можно добавить «Полотно дат», «Список по датам», «Избранные заметки» или «План на день»."
-      : "Виджеты недоступны в этой сборке. Проверь расширение WidgetKit и App Group.")
+      ? "Добавь виджеты через «Изменить виджеты» в macOS."
+      : "В этой сборке нет виджетов.")
     widgetHint.textColor = .secondaryLabelColor; widget.addArrangedSubview(widgetHint)
     widgetHint.widthAnchor.constraint(equalTo: widget.widthAnchor).isActive = true
     let export = tab("Экспорт PDF")
@@ -307,7 +302,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     exportHeading.font = .boldSystemFont(ofSize: 14)
     export.addArrangedSubview(exportHeading)
     let exportHint = NSTextField(wrappingLabelWithString:
-      "Выбери заметку и место сохранения PDF. Markdown, таблицы, формулы и цвета сохраняются. Для открытой заметки экспортируется текущий текст редактора.")
+      "PDF открытой заметки включает несохранённые изменения.")
     export.addArrangedSubview(exportHint)
     exportHint.widthAnchor.constraint(equalTo: export.widthAnchor).isActive = true
     pdfNotes.setAccessibilityLabel("Заметка для экспорта в PDF")
@@ -322,13 +317,6 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     export.addArrangedSubview(pdfStatus)
     pdfStatus.widthAnchor.constraint(equalTo: export.widthAnchor).isActive = true
     let keyboard = tab("Горячие клавиши")
-    let description = NSTextField(
-      wrappingLabelWithString:
-        "Быстрая заметка запускает приложение из других окон. Остальные сочетания действуют внутри SimpleNotes. Нажми «Изменить», чтобы назначить своё сочетание или вернуть стандартное."
-    )
-    description.textColor = .secondaryLabelColor
-    keyboard.addArrangedSubview(description)
-    description.widthAnchor.constraint(equalTo: keyboard.widthAnchor).isActive = true
     let globalRow = NSStackView(views: [
       NSTextField(labelWithString: "Быстрая заметка из любого приложения"),
       shortcut, button("Изменить…", #selector(changeShortcut)),
@@ -381,7 +369,6 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     }
     canvasBackground.setAccessibilityLabel("Фон полотна")
     canvasBackgroundColor.setAccessibilityLabel("Свой цвет фона полотна")
-    canvasBackgroundColor.toolTip = "Цвет используется, если выбран «Свой цвет»"
     canvasGrid.setAccessibilityLabel("Узор полотна")
     for control in [canvasBackground as NSControl, canvasBackgroundColor, canvasGrid] {
       control.target = self
@@ -399,7 +386,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     }
     refreshCanvasAppearance()
     section("Горячие клавиши", in: canvas)
-    canvasShortcutMode.addItems(withTitles: ["Нажать для переключения", "Удерживать для временного выбора"])
+    canvasShortcutMode.addItems(withTitles: ["Переключать нажатием", "Выбирать удержанием"])
     canvasShortcutMode.item(at: 0)?.representedObject = FreeCanvasShortcutMode.toggle.rawValue
     canvasShortcutMode.item(at: 1)?.representedObject = FreeCanvasShortcutMode.hold.rawValue
     canvasShortcutMode.target = self
@@ -412,11 +399,6 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     shortcutModeRow.spacing = 8
     canvas.addArrangedSubview(shortcutModeRow)
     shortcutModeRow.widthAnchor.constraint(equalTo: canvas.widthAnchor).isActive = true
-    let canvasHelp = NSTextField(wrappingLabelWithString:
-      "Назначь букву или боковую кнопку мыши для каждого инструмента. Удерживай пробел, чтобы временно включить ладонь. При наборе текста клавиши работают как обычно.")
-    canvasHelp.textColor = .secondaryLabelColor
-    canvas.addArrangedSubview(canvasHelp)
-    canvasHelp.widthAnchor.constraint(equalTo: canvas.widthAnchor).isActive = true
     for action in FreeCanvasShortcut.allCases {
       let title = NSTextField(labelWithString: action.title)
       let label = NSTextField(labelWithString: "")
@@ -543,7 +525,6 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     inputs.addSubview(mouseRecorder)
     let alert = NSAlert()
     alert.messageText = "Сочетание для инструмента «" + action.title + "»"
-    alert.informativeText = "Введи одну букву или нажми боковую кнопку мыши над нижним полем. Сочетание действует на полотне."
     alert.accessoryView = inputs
     alert.addButton(withTitle: "Назначить")
     alert.addButton(withTitle: "Отключить")
@@ -556,7 +537,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       if text.count == 1, text.first?.isLetter == true { value = text }
       else if text.isEmpty, let mouseBinding = mouseRecorder.mouseBinding { value = mouseBinding }
       else {
-        canvasShortcutStatus.stringValue = "Допустима одна буква или боковая кнопка мыши. Сочетание не изменено."
+        canvasShortcutStatus.stringValue = "Сочетание не изменено: введи одну букву или нажми кнопку мыши."
         return
       }
       if let other = FreeCanvasShortcut.allCases.first(where: { $0 != action && $0.binding(app.defaults) == value }) {
@@ -594,14 +575,14 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       switch app.calendarBackend.authorization {
       case .authorized:
         calendarStatus.stringValue = app.calendarIntegrationAvailable
-          ? "Доступ предоставлен. Кнопки «В календарь» доступны."
-          : "Доступ macOS предоставлен. Включи интеграцию, чтобы показать кнопки."
+          ? "Календарь подключён."
+          : "Календарь отключён."
       case .notDetermined:
-        calendarStatus.stringValue = "Интеграция выключена. При включении macOS запросит разрешение."
+        calendarStatus.stringValue = "При подключении macOS запросит доступ."
       case .limited:
-        calendarStatus.stringValue = "Нужен полный доступ к календарям для обновления связанных событий. Включи интеграцию, чтобы запросить его."
+        calendarStatus.stringValue = "Для обновления событий нужен полный доступ к Календарю."
       case .denied:
-        calendarStatus.stringValue = "Доступ к календарю запрещён. Разреши его в системных настройках macOS, затем включи интеграцию."
+        calendarStatus.stringValue = "Разреши доступ к Календарю в настройках macOS."
       }
     }
   }
