@@ -34,7 +34,7 @@ extension NotesApp {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
   }
 
-  func renderMarkdown() {
+  func renderMarkdown(coverImmediately: Bool = false) {
     if preview == nil {
       previewReady = false
       lastPreviewPayload = nil
@@ -239,7 +239,7 @@ extension NotesApp {
       lastPreviewPayload = contentKey
       previewRenderGeneration += 1
       let generation = previewRenderGeneration
-      showPreviewLoading(immediately: false)
+      showPreviewLoading(immediately: coverImmediately)
       if !updatingTask || previewRevision.isEmpty { previewRevision = UUID().uuidString }
       let payload = "var s=\(styleJSON);document.documentElement.style.setProperty('--note-accent',s.accent);document.body.style.fontFamily=s.font;document.body.style.fontSize=s.size+'px';document.documentElement.style.backgroundColor=s.background;document.body.style.backgroundColor=s.background;document.body.style.color=s.foreground;window.renderNote(\(json), '\(theme)', '\(previewRevision)')"
       let renderingView = preview

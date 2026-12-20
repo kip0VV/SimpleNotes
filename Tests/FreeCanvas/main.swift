@@ -50,6 +50,7 @@ do {
                "The library stays closed while using the canvas near the edge")
   precondition(NSApp.sendAction(sidebarItem.action!, to: sidebarItem.target, from: sidebarItem))
   precondition(workspace.isVisible("sidebar"), "The View menu still opens the library on the canvas")
+  try checkExplicitCanvasSidebarClose(notes, workspace: workspace, sidebarMenuItem: sidebarItem, edge: edge)
   print("Canvas sidebar: queued hover canceled, edge reveal blocked, manual opening preserved")
   let deadline = Date().addingTimeInterval(4)
   while notes.outline.numberOfRows < 30 && Date() < deadline {
@@ -458,6 +459,64 @@ do {
   for _ in 0..<4 { surface.undoManager?.undo() }
   let restoredBeforeLock = try store.load(canvasID)
   precondition(restoredBeforeLock == before)
+  // Seed the same selection with the pointer before using each non-pointer tool.
+  // Delete is an observable check for stale selection, not an internal state inspection.
+  func selectExistingStroke() {
+    tool(.select)
+    mouse(.leftMouseDown, 54, 100)
+    mouse(.leftMouseUp, 54, 100)
+  }
+  func assertNoStaleSelection(_ action: String) throws {
+    let beforeDelete = try store.load(canvasID)
+    surface.tryToPerform(#selector(NSResponder.deleteBackward(_:)), with: nil)
+    let afterDelete = try store.load(canvasID)
+    precondition(afterDelete == beforeDelete, "Outside action should clear selection: " + action)
+  }
+  for action: FreeCanvasShortcut in [.eraser, .lasso, .hand, .lock, .shape, .text, .pen] {
+    selectExistingStroke()
+    tool(action)
+    mouse(.leftMouseDown, 375, 185)
+    mouse(.leftMouseUp, 375, 185)
+    if action == .text {
+      precondition(surface.subviews.contains { $0 is NSTextView }, "Outside click still starts a text block")
+      board.finishEditing() // Empty drafts must not change the document.
+    }
+    let afterAction = try store.load(canvasID)
+    if action == .pen {
+      precondition(afterAction.objects.count == before.objects.count + 1
+        && afterAction.objects.last?.points.first == CGPoint(x: 375, y: 185),
+        "Deselecting must not swallow the pen's first point")
+    } else {
+      precondition(afterAction == before, "Clicking outside should not change objects: " + action.rawValue)
+    }
+    try assertNoStaleSelection(action.rawValue)
+    if action == .pen {
+      surface.undoManager?.undo()
+      let afterUndo = try store.load(canvasID)
+      precondition(afterUndo == before, "Stroke remains one undo operation")
+    }
+  }
+  selectExistingStroke()
+  tool(.hand)
+  mouse(.leftMouseDown, 375, 185)
+  mouse(.leftMouseDragged, 385, 193)
+  mouse(.leftMouseUp, 385, 193)
+  let handViewport = try JSONDecoder().decode(FreeCanvasViewport.self, from: defaults.data(forKey: viewportPref)!)
+  precondition(handViewport.offset == CGPoint(x: 10, y: 8))
+  mouse(.leftMouseDown, 385, 193)
+  mouse(.leftMouseDragged, 375, 185)
+  mouse(.leftMouseUp, 375, 185)
+  surface.tryToPerform(#selector(NSResponder.deleteBackward(_:)), with: nil)
+  let handAfterDelete = try store.load(canvasID)
+  precondition(handAfterDelete.objects.count == before.objects.count - 1, "An actual pan preserves selection")
+  surface.undoManager?.undo()
+  selectExistingStroke()
+  tool(.pen)
+  surface.keyDown(with: space(.keyDown))
+  mouse(.leftMouseDown, 375, 185)
+  mouse(.leftMouseUp, 375, 185)
+  surface.keyUp(with: space(.keyUp))
+  try assertNoStaleSelection("Ладонь по пробелу")
   func findButton(_ id: String, in view: NSView) -> NSButton? {
     if let button = view as? NSButton, button.identifier?.rawValue == id { return button }
     return view.subviews.lazy.compactMap { findButton(id, in: $0) }.first
@@ -500,6 +559,28 @@ do {
   let viewport = try JSONDecoder().decode(FreeCanvasViewport.self, from: defaults.data(forKey: key)!)
   precondition(viewport.zoom > 0 && viewport.offset != .zero && (try? store.load(canvasID)) == before,
                "Fit updates viewport not document contents")
-  workspace.showRegularNote()
+  // The library calls openNote even while the previous note is still on its canvas.
+  func waitForCanvasTransition(_ condition: () -> Bool) {
+    let deadline = Date().addingTimeInterval(10)
+    while !condition() && Date() < deadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
+    precondition(condition(), "The canvas-to-note transition did not settle")
+  }
+  notes.mode.selectedSegment = 1
+  notes.changeMode()
+  waitForCanvasTransition { notes.previewReady && notes.previewStatus.isHidden }
+  let differentNote = library.appendingPathComponent("Следующая заметка.md")
+  try "# Следующая заметка\n\nТекст без полотна".write(to: differentNote, atomically: true, encoding: .utf8)
+  notes.openNote(differentNote)
+  precondition(!notes.previewStatus.isHidden,
+               "Switching notes from canvas must cover the stale or unpainted WebKit surface immediately")
+  let expectedBackground = EditorStyle.color(notes.editorBackgroundHex)!.cgColor
+  precondition(notes.previewStatus.layer?.backgroundColor == expectedBackground,
+               "The cover has the destination editor's background, not a white default")
+  waitForCanvasTransition { workspace.canvasBoard == nil && notes.previewStatus.isHidden }
+  precondition(!workspace.main.body.isHidden && !notes.previewContainer.isHidden)
+  precondition(notes.currentURL == differentNote && notes.editor.string.contains("Текст без полотна"))
+  print("Canvas transition: next note's reading view is covered until WebKit paints")
   notes.window.orderOut(nil)
 }
