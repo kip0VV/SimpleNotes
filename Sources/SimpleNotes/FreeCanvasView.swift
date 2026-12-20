@@ -758,7 +758,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     case move(FreeCanvasDocument, CGPoint)
     case moveFromInterior(FreeCanvasDocument, CGPoint, clickTarget: UUID?)
     case resize(FreeCanvasDocument, CGRect, CGPoint)
-    case pan(CGPoint, CGPoint)
+    case pan(CGPoint, CGPoint, deselectOnClick: Bool)
     case panFromBlank(CGPoint, CGPoint)
   }
 
@@ -1299,16 +1299,20 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     finishEditing()
     window?.makeFirstResponder(self)
     let additive = event.modifierFlags.contains(.shift)
-    if spacePanHeld {
-      gesture = .pan(local, viewport.offset)
+    let outsideSelection = !selected.isEmpty && (selectionBounds().map {
+      !screen($0).insetBy(dx: -4, dy: -4).contains(local)
+    } ?? true)
+    if spacePanHeld || tool == .hand {
+      // A click dismisses the selection. Moving the viewport does not.
+      draggedBlankCanvas = false
+      gesture = .pan(local, viewport.offset, deselectOnClick: outsideSelection && !additive)
       NSCursor.closedHand.set()
       return
     }
     switch tool {
-    case .hand:
-      gesture = .pan(local, viewport.offset)
-      NSCursor.closedHand.set()
+    case .hand: break // Hand and Space use the same path above.
     case .pen, .shape:
+      if outsideSelection && !additive { selected = [] }
       let color = ink.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0.55, green: 0.43, blue: 0.87, alpha: 1)
       var stroke = FreeCanvasObject(kind: tool == .shape ? .shape : .stroke)
       stroke.points = tool == .shape ? [p, p] : [p]
@@ -1330,6 +1334,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
         edit(row)
       }
     case .eraser:
+      if outsideSelection && !additive { selected = [] }
       gesture = .erase(document)
       lastErasePoint = p
       erase(from: p, to: p)
@@ -1444,8 +1449,10 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
           if proportional { row.width = min(150, max(6, row.width * sx)) }
         }
       }
-    case .pan(let start, let origin):
-      viewport.offset = CGPoint(x: origin.x + local.x - start.x, y: origin.y + local.y - start.y)
+    case .pan(let start, let origin, _):
+      let dx = local.x - start.x, dy = local.y - start.y
+      if hypot(dx, dy) >= 3 { draggedBlankCanvas = true }
+      viewport.offset = CGPoint(x: origin.x + dx, y: origin.y + dy)
       viewportMoved()
     case .panFromBlank(let start, let origin):
       let dx = local.x - start.x, dy = local.y - start.y
@@ -1493,7 +1500,9 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
       }
       if !selected.isEmpty { pick(.select) }
       polygon = []
-    case .pan:
+    case .pan(_, _, let deselectOnClick):
+      if deselectOnClick && !draggedBlankCanvas { selected = [] }
+      draggedBlankCanvas = false
       gesture = nil
       activeCursor.set()
     case .panFromBlank:
