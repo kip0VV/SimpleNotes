@@ -114,6 +114,7 @@ extension NotesApp {
       guard !flags.intersection([.command, .option, .control]).isEmpty else { return event }
       let character = Self.shortcutCharacter(keyCode: UInt32(event.keyCode))
       if let board = self.floatingWorkspace?.canvasBoard, board.hasFocus {
+        if board.handleClipboardShortcut(event) { return nil }
         if character == "z", flags == [.command] || flags == [.command, .shift] { return event }
       }
       if self.mode.selectedSegment == 1, character == "z",

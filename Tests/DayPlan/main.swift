@@ -48,6 +48,36 @@ widgetRow.textSwatches = swatches
 let widgetPayload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(widgetRow)) as! [String: Any]
 try check((widgetPayload["textSwatches"] as? [NSNumber])?.map(\.uint32Value) == swatches,
           "widget snapshot carries the same light and dark sRGB colors")
+// Exercise the exact journal path used by the installed widget, without
+// signing a test process or touching the actual App Group.
+let appGroupFixture = temporary.appendingPathComponent("AppGroup")
+try manager.createDirectory(at: appGroupFixture, withIntermediateDirectories: true)
+let fixtureKey = String(repeating: "a", count: 64)
+let staleKey = String(repeating: "b", count: 64)
+let fixtureSnapshot = DayPlanSnapshot(libraryKey: fixtureKey, tasks: [widgetRow])
+let fixtureSnapshotURL = appGroupFixture.appendingPathComponent("day-plan.json")
+try JSONEncoder().encode(fixtureSnapshot).write(to: fixtureSnapshotURL)
+try DayPlanWidgetFiles.setCompletion(libraryKey: fixtureKey, id: widgetRow.id, completed: true, root: appGroupFixture)
+let fixtureJournal = DayPlanWidgetFiles.completionFile(fixtureKey, widgetRow.id, root: appGroupFixture)
+let firstEdit = DayPlanWidgetFiles.read(DayPlanCompletion.self, from: fixtureJournal)
+try check(firstEdit?.completed == true &&
+          DayPlanWidgetFiles.effectiveTasks(fixtureSnapshot, carry: [], root: appGroupFixture).first?.completed == true,
+          "widget marks a row using the shared app-group journal")
+try DayPlanWidgetFiles.setCompletion(libraryKey: fixtureKey, id: widgetRow.id, completed: false, root: appGroupFixture)
+let secondEdit = DayPlanWidgetFiles.read(DayPlanCompletion.self, from: fixtureJournal)
+try check(secondEdit?.completed == false && secondEdit?.generation != firstEdit?.generation &&
+          DayPlanWidgetFiles.effectiveTasks(fixtureSnapshot, carry: [], root: appGroupFixture).first?.completed == false,
+          "widget unmarks the same row using a fresh persisted generation")
+do {
+  try DayPlanWidgetFiles.setCompletion(libraryKey: staleKey, id: widgetRow.id, completed: true, root: appGroupFixture)
+  fatalError("stale library accepted")
+} catch DayPlanWidgetFailure.libraryChanged { passed += 1 }
+do {
+  try DayPlanWidgetFiles.setCompletion(libraryKey: fixtureKey, id: UUID(), completed: true, root: appGroupFixture)
+  fatalError("deleted record accepted")
+} catch DayPlanWidgetFailure.missingTask { passed += 1 }
+try check(DayPlanWidgetFiles.read(DayPlanCompletion.self, from: fixtureJournal)?.generation == secondEdit?.generation,
+          "invalid or stale clicks do not modify the completion journal")
 try check(store.load(secondary).isEmpty, "records do not leak across libraries")
 try check(DayPlanTask.ordered(batch, day: today) == [breakfast, dinner, later], "sorts timed tasks before unscheduled")
 try check(DayPlanTask.ordered(batch, day: tomorrow) == [different], "distinct day plans")
@@ -127,6 +157,17 @@ try check(widgetStore.load(widgetRoot).first?.completed == false, "app toggle wi
 completion = .init(generation: UUID(), completed: true)
 widgetModel.refreshCompletions()
 try check(widgetModel.dayTasks.first?.completed == true, "new widget generation refreshes open plan")
+let returnGeneration = UUID()
+completion = .init(generation: returnGeneration, completed: false)
+widgetModel.refreshCompletions()
+let reopenedWidgetModel = DayPlanModel(store: widgetStore, library: widgetRoot, currentLibrary: { widgetRoot })
+try check(widgetModel.dayTasks.first?.completed == false &&
+          reopenedWidgetModel.dayTasks.first?.completed == false &&
+          reopenedWidgetModel.dayTasks.first?.appliedWidgetCompletion == returnGeneration,
+          "returning a completed task from the widget persists across reopen")
+try check(reopenedWidgetModel.dayTasks.first?.text == renamed.text &&
+          reopenedWidgetModel.dayTasks.first?.textColor == .green,
+          "unmarking from the widget preserves task text and formatting")
 let carryRoot = temporary.appendingPathComponent("Carry")
 let journal = temporary.appendingPathComponent("CarryJournal")
 let dates = DayPlanCarry.days(at: Date())!

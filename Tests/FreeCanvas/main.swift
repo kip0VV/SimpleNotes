@@ -170,6 +170,7 @@ do {
     return own + view.subviews.flatMap(controlIDs)
   }
   let dockIDs = controlIDs(dock)
+  checkCanvasMouseShortcut(board: board, surface: surface, defaults: defaults)
   let primary = ["select", "lasso", "pen", "eraser", "text", "shape", "canvasMoreTools"]
   precondition(dockIDs.filter { primary.contains($0) } == primary, "Frequent tools appear first in the correct order")
   precondition(dockIDs.contains("canvasPenOptions") && !dockIDs.contains("canvasSelectionDisclosure"))
@@ -521,6 +522,45 @@ do {
     if let button = view as? NSButton, button.identifier?.rawValue == id { return button }
     return view.subviews.lazy.compactMap { findButton(id, in: $0) }.first
   }
+  // The key event carries the active Cyrillic layout, while tools use the
+  // physical Latin binding unless the user assigned the Cyrillic key itself.
+  if let code = (UInt32(0)...UInt32(127)).first(where: { NotesApp.shortcutCharacter(keyCode: $0) == "p" }) {
+    let cyrillic = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: 0, windowNumber: notes.window.windowNumber, context: nil,
+      characters: "з", charactersIgnoringModifiers: "з", isARepeat: false, keyCode: UInt16(code))!
+    surface.keyDown(with: cyrillic)
+    precondition(findButton("pen", in: board)?.accessibilityValue() as? String == "Выбран",
+                 "Canvas tool bindings also work on the Cyrillic layout")
+  }
+
+  let clipboardOriginal = try store.load(canvasID)
+  surface.tryToPerform(#selector(NSResponder.selectAll(_:)), with: nil)
+  let staleFinderItem = NSPasteboardItem()
+  precondition(staleFinderItem.setString(URL(fileURLWithPath: "/Applications/SimpleNotes.app").absoluteString, forType: .fileURL))
+  precondition(staleFinderItem.setData(png, forType: .png))
+  boardPasteboard.clearContents()
+  precondition(boardPasteboard.writeObjects([staleFinderItem]))
+  precondition(!board.pasteContents(from: boardPasteboard), "Finder application icons are not images to paste")
+  precondition(board.copySelection(to: boardPasteboard), "Copy replaces stale Finder data")
+  precondition(boardPasteboard.availableType(from: [.fileURL]) == nil)
+  precondition(boardPasteboard.string(forType: .string) == "Подпись к схеме")
+  precondition(board.pasteContents(from: boardPasteboard))
+  let pastedSelection = try store.load(canvasID)
+  precondition(pastedSelection.objects.count == 2 * clipboardOriginal.objects.count)
+  precondition(Set(pastedSelection.objects.map(\.id)).count == pastedSelection.objects.count,
+               "Duplicated canvas objects must have fresh IDs")
+  precondition(pastedSelection.objects.filter { $0.kind == .text }.map(\.text) == ["Подпись к схеме", "Подпись к схеме"])
+  surface.undoManager?.undo()
+  precondition(try! store.load(canvasID) == clipboardOriginal, "Pasting a selection is one undo operation")
+  boardPasteboard.clearContents()
+  precondition(boardPasteboard.setString("Обычный текст\nВторая строка", forType: .string))
+  precondition(board.pasteContents(from: boardPasteboard))
+  let pastedText = try store.load(canvasID).objects.last
+  precondition(pastedText?.kind == .text && pastedText?.text == "Обычный текст\nВторая строка")
+  surface.undoManager?.undo()
+  precondition(try! store.load(canvasID) == clipboardOriginal)
+  print("Canvas clipboard: Cyrillic hotkeys, real selection round-trip, stale Finder data rejected, plain text")
+
   let saveOnCanvas = findButton("canvasSaveNote", in: board)!
   let saveCommand = notes.shortcutMenuItems["save"]!
   precondition(saveOnCanvas.image != nil && saveCommand.keyEquivalent == "s",

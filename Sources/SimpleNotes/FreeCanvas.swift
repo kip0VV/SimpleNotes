@@ -234,6 +234,24 @@ enum FreeCanvasShortcut: String, CaseIterable {
     }
   }
   func binding(_ defaults: UserDefaults) -> String { defaults.string(forKey: key) ?? standard }
+
+  static func mouseBinding(for event: NSEvent) -> String? {
+    guard event.type == .otherMouseDown, event.buttonNumber >= 3,
+      event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+    else { return nil }
+    return "mouse:\(event.buttonNumber)"
+  }
+
+  static func mouseButton(in binding: String) -> Int? {
+    guard binding.hasPrefix("mouse:"), let button = Int(binding.dropFirst(6)),
+      (3..<Int.max).contains(button) else { return nil }
+    return button
+  }
+
+  static func bindingLabel(_ binding: String) -> String {
+    if let button = mouseButton(in: binding) { return "Мышь \(button + 1)" }
+    return binding.isEmpty ? "Отключена" : binding.uppercased()
+  }
 }
 
 struct FreeCanvasStore {
@@ -325,6 +343,7 @@ struct FreeCanvasStore {
   }
 
   func loadImage(_ id: UUID) -> NSImage? { NSImage(contentsOf: imageFile(id)) }
+  func loadImageData(_ id: UUID) -> Data? { try? Data(contentsOf: imageFile(id), options: [.mappedIfSafe]) }
 
   func exportNote(_ note: URL, id: UUID, to directory: URL) throws -> URL {
     let document = try load(id)
@@ -472,7 +491,7 @@ extension FloatingWorkspace {
         }, onViewport: { [weak self] state in
           guard let self else { return }
           self.app.defaults.set(try? JSONEncoder().encode(state), forKey: self.canvasPreference(id, "viewport"))
-        }, importImage: store.importImage, loadImage: store.loadImage)
+        }, importImage: store.importImage, loadImage: store.loadImage, loadImageData: store.loadImageData)
       board.onUnchangedDraftFinished = { [weak self, weak board] in
         guard let self, let board else { return }
         if board.saveStatusText == "Изменено · не сохранено",

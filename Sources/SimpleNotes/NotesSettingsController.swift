@@ -1,6 +1,52 @@
 import Cocoa
 import UniformTypeIdentifiers
 
+final class CanvasSideButtonRecorder: NSView {
+  private let caption = NSTextField(labelWithString: "")
+  var onCapture: ((String) -> Void)?
+  private(set) var mouseBinding: String? {
+    didSet { updateCaption() }
+  }
+
+  init(binding: String?) {
+    mouseBinding = binding
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 6
+    layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+    caption.alignment = .center
+    caption.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(caption)
+    NSLayoutConstraint.activate([
+      caption.centerYAnchor.constraint(equalTo: centerYAnchor),
+      caption.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 5),
+      caption.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -5),
+    ])
+    updateCaption()
+  }
+
+  required init?(coder: NSCoder) { nil }
+  override var acceptsFirstResponder: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    super.hitTest(point) == nil ? nil : self
+  }
+
+  override func otherMouseDown(with event: NSEvent) {
+    guard let binding = FreeCanvasShortcut.mouseBinding(for: event) else {
+      super.otherMouseDown(with: event)
+      return
+    }
+    window?.makeFirstResponder(self)
+    mouseBinding = binding
+    onCapture?(binding)
+  }
+
+  private func updateCaption() {
+    caption.stringValue = mouseBinding.map(FreeCanvasShortcut.bindingLabel)
+      ?? "Наведи сюда и нажми боковую кнопку"
+  }
+}
+
 final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTabViewDelegate {
   private let navigation = NSStackView()
   @objc private func chooseSection(_ sender: NSButton) {
@@ -353,7 +399,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     refreshCanvasAppearance()
     section("Горячие клавиши", in: canvas)
     let canvasHelp = NSTextField(wrappingLabelWithString:
-      "Назначь по одной букве каждому инструменту. Удерживай пробел, чтобы временно включить ладонь. При наборе текста клавиши работают как обычно.")
+      "Назначь букву или боковую кнопку мыши для каждого инструмента. Удерживай пробел, чтобы временно включить ладонь. При наборе текста клавиши работают как обычно.")
     canvasHelp.textColor = .secondaryLabelColor
     canvas.addArrangedSubview(canvasHelp)
     canvasHelp.widthAnchor.constraint(equalTo: canvas.widthAnchor).isActive = true
@@ -453,8 +499,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
 
   private func refreshCanvasShortcuts() {
     for action in FreeCanvasShortcut.allCases {
-      let binding = action.binding(app.defaults)
-      canvasShortcutLabels[action]?.stringValue = binding.isEmpty ? "Отключена" : binding.uppercased()
+      canvasShortcutLabels[action]?.stringValue = FreeCanvasShortcut.bindingLabel(action.binding(app.defaults))
     }
   }
 
@@ -462,31 +507,42 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     guard let rawValue = sender.identifier?.rawValue,
       let action = FreeCanvasShortcut(rawValue: rawValue)
     else { return }
-    let field = NSTextField(string: action.binding(app.defaults).uppercased())
-    field.frame = NSRect(x: 0, y: 0, width: 220, height: 24)
+    let current = action.binding(app.defaults)
+    let hasMouseButton = FreeCanvasShortcut.mouseButton(in: current) != nil
+    let field = NSTextField(string: hasMouseButton ? "" : current.uppercased())
+    field.frame = NSRect(x: 0, y: 35, width: 300, height: 24)
     field.placeholderString = "Одна буква"
     field.setAccessibilityLabel("Клавиша для инструмента «" + action.title + "»")
+    let mouseRecorder = CanvasSideButtonRecorder(binding: hasMouseButton ? current : nil)
+    mouseRecorder.frame = NSRect(x: 0, y: 0, width: 300, height: 28)
+    mouseRecorder.onCapture = { [weak field] _ in field?.stringValue = "" }
+    let inputs = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 59))
+    inputs.addSubview(field)
+    inputs.addSubview(mouseRecorder)
     let alert = NSAlert()
-    alert.messageText = "Клавиша для инструмента «" + action.title + "»"
-    alert.informativeText = "Введи одну букву или отключи эту клавишу."
-    alert.accessoryView = field
+    alert.messageText = "Сочетание для инструмента «" + action.title + "»"
+    alert.informativeText = "Введи одну букву или нажми боковую кнопку мыши над нижним полем. Сочетание действует на полотне."
+    alert.accessoryView = inputs
     alert.addButton(withTitle: "Назначить")
     alert.addButton(withTitle: "Отключить")
     alert.addButton(withTitle: "Отмена")
     alert.window.initialFirstResponder = field
     switch alert.runModal() {
     case .alertFirstButtonReturn:
-      let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-      guard value.count == 1, value.first?.isLetter == true else {
-        canvasShortcutStatus.stringValue = "Допустима только одна буква. Клавиша не изменена."
+      let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      let value: String
+      if text.count == 1, text.first?.isLetter == true { value = text }
+      else if text.isEmpty, let mouseBinding = mouseRecorder.mouseBinding { value = mouseBinding }
+      else {
+        canvasShortcutStatus.stringValue = "Допустима одна буква или боковая кнопка мыши. Сочетание не изменено."
         return
       }
       if let other = FreeCanvasShortcut.allCases.first(where: { $0 != action && $0.binding(app.defaults) == value }) {
-        canvasShortcutStatus.stringValue = "Клавиша " + value.uppercased() + " уже назначена: «" + other.title + "»."
+        canvasShortcutStatus.stringValue = FreeCanvasShortcut.bindingLabel(value) + " уже назначено: «" + other.title + "»."
         return
       }
       app.defaults.set(value, forKey: action.key)
-      canvasShortcutStatus.stringValue = "Клавиша назначена: «" + action.title + "»."
+      canvasShortcutStatus.stringValue = "Сочетание назначено: «" + action.title + "»."
     case .alertSecondButtonReturn:
       app.defaults.set("", forKey: action.key)
       canvasShortcutStatus.stringValue = "Клавиша отключена: «" + action.title + "»."

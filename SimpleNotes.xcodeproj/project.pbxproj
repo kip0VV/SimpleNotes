@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		EC733F170BBC3FCE171F5673 /* Sources/SimpleNotes/DayPlanWidgetIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5910FFBF18AF2A79FEAE4A79 /* Sources/SimpleNotes/DayPlanWidgetIntents.swift */; };
+		A5415D7376963CF5C4784BEB /* Sources/SimpleNotes/DayPlanWidgetIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5910FFBF18AF2A79FEAE4A79 /* Sources/SimpleNotes/DayPlanWidgetIntents.swift */; };
 		FCA4CA5E0000000000000012 /* Sources/SimpleNotes/FreeCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCA4CA5E0000000000000002 /* Sources/SimpleNotes/FreeCanvasView.swift */; };
 		FCA4CA5E0000000000000011 /* Sources/SimpleNotes/FreeCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCA4CA5E0000000000000001 /* Sources/SimpleNotes/FreeCanvas.swift */; };
 		03CC16DB8E6C9DA9390C284A /* Sources/SimpleNotes/QuickNoteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B137C50CA7FA2D2A055ED934 /* Sources/SimpleNotes/QuickNoteService.swift */; };
@@ -54,7 +56,6 @@
 		B175794E438CBB3F096AB2A2 /* Sources/SimpleNotes/RemindersAndShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 124A05998482FF9C5D4C0DC5 /* Sources/SimpleNotes/RemindersAndShortcuts.swift */; };
 		C3D96049655E4D12BEC7DC13 /* Sources/SimpleNotes/ExternalNoteUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21B50D35D3424738A545331D /* Sources/SimpleNotes/ExternalNoteUpdates.swift */; };
 		C6980C6CA7B5B439E9F70D5E /* Sources/SimpleNotes/SemanticGroupingActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EC6C19176BFBFC87FA6315D /* Sources/SimpleNotes/SemanticGroupingActions.swift */; };
-		C85D8DF77CFCD3EE0865066A /* Sources/SimpleNotes/DayPlanCarry.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7CCC70BD7BC0E8406F93942 /* Sources/SimpleNotes/DayPlanCarry.swift */; };
 		C957C94C6B0394E56A14AB4F /* Sources/SimpleNotes/NoteHistoryController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC991CFED8D8BD79D1996DD4 /* Sources/SimpleNotes/NoteHistoryController.swift */; };
 		CA08C6F28AB2AD66D0099DAC /* Sources/SimpleNotes/ModernInterface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 014B22E117C9AC4128D35A03 /* Sources/SimpleNotes/ModernInterface.swift */; };
 		D46FDB0F5F90DC914473BC1B /* Sources/SimpleNotes/PreviewLoading.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0292FE67E940EC31CCFAE9C /* Sources/SimpleNotes/PreviewLoading.swift */; };
@@ -105,6 +106,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		5910FFBF18AF2A79FEAE4A79 /* Sources/SimpleNotes/DayPlanWidgetIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/DayPlanWidgetIntents.swift; sourceTree = "<group>"; };
 		FCA4CA5E0000000000000002 /* Sources/SimpleNotes/FreeCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/FreeCanvasView.swift; sourceTree = "<group>"; };
 		FCA4CA5E0000000000000001 /* Sources/SimpleNotes/FreeCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/FreeCanvas.swift; sourceTree = "<group>"; };
 		014B22E117C9AC4128D35A03 /* Sources/SimpleNotes/ModernInterface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/ModernInterface.swift; sourceTree = "<group>"; };
@@ -200,6 +202,7 @@
 				1804A376CAF44B5A0CBDEF45 /* Sources/SimpleNotes/ColorFormatting.swift */,
 				96158505E9E07CF0242EBEF5 /* Sources/SimpleNotes/DateBoard.swift */,
 				C7CCC70BD7BC0E8406F93942 /* Sources/SimpleNotes/DayPlanCarry.swift */,
+				5910FFBF18AF2A79FEAE4A79 /* Sources/SimpleNotes/DayPlanWidgetIntents.swift */,
 				4423B022A05DF7A7FDEDCDDC /* Sources/SimpleNotes/EditorStyle.swift */,
 				21B50D35D3424738A545331D /* Sources/SimpleNotes/ExternalNoteUpdates.swift */,
 				9B010525A4CDC6695B3EEB0F /* Sources/SimpleNotes/FloatingWorkspace.swift */,
@@ -376,7 +379,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				E844A97FA473E96BB5E25F8A /* Widgets/DateBoardWidget.swift in Sources */,
-				C85D8DF77CFCD3EE0865066A /* Sources/SimpleNotes/DayPlanCarry.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -388,6 +390,7 @@
 				93CDC98CAADAEDD741F6AD3A /* Sources/SimpleNotes/ColorFormatting.swift in Sources */,
 				1B9CA0B0B46446D5FEEE0CD3 /* Sources/SimpleNotes/DateBoard.swift in Sources */,
 				1283E3D088FDAB1D50484B0E /* Sources/SimpleNotes/DayPlanCarry.swift in Sources */,
+				EC733F170BBC3FCE171F5673 /* Sources/SimpleNotes/DayPlanWidgetIntents.swift in Sources */,
 				1AC5A6BC824D98879E507470 /* Sources/SimpleNotes/EditorStyle.swift in Sources */,
 				C3D96049655E4D12BEC7DC13 /* Sources/SimpleNotes/ExternalNoteUpdates.swift in Sources */,
 				E804390E9472579B027D19E0 /* Sources/SimpleNotes/FloatingWorkspace.swift in Sources */,
@@ -442,6 +445,7 @@
 			files = (
 				4DE0318AFD44849BDBEC21A3 /* Widgets/DateBoardWidget.swift in Sources */,
 				19ADCA9ACC0342F641FA149C /* Sources/SimpleNotes/DayPlanCarry.swift in Sources */,
+				A5415D7376963CF5C4784BEB /* Sources/SimpleNotes/DayPlanWidgetIntents.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
