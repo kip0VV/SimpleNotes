@@ -24,29 +24,8 @@ enum WidgetBoardBridge {
     let title: String
   }
 
-  struct DayTask: Encodable {
-    let id: UUID
-    let day: String
-    let text: String
-    let time: String
-    let completed: Bool
-    let priority: Int?
-    let fontSize: Double?
-    var appliedWidgetCompletion: UUID? = nil
-    var appliedWidgetCarryDay: String? = nil
-    var manuallyOrdered: Bool? = nil
-    var textSwatches: [UInt32]? = nil
-  }
-
-  struct DayCompletion: Codable {
-    let generation: UUID
-    let completed: Bool
-  }
-
-  private struct DayPlanSnapshot: Encodable {
-    let libraryKey: String
-    let tasks: [DayTask]
-  }
+  typealias DayTask = WidgetDayTask
+  typealias DayCompletion = DayPlanCompletion
 
   // Keep the note's local path out of the desktop snapshot.
   private struct Card: Encodable {

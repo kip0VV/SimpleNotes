@@ -40,11 +40,12 @@ final class FreeCanvasView: NSView {
        onViewport: @escaping (FreeCanvasViewport) -> Void,
        importImage: @escaping (Data) throws -> (id: UUID, size: CGSize) = { _ in
          throw CocoaError(.featureUnsupported)
-       }, loadImage: @escaping (UUID) -> NSImage? = { _ in nil }) {
+       }, loadImage: @escaping (UUID) -> NSImage? = { _ in nil },
+       loadImageData: @escaping (UUID) -> Data? = { _ in nil }) {
     boardDefaults = defaults
     surface = FreeCanvasSurface(document: document, viewport: viewport, defaults: defaults,
                                 onChange: onChange, onViewport: onViewport,
-                                importImage: importImage, loadImage: loadImage)
+                                importImage: importImage, loadImage: loadImage, loadImageData: loadImageData)
     super.init(frame: .zero)
     let dock = OverlayThumbScrollView()
     dock.drawsBackground = false
@@ -281,6 +282,19 @@ final class FreeCanvasView: NSView {
   }
 
   func focusCanvas() { window?.makeFirstResponder(surface) }
+
+  // With the inline text view focused, AppKit must still copy and paste text
+  // inside it. Only intercept object clipboard commands on the canvas surface.
+  func handleClipboardShortcut(_ event: NSEvent) -> Bool {
+    guard window?.firstResponder === surface else { return false }
+    return surface.performClipboardShortcut(event)
+  }
+
+  @discardableResult
+  func copySelection(to pasteboard: NSPasteboard) -> Bool { surface.copySelection(to: pasteboard) }
+
+  @discardableResult
+  func pasteContents(from pasteboard: NSPasteboard) -> Bool { surface.pasteContents(from: pasteboard) }
 
   var hasFocus: Bool {
     guard let view = window?.firstResponder as? NSView else { return false }
@@ -775,6 +789,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
   private let onViewport: (FreeCanvasViewport) -> Void
   private let importImage: (Data) throws -> (id: UUID, size: CGSize)
   private let loadImage: (UUID) -> NSImage?
+  private let loadImageData: (UUID) -> Data?
   private let cachedImages = NSCache<NSUUID, NSImage>()
   private let dragTypes: [NSPasteboard.PasteboardType] = [.fileURL, .png, .tiff, .init("public.jpeg")]
   private let imageSizeLimit = 64 * 1024 * 1024
@@ -839,7 +854,8 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
        onViewport: @escaping (FreeCanvasViewport) -> Void,
        importImage: @escaping (Data) throws -> (id: UUID, size: CGSize) = { _ in
          throw CocoaError(.featureUnsupported)
-       }, loadImage: @escaping (UUID) -> NSImage? = { _ in nil }) {
+       }, loadImage: @escaping (UUID) -> NSImage? = { _ in nil },
+       loadImageData: @escaping (UUID) -> Data? = { _ in nil }) {
     self.document = document
     self.viewport = viewport
     self.defaults = defaults
@@ -847,6 +863,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     self.onViewport = onViewport
     self.importImage = importImage
     self.loadImage = loadImage
+    self.loadImageData = loadImageData
     super.init(frame: .zero)
     registerForDraggedTypes(dragTypes + NSFilePromiseReceiver.readableDraggedTypes.map {
       NSPasteboard.PasteboardType(rawValue: $0)
@@ -1031,14 +1048,15 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
   }
 
   override func keyDown(with event: NSEvent) {
-    let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+    if performClipboardShortcut(event) { return }
+    let typed = event.charactersIgnoringModifiers?.lowercased() ?? ""
+    let key = NotesApp.shortcutCharacter(keyCode: UInt32(event.keyCode)) ?? typed
     let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
     if mods == .command {
       if key == "=" || key == "+" { zoomBy(1.2); return }
       if key == "-" { zoomBy(1 / 1.2); return }
       if key == "0" { zoomBy(1 / viewport.zoom); return }
       if key == "z" { history.undo(); return }
-      if key == "v" { paste(nil); return }
     }
     if mods == [.command, .shift] && key == "z" { history.redo(); return }
     if mods.isEmpty {
@@ -1048,11 +1066,12 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
       }
       if event.keyCode == 51 || event.keyCode == 117 { deleteSelection(); return }
       if event.keyCode == 53 { selected = []; needsDisplay = true; return }
-      if !key.isEmpty,
-         let match = FreeCanvasShortcut.allCases.first(where: { $0.binding(defaults) == key }) {
-        pick(match)
-        return
-      }
+      // Honor explicitly recorded letters on the active layout, then try the
+      // physical key on the Latin layout (e.g. the Russian letter on the P key).
+      let shortcuts = FreeCanvasShortcut.allCases
+      let match = shortcuts.first { !typed.isEmpty && $0.binding(defaults) == typed }
+        ?? shortcuts.first { !key.isEmpty && $0.binding(defaults) == key }
+      if let match { pick(match); return }
     }
     super.keyDown(with: event)
   }
@@ -1082,6 +1101,17 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     }
   }
 
+  override func otherMouseDown(with event: NSEvent) {
+    guard editing == nil, gesture == nil, !spacePanHeld,
+      let binding = FreeCanvasShortcut.mouseBinding(for: event),
+      let match = FreeCanvasShortcut.allCases.first(where: { $0.binding(defaults) == binding })
+    else {
+      super.otherMouseDown(with: event)
+      return
+    }
+    pick(match)
+  }
+
   override func deleteBackward(_ sender: Any?) { deleteSelection() }
   override func deleteForward(_ sender: Any?) { deleteSelection() }
   @objc func undo(_ sender: Any?) { history.undo() }
@@ -1091,13 +1121,137 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     pick(.select)
   }
 
-  @objc func paste(_ sender: Any?) { _ = pasteImage(from: .general) }
+  private struct ClipboardSelection: Codable {
+    let version: Int
+    let objects: [FreeCanvasObject]
+    let images: [String: Data]
+  }
+  private static let clipboardType = NSPasteboard.PasteboardType("io.github.kip0vv.simplenotes.canvas-selection")
+  private static let clipboardLimit = 64 * 1024 * 1024
+
+  func performClipboardShortcut(_ event: NSEvent) -> Bool {
+    let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+    guard mods == .command else { return false }
+    let key = NotesApp.shortcutCharacter(keyCode: UInt32(event.keyCode))
+      ?? event.charactersIgnoringModifiers?.lowercased()
+    switch key {
+    case "c": copy(nil)
+    case "x": cut(nil)
+    case "v": paste(nil)
+    default: return false
+    }
+    return true
+  }
+
+  @objc func copy(_ sender: Any?) { _ = copySelection(to: .general) }
+  @objc func cut(_ sender: Any?) {
+    guard copySelection(to: .general) else { return }
+    deleteSelection()
+  }
+  @objc func paste(_ sender: Any?) { _ = pasteContents(from: .general) }
+
+  @discardableResult
+  func copySelection(to pasteboard: NSPasteboard) -> Bool {
+    let rows = document.objects.filter { selected.contains($0.id) && !$0.isLocked }
+    guard !rows.isEmpty, rows.count <= 4096 else { return false }
+    var assets: [String: Data] = [:]
+    var byteCount = 0
+    for row in rows where row.kind == .image {
+      guard let id = row.imageID else { return false }
+      if assets[id.uuidString] != nil { continue }
+      guard let data = loadImageData(id), data.count <= Self.clipboardLimit / 2 - byteCount else { return false }
+      byteCount += data.count
+      assets[id.uuidString] = data
+    }
+    guard let data = try? JSONEncoder().encode(ClipboardSelection(version: 1, objects: rows, images: assets)),
+          data.count <= Self.clipboardLimit else { return false }
+    let item = NSPasteboardItem()
+    guard item.setData(data, forType: Self.clipboardType) else { return false }
+    let text = rows.filter { $0.kind == .text }.map(\.text).joined(separator: "\n")
+    if !text.isEmpty { item.setString(text, forType: .string) }
+    if rows.count == 1, let id = rows.first?.imageID, let data = assets[id.uuidString] {
+      item.setData(data, forType: .png)
+    }
+    pasteboard.clearContents()
+    return pasteboard.writeObjects([item])
+  }
+
+  private var pastePosition: CGPoint {
+    let point = window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) }
+    return point.flatMap { bounds.contains($0) ? $0 : nil } ?? CGPoint(x: bounds.midX, y: bounds.midY)
+  }
+
+  @discardableResult
+  func pasteContents(from pasteboard: NSPasteboard) -> Bool {
+    let point = pastePosition
+    if let data = pasteboard.data(forType: Self.clipboardType) {
+      return pasteSelection(data, at: point)
+    }
+    // A Finder app/file can advertise its icon as TIFF. Never treat a file
+    // item's auxiliary bitmap or path label as the user's clipboard contents.
+    if pasteboard.availableType(from: [.fileURL]) != nil {
+      return acceptImages(from: pasteboard, at: point)
+    }
+    if let text = pasteboard.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+       text.utf8.count <= 1024 * 1024 {
+      let origin = world(point)
+      var row = FreeCanvasObject(kind: .text)
+      row.frame = CGRect(x: origin.x, y: origin.y, width: 240, height: 34)
+      row.width = 16
+      row.text = text
+      insertPastedObjects([row])
+      return true
+    }
+    return acceptImages(from: pasteboard, at: point)
+  }
+
+  private func pasteSelection(_ data: Data, at point: CGPoint) -> Bool {
+    guard data.count <= Self.clipboardLimit,
+      let payload = try? JSONDecoder().decode(ClipboardSelection.self, from: data), payload.version == 1,
+      (1...4096).contains(payload.objects.count) else { return false }
+    let bounds = payload.objects.reduce(CGRect.null) { $0.union(objectBounds($1)) }
+    guard !bounds.isNull, [bounds.midX, bounds.midY, bounds.width, bounds.height].allSatisfy(\.isFinite) else { return false }
+    let origin = world(point)
+    let dx = origin.x - bounds.midX, dy = origin.y - bounds.midY
+    let translate: (CGPoint) -> CGPoint = { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+    var imported: [UUID: UUID] = [:]
+    var rows: [FreeCanvasObject] = []
+    do {
+      for var row in payload.objects {
+        row.id = UUID()
+        row.locked = nil
+        if row.kind == .image {
+          guard let old = row.imageID, let bytes = payload.images[old.uuidString] else { return false }
+          if let reusable = imported[old] { row.imageID = reusable }
+          else if loadImage(old) != nil { row.imageID = old; imported[old] = old }
+          else {
+            let fresh = try importImage(bytes).id
+            row.imageID = fresh
+            imported[old] = fresh
+          }
+        }
+        if row.kind == .text || row.kind == .image { row.frame.origin = translate(row.frame.origin) }
+        else { row.points = row.points.map(translate); row.transformContour(translate) }
+        rows.append(row)
+      }
+    } catch { showImportError(error); return false }
+    insertPastedObjects(rows)
+    return true
+  }
+
+  private func insertPastedObjects(_ rows: [FreeCanvasObject]) {
+    finishEditing()
+    let previous = document
+    document.objects.append(contentsOf: rows)
+    if rows.contains(where: { $0.cutContour != nil }) { document.version = 2 }
+    selected = Set(rows.map(\.id))
+    pick(.select)
+    commit(previous)
+  }
 
   @discardableResult
   func pasteImage(from pasteboard: NSPasteboard) -> Bool {
-    let point = window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) }
-    let position = point.flatMap { bounds.contains($0) ? $0 : nil } ?? CGPoint(x: bounds.midX, y: bounds.midY)
-    return acceptImages(from: pasteboard, at: position)
+    acceptImages(from: pasteboard, at: pastePosition)
   }
 
   override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
@@ -1213,7 +1367,8 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
   @discardableResult
   private func acceptImages(from board: NSPasteboard, at point: CGPoint) -> Bool {
     let files = imageFileURLs(board)
-    let binary = board.availableType(from: Array(dragTypes.dropFirst()))
+    let binary = board.availableType(from: [.fileURL]) == nil
+      ? board.availableType(from: Array(dragTypes.dropFirst())) : nil
     guard !files.isEmpty || binary != nil else { return false }
     finishEditing()
     let previous = document

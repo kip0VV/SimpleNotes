@@ -595,19 +595,8 @@ private struct FavoritesWidget: Widget {
   }
 }
 
-private struct WidgetDayTask: Decodable, Identifiable, DayPlanCarryItem {
-  let id: UUID
-  var day: String
-  let text: String
-  let time: String
-  var completed: Bool
-  let priority: Int?
-  let fontSize: Double?
-  var appliedWidgetCompletion: UUID? = nil
-  var appliedWidgetCarryDay: String? = nil
-  var manuallyOrdered: Bool? = nil
-  var textSwatches: [UInt32]? = nil
-
+#if DAY_PLAN_EXTENSION
+private extension WidgetDayTask {
   func taskTextColor(dark: Bool, fullColor: Bool) -> Color {
     let fallback = completed ? Color.secondary : Color.primary
     guard fullColor, let colors = textSwatches, colors.count == 2 else { return fallback }
@@ -618,148 +607,6 @@ private struct WidgetDayTask: Decodable, Identifiable, DayPlanCarryItem {
   }
 
   var textSize: Double { min(18, max(10, fontSize ?? 12)) }
-}
-
-private struct DayPlanSnapshot: Decodable {
-  let libraryKey: String
-  let tasks: [WidgetDayTask]
-}
-
-private struct DayPlanCompletion: Codable {
-  let generation: UUID
-  let completed: Bool
-}
-
-private struct DayPlanNavigation: Codable {
-  let baseDay: String
-  let tomorrow: Bool
-}
-
-private enum DayPlanWidgetFiles {
-  static func snapshot() -> DayPlanSnapshot? {
-    widgetSnapshot("day-plan.json", as: DayPlanSnapshot.self)
-  }
-
-  private static func libraryDirectory(_ key: String, folder: String) -> URL? {
-    guard key.utf8.count == 64, key.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-      let root = widgetContainer() else { return nil }
-    return root.appendingPathComponent(folder, isDirectory: true).appendingPathComponent(key, isDirectory: true)
-  }
-
-  static func completionFile(_ key: String, _ taskID: UUID) -> URL? {
-    libraryDirectory(key, folder: "day-plan-completions")?.appendingPathComponent(taskID.uuidString + ".json")
-  }
-
-  static func carryFolder(_ key: String) -> URL? {
-    libraryDirectory(key, folder: "day-plan-carry")
-  }
-
-  static func effectiveTasks(_ snapshot: DayPlanSnapshot, carry: [DayPlanCarryDecision]) -> [WidgetDayTask] {
-    let updated = snapshot.tasks.map { original -> WidgetDayTask in
-      var task = original
-      if let edit = read(DayPlanCompletion.self, from: completionFile(snapshot.libraryKey, task.id)),
-         edit.generation != task.appliedWidgetCompletion {
-        task.completed = edit.completed
-      }
-      return task
-    }
-    return DayPlanCarry.applied(carry, to: updated)
-  }
-
-  static func navigationFile(_ key: String) -> URL? {
-    libraryDirectory(key, folder: "day-plan-navigation")?.appendingPathComponent("display.json")
-  }
-
-  static func read<Value: Decodable>(_ type: Value.Type, from url: URL?) -> Value? {
-    guard let url, let bytes = try? Data(contentsOf: url) else { return nil }
-    return try? JSONDecoder().decode(type, from: bytes)
-  }
-
-  static func write<Value: Encodable>(_ value: Value, to url: URL?) throws {
-    guard let url else { throw CocoaError(.fileNoSuchFile) }
-    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try JSONEncoder().encode(value).write(to: url, options: .atomic)
-  }
-}
-
-struct SetDayPlanCompletionIntent: AppIntent {
-  static var title: LocalizedStringResource = "Отметить дело в плане"
-  static var isDiscoverable: Bool { false }
-
-  @Parameter(title: "Библиотека") var libraryKey: String
-  @Parameter(title: "Дело") var taskID: String
-  @Parameter(title: "Выполнено") var completed: Bool
-
-  init() {}
-  init(libraryKey: String, taskID: UUID, completed: Bool) {
-    self.libraryKey = libraryKey
-    self.taskID = taskID.uuidString
-    self.completed = completed
-  }
-
-  func perform() async throws -> some IntentResult {
-    guard let id = UUID(uuidString: taskID), let snapshot = DayPlanWidgetFiles.snapshot(),
-      snapshot.libraryKey == libraryKey, snapshot.tasks.contains(where: { $0.id == id }) else { return .result() }
-    do {
-      try DayPlanWidgetFiles.write(DayPlanCompletion(generation: UUID(), completed: completed),
-        to: DayPlanWidgetFiles.completionFile(libraryKey, id))
-    } catch {
-      // The timeline reloads from real disk state; never paint a successful nonpersisted mark.
-      NSLog("Day Plan widget completion failed: %@", error.localizedDescription)
-    }
-    return .result()
-  }
-}
-
-struct MoveDayPlanIntent: AppIntent {
-  static var title: LocalizedStringResource = "Другой день плана"
-  static var isDiscoverable: Bool { false }
-
-  @Parameter(title: "Библиотека") var libraryKey: String
-  @Parameter(title: "Показать завтра") var tomorrow: Bool
-
-  init() {}
-  init(libraryKey: String, tomorrow: Bool) {
-    self.libraryKey = libraryKey
-    self.tomorrow = tomorrow
-  }
-
-  func perform() async throws -> some IntentResult {
-    guard DayPlanWidgetFiles.snapshot()?.libraryKey == libraryKey else { return .result() }
-    do {
-      try DayPlanWidgetFiles.write(DayPlanNavigation(baseDay: DayPlanEntry.day(.now), tomorrow: tomorrow),
-        to: DayPlanWidgetFiles.navigationFile(libraryKey))
-    } catch { NSLog("Day Plan widget navigation failed: %@", error.localizedDescription) }
-    return .result()
-  }
-}
-
-struct DecideDayPlanCarryIntent: AppIntent {
-  static var title: LocalizedStringResource = "Перенос вчерашних дел"
-  static var isDiscoverable: Bool { false }
-
-  @Parameter(title: "Библиотека") var libraryKey: String
-  @Parameter(title: "День") var shownDay: String
-  @Parameter(title: "Перенести") var accept: Bool
-
-  init() {}
-  init(libraryKey: String, day: String, accept: Bool) {
-    self.libraryKey = libraryKey
-    self.shownDay = day
-    self.accept = accept
-  }
-
-  func perform() async throws -> some IntentResult {
-    guard let days = DayPlanCarry.days(at: .now), days.today == shownDay,
-      let snapshot = DayPlanWidgetFiles.snapshot(), snapshot.libraryKey == libraryKey,
-      let folder = DayPlanWidgetFiles.carryFolder(libraryKey),
-      DayPlanCarryFiles.decision(in: folder, day: shownDay) == nil else { return .result() }
-    let tasks = DayPlanWidgetFiles.effectiveTasks(snapshot, carry: DayPlanCarryFiles.decisions(in: folder))
-    let ids = accept ? DayPlanCarry.pendingIDs(tasks, yesterday: days.yesterday) : []
-    try DayPlanCarryFiles.record(.init(id: UUID(), fromDay: days.yesterday, toDay: days.today, taskIDs: ids), in: folder)
-    WidgetCenter.shared.reloadTimelines(ofKind: "SimpleNotesDayPlan")
-    return .result()
-  }
 }
 
 private struct DayPlanEntry: TimelineEntry {
@@ -779,13 +626,7 @@ private struct DayPlanEntry: TimelineEntry {
     return components.url
   }
 
-  static func day(_ date: Date) -> String {
-    let formatter = DateFormatter()
-    formatter.calendar = Calendar(identifier: .gregorian)
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.dateFormat = "yyyy-MM-dd"
-    return formatter.string(from: date)
-  }
+  static func day(_ date: Date) -> String { DayPlanWidgetFiles.day(date) }
 
   static let sample: DayPlanEntry = {
     let now = Date()
@@ -1027,21 +868,28 @@ private struct DayPlanWidgetView: View {
     }
   }
 
+  @ViewBuilder
   private func taskRow(_ task: WidgetDayTask, isNext: Bool, small: Bool) -> some View {
+    if let libraryKey = entry.libraryKey {
+      // The completed row remains a button too, so both the title and the
+      // checkmark can return the task to the plan.
+      Button(intent: SetDayPlanCompletionIntent(libraryKey: libraryKey, taskID: task.id, completed: !task.completed)) {
+        taskRowLabel(task, isNext: isNext, small: small)
+      }
+      .buttonStyle(.plain)
+      .invalidatableContent()
+      .accessibilityLabel(task.completed ? "Вернуть в план: \(task.text)" : "Выполнить: \(task.text)")
+    } else {
+      taskRowLabel(task, isNext: isNext, small: small)
+        .accessibilityElement(children: .combine)
+    }
+  }
+
+  private func taskRowLabel(_ task: WidgetDayTask, isNext: Bool, small: Bool) -> some View {
     let tone = isNext ? accent : Color.secondary
     return HStack(spacing: small ? 4 : 7) {
-      if let libraryKey = entry.libraryKey {
-        Button(intent: SetDayPlanCompletionIntent(libraryKey: libraryKey, taskID: task.id, completed: !task.completed)) {
-          checkmark(task, isNext: isNext, tone: tone, small: small)
-            .frame(width: 21, height: 23)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .invalidatableContent()
-        .accessibilityLabel(task.completed ? "Вернуть в план: \(task.text)" : "Выполнить: \(task.text)")
-      } else {
-        checkmark(task, isNext: isNext, tone: tone, small: small)
-      }
+      checkmark(task, isNext: isNext, tone: tone, small: small)
+        .frame(width: 21, height: 23)
       if !task.time.isEmpty || !small {
         Text(task.time.isEmpty ? "—" : task.time)
           .font(.system(size: small ? 8 : 10, weight: .semibold).monospacedDigit())
@@ -1056,7 +904,7 @@ private struct DayPlanWidgetView: View {
     .padding(.horizontal, small ? 5 : 8)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     .background(tone.opacity(isNext ? 0.13 : 0.07), in: RoundedRectangle(cornerRadius: 7))
-    .accessibilityElement(children: .contain)
+    .contentShape(Rectangle())
   }
 
   private func checkmark(_ task: WidgetDayTask, isNext: Bool, tone: Color, small: Bool) -> some View {
@@ -1077,60 +925,12 @@ private struct DayPlanWidget: Widget {
   }
 }
 
-#if DAY_PLAN_EXTENSION
 @main
 struct SimpleNotesDayPlanWidgets: WidgetBundle {
   var body: some Widget {
     DayPlanWidget()
   }
 }
-#else
-@main
-struct SimpleNotesWidgets: WidgetBundle {
-  var body: some Widget {
-    DateListWidget()
-    DateCanvasWidget()
-    FavoritesWidget()
-  }
-}
-#endif
-
-#Preview("Список · Small", as: .systemSmall) {
-  DateListWidget()
-} timeline: {
-  BoardEntry.sample
-}
-
-#Preview("Список · Medium", as: .systemMedium) {
-  DateListWidget()
-} timeline: {
-  BoardEntry.sample
-}
-
-#Preview("Список · Large", as: .systemLarge) {
-  DateListWidget()
-} timeline: {
-  BoardEntry.sample
-}
-
-#Preview("Полотно · Small", as: .systemSmall) {
-  DateCanvasWidget()
-} timeline: {
-  BoardEntry.sample
-}
-
-#Preview("Полотно · Medium", as: .systemMedium) {
-  DateCanvasWidget()
-} timeline: {
-  BoardEntry.sample
-}
-
-#Preview("Полотно · Large", as: .systemLarge) {
-  DateCanvasWidget()
-} timeline: {
-  BoardEntry.sample
-}
-
 #Preview("План на день · Small", as: .systemSmall) {
   DayPlanWidget()
 } timeline: {
@@ -1169,3 +969,49 @@ private var dayPlanCarryPreview: DayPlanEntry {
 } timeline: {
   dayPlanCarryPreview
 }
+#else
+@main
+struct SimpleNotesWidgets: WidgetBundle {
+  var body: some Widget {
+    DateListWidget()
+    DateCanvasWidget()
+    FavoritesWidget()
+  }
+}
+
+#Preview("Список · Small", as: .systemSmall) {
+  DateListWidget()
+} timeline: {
+  BoardEntry.sample
+}
+
+#Preview("Список · Medium", as: .systemMedium) {
+  DateListWidget()
+} timeline: {
+  BoardEntry.sample
+}
+
+#Preview("Список · Large", as: .systemLarge) {
+  DateListWidget()
+} timeline: {
+  BoardEntry.sample
+}
+
+#Preview("Полотно · Small", as: .systemSmall) {
+  DateCanvasWidget()
+} timeline: {
+  BoardEntry.sample
+}
+
+#Preview("Полотно · Medium", as: .systemMedium) {
+  DateCanvasWidget()
+} timeline: {
+  BoardEntry.sample
+}
+
+#Preview("Полотно · Large", as: .systemLarge) {
+  DateCanvasWidget()
+} timeline: {
+  BoardEntry.sample
+}
+#endif
