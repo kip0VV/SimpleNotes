@@ -49,27 +49,22 @@ func runReminderListChecks(notes: NotesApp, fixture: URL) throws {
                "Active list excludes missing files and keeps recurring reminders after initial date")
   notes.defaults.set(false, forKey: "notificationsEnabled")
   precondition(notes.activeReminders(now: now).isEmpty, "Disabled notifications have no active reminders")
-  let panel = notes.makeReminderList()
-  precondition(notes.reminderHeading.stringValue == "Напоминания · 0" && notes.reminderListHeight?.constant == 22,
-               "Empty list remains compact")
+  notes.showAllReminders()
+  guard let manager = notes.remindersController else { preconditionFailure("Missing reminders manager") }
+  precondition(manager.displayed.isEmpty, "Standalone manager starts empty with notifications off")
   notes.defaults.set(true, forKey: "notificationsEnabled")
   notes.refreshReminderList()
-  precondition(notes.reminderList.arrangedSubviews.count == 1 && notes.reminderListHeight?.constant == 48,
-               "One reminder produces one compact row")
-  let row = notes.reminderList.arrangedSubviews[0] as! NSStackView
-  let open = row.arrangedSubviews[0] as! NSButton
-  let menu = row.arrangedSubviews[1] as! NSPopUpButton
-  precondition(menu.itemArray.count == 3 && open.attributedTitle.string.contains("Каждый час"),
-               "List has repeat description, edit and cancellation actions")
+  precondition(manager.displayed.count == 1, "The standalone manager refreshes when notifications change")
   notes.dirty = false
-  notes.openListedReminder(open)
+  manager.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+  manager.openSelected()
   precondition(notes.currentURL?.path == file.path && notes.editor.string == "Plain reminder note",
                "Clicking reminder opens its note")
   notes.cancelReminders(in: file)
-  precondition(notes.reminderHeading.stringValue == "Напоминания · 0", "Cancellation refreshes list immediately")
+  precondition(manager.displayed.isEmpty, "Cancellation refreshes the standalone list immediately")
+  manager.close()
   notes.reminderListTimer?.invalidate()
   notes.defaults.set(false, forKey: "notificationsEnabled")
-  _ = panel
   print("Reminder list checks passed — all repeat modes, native repeat triggers, next dates, legacy data, list rows, open/edit/cancel, disabled/expired states")
 }
 
@@ -130,10 +125,6 @@ func runManyRemindersChecks(notes: NotesApp, fixture: URL) throws {
     records[name] = ["id": "many-\(index)", "time": Date().addingTimeInterval(Double(index + 1) * 3600).timeIntervalSince1970]
   }
   notes.defaults.set(records, forKey: "reminders")
-  notes.refreshReminderList()
-  precondition(notes.reminderHeading.stringValue == "Напоминания · 24"
-    && notes.reminderList.arrangedSubviews.count == 3, "Sidebar renders only three nearest reminders")
-  precondition(notes.allRemindersButton.action == #selector(NotesApp.showAllReminders), "All button opens manager")
   controller.search.stringValue = ""
   controller.filter.selectedSegment = 0
   controller.refresh(notes.activeReminders())
@@ -151,5 +142,5 @@ func runManyRemindersChecks(notes: NotesApp, fixture: URL) throws {
   notes.defaults.set(false, forKey: "notificationsEnabled")
   notes.defaults.removeObject(forKey: "reminders")
   notes.refreshReminderList()
-  print("Large reminder manager checks passed — 1000 rows, date/repeat filters, search, sort, stable selection, sidebar cap, open/cancel")
+  print("Large reminder manager checks passed — 1000 rows, date/repeat filters, search, sort, stable selection, open/cancel")
 }

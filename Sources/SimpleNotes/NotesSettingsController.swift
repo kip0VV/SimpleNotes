@@ -106,7 +106,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   var pdfSelection = PDFNoteSelection(notes: [], preferred: nil)
   var exportingPDF = false
   private var switches: [NSSwitch] = []
-  private var preferences: [NSButton] { [dates, notifications, hideReminderPanel, favoriteNotesFirst] }
+  private var preferences: [NSButton] { [dates, notifications, favoriteNotesFirst] }
   private func preferenceRow(_ option: NSButton) -> NSView {
     let toggle = NSSwitch()
     toggle.tag = preferences.firstIndex(of: option)!
@@ -126,7 +126,6 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   let dates = NSButton(checkboxWithTitle: "Показывать дату заметки", target: nil, action: nil)
   let notifications = NSButton(
     checkboxWithTitle: "Уведомления о заметках", target: nil, action: nil)
-  let hideReminderPanel = NSButton(checkboxWithTitle: "Напоминания в библиотеке", target: nil, action: nil)
   let favoriteNotesFirst = NSButton(checkboxWithTitle: "Показывать избранные заметки сверху", target: nil, action: nil)
   let shortcut = NSTextField(labelWithString: "")
   var actionLabels: [String: NSTextField] = [:]
@@ -268,9 +267,6 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     let notificationsRow = preferenceRow(notifications)
     stack.addArrangedSubview(notificationsRow)
     notificationsRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    let hideReminderPanelRow = preferenceRow(hideReminderPanel)
-    stack.addArrangedSubview(hideReminderPanelRow)
-    hideReminderPanelRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     section("Папка заметок", in: stack)
     folder.isSelectable = true
     folder.font = .systemFont(ofSize: 12)
@@ -281,7 +277,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       button("Выбрать папку…", #selector(changeFolder)),
       button("Открыть в Finder", #selector(openFolder)),
       button("Папка выбранной темы", #selector(openTopic)))
-    for control in [dates, notifications, hideReminderPanel] {
+    for control in [dates, notifications] {
       control.target = self
       control.action = #selector(toggle(_:))
     }
@@ -445,7 +441,6 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     dates.state = app.showDates ? .on : .off
     favoriteNotesFirst.state = app.prioritizeFavoriteNotes ? .on : .off
     notifications.state = app.notificationsEnabled ? .on : .off
-    hideReminderPanel.state = app.reminderSidebarHidden ? .off : .on
     for control in switches {
       control.state = preferences[control.tag].state
       control.isEnabled = preferences[control.tag].isEnabled
@@ -688,7 +683,6 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   }
   @objc func toggle(_ sender: NSButton) {
     switch sender {
-    case hideReminderPanel: app.toggleReminderSidebar()
     case dates: app.toggleDate()
     case favoriteNotesFirst:
       app.defaults.set(sender.state == .on, forKey: "prioritizeFavoriteNotes")

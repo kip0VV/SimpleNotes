@@ -700,9 +700,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     zoomControls.alignment = .centerY
     zoomControls.edgeInsets = NSEdgeInsets(top: 2, left: 3, bottom: 2, right: 3)
     zoomControls.wantsLayer = true
-    zoomControls.layer?.backgroundColor = ModernPalette.canvas.cgColor
-    zoomControls.layer?.borderWidth = 1
-    zoomControls.layer?.borderColor = ModernPalette.line.cgColor
+    zoomControls.layer?.borderWidth = 0.5
     zoomControls.layer?.cornerRadius = 8
     fitCards.image = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: nil)
     fitCards.imagePosition = .imageOnly
@@ -713,7 +711,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
       (zoomIn, "Увеличить масштаб", #selector(increaseZoom), 24),
     ]
     for (button, label, action, width) in controls {
-      button.role = .plain
+      button.role = .muted
       button.controlSize = .small
       button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
       button.setAccessibilityLabel(label)
@@ -727,6 +725,8 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
   }
 
   private func updateZoomControls() {
+    zoomControls.layer?.backgroundColor = ModernPalette.surface.cgColor
+    zoomControls.layer?.borderColor = ModernPalette.line.withAlphaComponent(0.7).cgColor
     let zoom = scroll.magnification
     let title = "\(Int((zoom * 100).rounded()))%"
     if zoomValue.title != title { zoomValue.title = title }

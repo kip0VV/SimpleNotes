@@ -491,7 +491,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   private var namedLayouts: [NamedWorkspaceLayout] = []
   private weak var layoutPicker: NSPopUpButton?
   private weak var layoutMenu: NSMenu?
-  private static let embeddable = ["board", "reminders"]
+  private static let embeddable = ["board"]
   private var joinedDuringDrag = false
   private var hint: PanelDropHint?
   private let rail = NSStackView()
@@ -1374,7 +1374,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     case "editor": main.isHidden = !visible; app.defaults.set(!visible, forKey: "workspaceEditorHidden")
     case "info", "outline": showTool(id, visible: visible)
     case "board": if visible { app.showDateBoard() } else { hideEmbedded(id) }
-    case "reminders": if visible { app.showAllReminders() } else { hideEmbedded(id) }
+    case "reminders": if visible { app.showAllReminders() } else { app.remindersController?.close() }
     case "fullTools": app.defaults.set(visible, forKey: "workspaceFullTools"); applyCompactChrome()
     case "lock": app.defaults.set(visible, forKey: "workspaceLocked"); applyStyle()
     case "readingFocus": app.toggleReadingFocus()
