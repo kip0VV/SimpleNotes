@@ -19,7 +19,7 @@ enum ModernPalette {
 }
 
 final class ModernButton: NSButton {
-  enum Role { case plain, secondary, primary, danger, menu }
+  enum Role { case plain, muted, secondary, primary, danger, menu }
   var role = Role.plain { didSet { needsDisplay = true } }
   var showsSelection = false { didSet { needsDisplay = true } }
   private var hovering = false
@@ -96,7 +96,8 @@ final class ModernButton: NSButton {
     background.setFill()
     NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 7, yRadius: 7).fill()
     let color: NSColor = !isEnabled ? ModernPalette.muted.withAlphaComponent(0.5)
-      : role == .primary ? .white : role == .danger ? .systemRed : ModernPalette.text
+      : role == .primary ? .white : role == .danger ? .systemRed
+      : role == .muted && !hasTransientHighlight ? ModernPalette.muted : ModernPalette.text
     let attributes: [NSAttributedString.Key: Any] = [.font: font ?? NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: color]
     let textSize = (displayTitle as NSString).size(withAttributes: attributes)
     let iconWidth: CGFloat = image == nil ? 0 : 16

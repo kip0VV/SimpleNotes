@@ -69,18 +69,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   let readingFocus = ReadingFocusController()
   let readingFocusButton = ModernButton()
   var readingFocusPreviousMode = 0
-  let reminderList = ReminderListStack()
-  let reminderScroll = NSScrollView()
-  let reminderHeading = NSTextField(labelWithString: "Напоминания")
-  let allRemindersButton = ModernButton(title: "Все…", target: nil, action: nil)
   var dateBoardController: DateBoardController?
   var remindersController: RemindersWindowController?
-  let reminderResizeHandle = ResizeHandle()
-  var reminderPanel: NSView?
-  var reminderPanelTop: NSLayoutConstraint?
-  var reminderPanelCollapsedHeight: NSLayoutConstraint?
-  var sidebarReminders: [ActiveReminder] = []
-  var reminderListHeight: NSLayoutConstraint?
   var reminderListTimer: Timer?
   let newNoteButton = ModernButton(title: "+ Новая заметка", target: nil, action: nil)
   var suppressHoverUntil = Date.distantPast
@@ -803,7 +793,6 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     guard !quickMode, !readingFocus.isActive, sidebarWidth != nil, headerHeight != nil else { return }
     setMenuVisible(menuVisible)
     applyHeaderScale(CGFloat(defaults.object(forKey: "headerScale") as? Double ?? 1))
-    renderSidebarReminders()
     floatingWorkspace?.applyCompactChrome()
   }
 
@@ -1201,7 +1190,6 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     groupingStatus.font = .systemFont(ofSize: 11)
     groupingStatus.textColor = .secondaryLabelColor
     groupingStatus.lineBreakMode = .byTruncatingTail
-    let reminders = makeReminderList()
     settingsButton.target = self
     settingsButton.action = #selector(showSettings)
     settingsButton.title = ""
@@ -1246,7 +1234,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       "Потяни между строками для перестановки. Option + перетаскивание — перенос в папку. Правая кнопка или два пальца — действия и флаг «Не группировать»."
     scroll.documentView = outline
     scroll.installOverlayThumb()
-    for item in [label, boardShortcut, newButton, groupingButton, groupingStatus, searchField, searchStatus, scroll, reminders, refresh, settingsButton] {
+    for item in [label, boardShortcut, newButton, groupingButton, groupingStatus, searchField, searchStatus, scroll, refresh, settingsButton] {
       item.translatesAutoresizingMaskIntoConstraints = false
       sidebar.addSubview(item)
     }
@@ -1276,10 +1264,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       scroll.topAnchor.constraint(equalTo: searchStatus.bottomAnchor, constant: 6),
       scroll.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
       scroll.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-      scroll.bottomAnchor.constraint(equalTo: reminders.topAnchor, constant: -10),
-      reminders.leadingAnchor.constraint(equalTo: label.leadingAnchor),
-      reminders.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -14),
-      reminders.bottomAnchor.constraint(equalTo: refresh.topAnchor, constant: -10),
+      scroll.bottomAnchor.constraint(equalTo: refresh.topAnchor, constant: -10),
       settingsButton.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -14),
       settingsButton.centerYAnchor.constraint(equalTo: refresh.centerYAnchor),
       settingsButton.widthAnchor.constraint(equalToConstant: 36),

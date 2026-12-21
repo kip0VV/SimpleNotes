@@ -93,8 +93,6 @@ func runCriticalChecks(notes: NotesApp, fixture: URL) throws {
   precondition(active.count == 1000 && active.allSatisfy { $0.date > start },
                "Calculate active dates for a thousand real reminder files")
   print("1000 active monthly reminder records calculated in \(String(format: "%.3f", Date().timeIntervalSince(start))) seconds")
-  notes.refreshReminderList()
-  precondition(notes.reminderList.arrangedSubviews.count == 3, "Stress data does not create a thousand sidebar views")
   notes.root = fixture
   notes.defaults.set(false, forKey: "notificationsEnabled")
   notes.defaults.removeObject(forKey: "reminders")

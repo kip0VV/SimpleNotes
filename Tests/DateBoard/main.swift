@@ -248,5 +248,37 @@ if let card = board.canvas.subviews.first as? DateBoardCardView {
   check(board.scroll.documentVisibleRect.intersects(card.frame), "Resize recovers the nearest card from a blank viewport")
   check(board.cards == [remoteCard], "Resize repair never moves or rewrites a card")
 } else { check(false, "Resize repair keeps its card view") }
+// Reopening at the same window size must also bring a card into view.
+board.scroll.contentView.scroll(to: .zero)
+board.scroll.reflectScrolledClipView(board.scroll.contentView)
+notes.showDateBoardFromWidget(); spin()
+guard let reopened = board.canvas.subviews.first as? DateBoardCardView else { fatalError("Missing card after reopen") }
+check(board.scroll.documentVisibleRect.intersects(reopened.frame), "Opening independently shows the nearest offscreen card")
+check(board.cards == [remoteCard] && (try! store.load(fixture)) == [remoteCard], "Reopening only moves the viewport")
+let zoomButtons = board.zoomControls.arrangedSubviews.compactMap { $0 as? NSButton }
+check(zoomButtons.count == 4 && board.scroll.allowsMagnification, "Four compact controls and native trackpad zoom")
+zoomButtons[0].performClick(nil)
+check(board.scroll.magnification <= 1 && board.scroll.documentVisibleRect.contains(reopened.frame), "One card fits without enlargement")
+var otherRemote = first
+otherRemote.id = UUID().uuidString
+otherRemote.x = 22
+otherRemote.y = 25
+try board.persist([remoteCard, otherRemote])
+board.window?.setContentSize(NSSize(width: 350, height: 330))
+spin()
+check(board.zoomControls.frame.width < 140, "Zoom controls stay compact at minimum window width")
+zoomButtons[0].performClick(nil)
+let zoom = board.scroll.magnification
+let canvasVisible = board.scroll.documentVisibleRect.insetBy(dx: -1, dy: -1)
+check(zoom < 1 && board.canvas.subviews.allSatisfy { canvasVisible.contains($0.frame) }, "Fit includes two distant cards in the narrow panel; \(canvasVisible)")
+check(board.cards == [remoteCard, otherRemote] && (try! store.load(fixture)) == board.cards, "Fit never persists changes to the card geometry")
+zoomButtons[3].performClick(nil)
+check(board.scroll.magnification > zoom, "Plus zooms in")
+zoomButtons[1].performClick(nil)
+check(abs(board.scroll.magnification - zoom) < 0.01, "Minus zooms out")
+zoomButtons[2].performClick(nil)
+check(abs(board.scroll.magnification - 1) < 0.01 && zoomButtons[2].title == "100%" && zoomButtons[2].bounds.width >= 46, "Percentage restores the default scale")
+zoomButtons[0].performClick(nil)
+try snapshot(board.window!.contentView!, name: "Масштаб — 350.png")
 try board.persist(cardsBeforeResizeRegression)
 print("PASS: \(checks) DateBoard checks (storage, isolation, CRUD, links, arrangement, corruption, snapshots)")

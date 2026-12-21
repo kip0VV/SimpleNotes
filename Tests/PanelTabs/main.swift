@@ -171,16 +171,17 @@ notes.showDateBoard(); notes.showAllReminders();spin()
 let board = notes.dateBoardController!.window!
 let reminders = notes.remindersController!.window!
 let embeddedBoard = ws.host.subviews.compactMap { $0 as? WorkspacePanelView }.first { $0.label.stringValue == "Полотно дат" }!
-let embeddedReminders = ws.host.subviews.compactMap { $0 as? WorkspacePanelView }.first { $0.label.stringValue == "Напоминания" }!
-check(!board.isVisible && !reminders.isVisible && notes.dateBoardController?.scroll.window === notes.window &&
-  notes.remindersController?.table.window === notes.window, "Both controllers open inside workspace")
-drag(embeddedReminders, ws.sidebar, wait: 1.18)
-check(Set(ws.groupedPanels) == ["sidebar", "reminders"] && ws.activePanel == "reminders", "Reminders can join the library")
+check(!board.isVisible && reminders.isVisible && notes.dateBoardController?.scroll.window === notes.window &&
+  notes.remindersController?.table.window === reminders, "Board embeds while reminders use a separate window")
+check(ws.panelChoices.contains { $0.0 == "reminders" }, "View menu still opens reminders")
+check(!ws.presentEmbedded("reminders") && ws.groupedPanels.isEmpty, "Reminders are not embeddable")
+check(!ws.host.subviews.compactMap { $0 as? WorkspacePanelView }.contains { $0.label.stringValue == "Напоминания" },
+      "Library workspace contains no reminders panel")
 ws.saveLayout(named: "Учёба")
 ws.resetLayout(); spin()
-check(!ws.isVisible("reminders") && ws.groupedPanels.isEmpty, "Reset closes embedded panels")
+check(!ws.isVisible("board") && ws.groupedPanels.isEmpty, "Reset closes the embedded board")
 ws.applyLayout(named: "Учёба"); spin()
-check(ws.activePanel == "reminders" && ws.isVisible("board") && ws.isVisible("reminders"), "Named layout restores grouping and visibility")
+check(ws.isVisible("board") && ws.groupedPanels.isEmpty, "Named layout restores the board without embedding reminders")
 let savedTabGroup = ws.groupedPanels
 let savedActivePanel = ws.activePanel
 notes.window.orderOut(nil)
@@ -213,9 +214,6 @@ edgeDrag(embeddedBoard, wait: 0.1); spin(1.05)
 check(!board.isVisible && notes.dateBoardController?.scroll.window === notes.window, "Edge drag cancels on early release")
 edgeDrag(embeddedBoard, wait: 1.18)
 check(board.isVisible && notes.dateBoardController?.scroll.window === board, "Header held at edge moves board into independent window")
-edgeDrag(embeddedReminders, wait: 1.18)
-check(reminders.isVisible && notes.remindersController?.table.window === reminders && ws.groupedPanels.isEmpty,
-  "Detaching grouped reminders rehosts its original view and dissolves the group")
 let bFrame = board.frame, rFrame = reminders.frame
 ws.windowTabs.combine(board,with: reminders,original: bFrame); spin()
 check(board.isVisible && !reminders.isVisible && ws.windowTabs.contains(reminders), "Window group")

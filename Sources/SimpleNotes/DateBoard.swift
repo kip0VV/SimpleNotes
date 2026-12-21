@@ -137,12 +137,22 @@ final class DateBoardStore {
   }
 }
 
+final class DateBoardScrollView: NSScrollView {
+  var onViewportChange: (() -> Void)?
+
+  override func reflectScrolledClipView(_ clipView: NSClipView) {
+    super.reflectScrolledClipView(clipView)
+    onViewportChange?()
+  }
+}
+
 final class DateBoardCanvas: NSView {
   override var isFlipped: Bool { true }
   override func draw(_ dirtyRect: NSRect) {
     ModernPalette.canvas.setFill(); dirtyRect.fill()
     NSColor(calibratedWhite: ModernPalette.dark ? 0.25 : 0.87, alpha: 1).setFill()
-    let step: CGFloat = 18
+    let zoom = enclosingScrollView?.magnification ?? 1
+    let step: CGFloat = 18 * max(1, ceil(8 / max(0.01, zoom) / 18))
     for y in stride(from: floor(dirtyRect.minY / step) * step + 9, to: dirtyRect.maxY, by: step) {
       for x in stride(from: floor(dirtyRect.minX / step) * step + 9, to: dirtyRect.maxX, by: step) {
         NSBezierPath(ovalIn: NSRect(x: x, y: y, width: 1, height: 1)).fill()
@@ -161,7 +171,8 @@ final class DateBoardDragHandle: NSView {
   override func mouseDragged(with event: NSEvent) {
     guard let previous = previous else { return }
     let next = event.locationInWindow
-    onMove?(NSPoint(x: next.x - previous.x, y: previous.y - next.y))
+    let from = convert(previous, from: nil), to = convert(next, from: nil)
+    onMove?(NSPoint(x: to.x - from.x, y: to.y - from.y))
     self.previous = next
   }
   override func mouseUp(with event: NSEvent) { previous = nil; NSCursor.pop(); onFinish?() }
@@ -287,7 +298,8 @@ final class DateBoardCardView: NSView {
   }
   override func mouseDragged(with event: NSEvent) {
     guard let start = start else { return }
-    let dx = event.locationInWindow.x - start.x, dy = start.y - event.locationInWindow.y
+    let from = convert(start, from: nil), to = convert(event.locationInWindow, from: nil)
+    let dx = to.x - from.x, dy = to.y - from.y
     var next = initial
     if resizeEdges.contains(.left) { next.size.width = min(1000, max(150, initial.width - dx)); next.origin.x = max(0, initial.maxX - next.width) }
     if resizeEdges.contains(.right) { next.size.width = min(1000, max(150, initial.width + dx)) }
@@ -502,7 +514,12 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
   unowned let app: NotesApp
   let store: DateBoardStore
   let canvas = DateBoardCanvas()
-  let scroll = NSScrollView()
+  let scroll = DateBoardScrollView()
+  let zoomControls = NSStackView()
+  private let zoomOut = ModernButton(title: "−", target: nil, action: nil)
+  private let zoomValue = ModernButton(title: "100%", target: nil, action: nil)
+  private let zoomIn = ModernButton(title: "+", target: nil, action: nil)
+  private let fitCards = ModernButton(title: "", target: nil, action: nil)
   let status = NSTextField(labelWithString: "")
   let todayLabel = NSTextField(labelWithString: "")
   let countdownItems = NSStackView()
@@ -554,15 +571,19 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     undoDelete.target = self; undoDelete.action = #selector(restoreDeleted); undoDelete.isBordered = false
     undoDelete.font = .systemFont(ofSize: 11); undoDelete.isHidden = true
     status.font = .systemFont(ofSize: 10); status.textColor = .gray
-    status.lineBreakMode = .byTruncatingMiddle
+    status.lineBreakMode = .byTruncatingTail
     status.cell?.usesSingleLineMode = true
     status.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
     status.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
-    let footer = NSStackView(views: [NSView(), undoDelete])
+    configureZoomControls()
+    let footer = NSStackView(views: [status, undoDelete, zoomControls])
+    footer.alignment = .centerY
     footer.spacing = 5
     scroll.documentView = canvas; scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true
     scroll.drawsBackground = true; scroll.backgroundColor = ModernPalette.canvas
-    for view in [toolbar, hotbar, scroll, footer, status] { view.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(view) }
+    scroll.minMagnification = 0.02; scroll.maxMagnification = 3; scroll.allowsMagnification = true
+    scroll.onViewportChange = { [weak self] in self?.updateZoomControls() }
+    for view in [toolbar, hotbar, scroll, footer] { view.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(view) }
     NSLayoutConstraint.activate([
       toolbar.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
       toolbar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
@@ -576,10 +597,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
       scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
       footer.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
       footer.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
-      footer.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -5),
-      status.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
-      status.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
-      status.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
+      footer.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
     ])
     for name in [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange] {
       NotificationCenter.default.addObserver(self, selector: #selector(dateContextChanged(_:)), name: name, object: nil)
@@ -670,9 +688,87 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
       canvas.addSubview(view)
     }
     resizeCanvas()
-    status.stringValue = "\(cards.count) записей · " + library.lastPathComponent + " · сохранено локально"
-    status.toolTip = "Перемещай карточки за дату. Если карточки за краем окна, прокрути полотно или нажми «Упорядочить»."
+    let count = cards.count, lastTwo = count % 100
+    let noun = (11...14).contains(lastTwo) ? "записей" :
+      (count % 10 == 1 ? "запись" : (2...4).contains(count % 10) ? "записи" : "записей")
+    status.stringValue = "\(count) \(noun) · " + library.lastPathComponent + " · сохранено локально"
+    status.toolTip = "Перемещай карточки за дату."
+    updateZoomControls()
   }
+  private func configureZoomControls() {
+    zoomControls.spacing = 1
+    zoomControls.alignment = .centerY
+    zoomControls.edgeInsets = NSEdgeInsets(top: 2, left: 3, bottom: 2, right: 3)
+    zoomControls.wantsLayer = true
+    zoomControls.layer?.borderWidth = 0.5
+    zoomControls.layer?.cornerRadius = 8
+    fitCards.image = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: nil)
+    fitCards.imagePosition = .imageOnly
+    let controls: [(ModernButton, String, Selector, CGFloat)] = [
+      (fitCards, "Показать все карточки", #selector(fitAllCards), 27),
+      (zoomOut, "Уменьшить масштаб", #selector(decreaseZoom), 24),
+      (zoomValue, "Сбросить масштаб", #selector(resetZoom), 48),
+      (zoomIn, "Увеличить масштаб", #selector(increaseZoom), 24),
+    ]
+    for (button, label, action, width) in controls {
+      button.role = .muted
+      button.controlSize = .small
+      button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+      button.setAccessibilityLabel(label)
+      button.target = self; button.action = action
+      zoomControls.addArrangedSubview(button)
+      button.widthAnchor.constraint(equalToConstant: width).isActive = true
+      button.heightAnchor.constraint(equalToConstant: 26).isActive = true
+    }
+    fitCards.toolTip = "Показать все карточки"
+    zoomControls.setContentCompressionResistancePriority(.required, for: .horizontal)
+  }
+
+  private func updateZoomControls() {
+    zoomControls.layer?.backgroundColor = ModernPalette.surface.cgColor
+    zoomControls.layer?.borderColor = ModernPalette.line.withAlphaComponent(0.7).cgColor
+    let zoom = scroll.magnification
+    let title = "\(Int((zoom * 100).rounded()))%"
+    if zoomValue.title != title { zoomValue.title = title }
+    zoomValue.setAccessibilityLabel("Масштаб \(title). Сбросить масштаб")
+    fitCards.isEnabled = !cards.isEmpty
+    zoomOut.isEnabled = zoom > scroll.minMagnification + 0.001
+    zoomIn.isEnabled = zoom < scroll.maxMagnification - 0.001
+  }
+
+  @objc func decreaseZoom() { changeZoom(to: scroll.magnification / 1.2) }
+  @objc func increaseZoom() { changeZoom(to: scroll.magnification * 1.2) }
+  @objc func resetZoom() { changeZoom(to: 1) }
+
+  private func changeZoom(to requested: CGFloat, around pivot: NSPoint? = nil) {
+    let visible = scroll.documentVisibleRect
+    let scale = min(scroll.maxMagnification, max(scroll.minMagnification, requested))
+    scroll.setMagnification(scale, centeredAt: pivot ?? NSPoint(x: visible.midX, y: visible.midY))
+    canvas.needsDisplay = true
+    updateZoomControls()
+  }
+
+  @objc func fitAllCards() {
+    let frames = canvas.subviews.compactMap { ($0 as? DateBoardCardView)?.frame }
+    guard let first = frames.first else { return }
+    let area = frames.dropFirst().reduce(first) { $0.union($1) }
+    let visible = scroll.documentVisibleRect
+    let width = visible.width * scroll.magnification, height = visible.height * scroll.magnification
+    guard width > 1, height > 1 else { return }
+    let scale = min(1, max(1, width - 32) / area.width, max(1, height - 32) / area.height)
+    let center = NSPoint(x: area.midX, y: area.midY)
+    changeZoom(to: scale, around: center)
+    centerViewport(on: center)
+  }
+
+  private func centerViewport(on point: NSPoint) {
+    let visible = scroll.documentVisibleRect
+    let destination = NSPoint(x: max(0, point.x - visible.width / 2),
+                              y: max(0, point.y - visible.height / 2))
+    scroll.contentView.scroll(to: destination)
+    scroll.reflectScrolledClipView(scroll.contentView)
+  }
+
   @objc private func dateContextChanged(_ notification: Notification) {
     DispatchQueue.main.async { [weak self] in self?.refreshCountdown() }
   }
@@ -705,11 +801,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     guard let id = countdownCardID, let index = cards.firstIndex(where: { $0.id == id }),
           canvas.subviews.indices.contains(index) else { return }
     let card = canvas.subviews[index]
-    let visible = scroll.documentVisibleRect
-    let destination = NSPoint(x: max(0, card.frame.midX - visible.width / 2),
-                              y: max(0, card.frame.midY - visible.height / 2))
-    scroll.contentView.scroll(to: destination)
-    scroll.reflectScrolledClipView(scroll.contentView)
+    centerViewport(on: NSPoint(x: card.frame.midX, y: card.frame.midY))
   }
 
   private func resizeCanvas(extra: NSRect = .zero) {
@@ -784,7 +876,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     var x: Double = 18, y: Double = 18, rowHeight: Double = 0
     for i in updated.indices {
       let width = updated[i].cardWidth, height = updated[i].cardHeight
-      if x > 18 && x + width > Double(scroll.contentSize.width) - 18 { x = 18; y += rowHeight + 18; rowHeight = 0 }
+      if x > 18 && x + width > Double(scroll.documentVisibleRect.width) - 18 { x = 18; y += rowHeight + 18; rowHeight = 0 }
       updated[i].x = x; updated[i].y = y
       x += width + 18; rowHeight = max(rowHeight, height)
     }
@@ -806,8 +898,13 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
   }
   func windowDidResize(_ notification: Notification) { refreshHostedLayout() }
   func refreshHostedLayout() {
+    scroll.superview?.layoutSubtreeIfNeeded()
     scroll.tile()
     resizeCanvas()
+    restoreVisibleCardIfNeeded()
+  }
+
+  func restoreVisibleCardIfNeeded() {
     let visible = scroll.documentVisibleRect
     guard visible.width > 1, visible.height > 1, !cards.isEmpty else { return }
     let views = canvas.subviews.compactMap { $0 as? DateBoardCardView }
@@ -818,12 +915,13 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
         hypot(lhs.frame.midX - visible.midX, lhs.frame.midY - visible.midY)
           < hypot(rhs.frame.midX - visible.midX, rhs.frame.midY - visible.midY)
       }) else { return }
-    let position = NSPoint(x: max(0, nearest.frame.midX - visible.width / 2),
-                           y: max(0, nearest.frame.midY - visible.height / 2))
-    scroll.contentView.scroll(to: position)
-    scroll.reflectScrolledClipView(scroll.contentView)
+    centerViewport(on: NSPoint(x: nearest.frame.midX, y: nearest.frame.midY))
   }
-  func windowDidBecomeKey(_ notification: Notification) { if editor == nil { reloadLibrary() } }
+  func windowDidBecomeKey(_ notification: Notification) {
+    guard editor == nil else { return }
+    reloadLibrary()
+    refreshHostedLayout()
+  }
 }
 
 extension NotesApp {
@@ -836,6 +934,7 @@ extension NotesApp {
     if dateBoardController == nil { dateBoardController = DateBoardController(app: self) }
     guard let controller = dateBoardController, let board = controller.window else { return }
     controller.reloadLibrary()
+    defer { controller.refreshHostedLayout() }
     if floatingWorkspace?.presentWidgetBoard(controller) == true { return }
     if board.isMiniaturized { board.deminiaturize(nil) }
     controller.showWindow(nil)
@@ -845,6 +944,7 @@ extension NotesApp {
   @objc func showDateBoard() {
     if dateBoardController == nil { dateBoardController = DateBoardController(app: self) }
     dateBoardController?.reloadLibrary()
+    defer { dateBoardController?.refreshHostedLayout() }
     if floatingWorkspace?.presentEmbedded("board") == true { return }
     dateBoardController?.showWindow(nil)
     dateBoardController?.window?.makeKeyAndOrderFront(nil)
