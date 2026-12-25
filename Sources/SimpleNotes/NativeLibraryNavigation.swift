@@ -117,6 +117,7 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     navigationOutline.draggingDestinationFeedbackStyle = .regular
     navigationOutline.setAccessibilityLabel("Дерево папок")
     navigationOutline.identifier = NSUserInterfaceItemIdentifier("nativeLibraryFolderTree")
+    navigationOutline.setAccessibilityIdentifier("nativeLibraryFolderTree")
     let context = NSMenu()
     context.delegate = self
     navigationOutline.menu = context
@@ -212,24 +213,30 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
       button.imagePosition = .imageOnly
       button.target = target; button.action = action
       button.identifier = NSUserInterfaceItemIdentifier(id)
+      button.setAccessibilityIdentifier(id)
       button.setAccessibilityLabel(label); button.toolTip = label
       return button
     }
     let plus = icon("plus", "Новая заметка", "libraryNewNote", target: app, action: #selector(NotesApp.newNote))
-    let folders = icon("folder", "Папки", "libraryFoldersMenu", target: self, action: #selector(showFoldersMenu(_:)))
     let commands = icon("arrow.up.arrow.down", "Сортировка и действия библиотеки", "libraryListActions", target: self, action: #selector(showListActions(_:)))
     scopePicker.role = .plain
     scopePicker.alignment = .left
     scopePicker.font = .systemFont(ofSize: 13, weight: .medium)
-    scopePicker.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
-    scopePicker.imagePosition = .imageLeading
+    scopePicker.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: 10, weight: .regular))
+    scopePicker.imagePosition = .imageTrailing
     scopePicker.target = self; scopePicker.action = #selector(showScopeMenu(_:))
     scopePicker.identifier = NSUserInterfaceItemIdentifier("libraryScopePicker")
+    scopePicker.setAccessibilityIdentifier("libraryScopePicker")
+    scopePicker.setAccessibilityRole(.popUpButton)
     scopePicker.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     app.searchField.identifier = NSUserInterfaceItemIdentifier("librarySearchField")
+    app.searchField.setAccessibilityIdentifier("librarySearchField")
     app.settingsButton.identifier = NSUserInterfaceItemIdentifier("librarySettings")
+    app.settingsButton.setAccessibilityIdentifier("librarySettings")
     app.settingsButton.role = .plain
     libraryTrash.identifier = NSUserInterfaceItemIdentifier("libraryTrash")
+    libraryTrash.setAccessibilityIdentifier("libraryTrash")
     // Footer has no surrounding card/border; the two actions are secondary.
     libraryTrash.font = .systemFont(ofSize: 12)
     libraryTrash.setAccessibilityLabel("Корзина")
@@ -240,7 +247,7 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     feedback.maximumNumberOfLines = 1
     let footerLine = NSBox()
     footerLine.boxType = .separator
-    for view in [plus, folders, commands, scopePicker, libraryTrash, feedback, footerLine] {
+    for view in [plus, commands, scopePicker, libraryTrash, feedback, footerLine] {
       view.translatesAutoresizingMaskIntoConstraints = false
       body.addSubview(view)
     }
@@ -256,10 +263,7 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
       scopePicker.leadingAnchor.constraint(equalTo: app.searchField.leadingAnchor, constant: -4),
       scopePicker.topAnchor.constraint(equalTo: app.searchField.bottomAnchor, constant: 3),
       scopePicker.heightAnchor.constraint(equalToConstant: 30),
-      scopePicker.trailingAnchor.constraint(equalTo: folders.leadingAnchor, constant: -2),
-      folders.centerYAnchor.constraint(equalTo: scopePicker.centerYAnchor),
-      folders.widthAnchor.constraint(equalToConstant: 28), folders.heightAnchor.constraint(equalToConstant: 28),
-      folders.trailingAnchor.constraint(equalTo: commands.leadingAnchor, constant: -2),
+      scopePicker.trailingAnchor.constraint(equalTo: commands.leadingAnchor, constant: -4),
       commands.trailingAnchor.constraint(equalTo: plus.trailingAnchor),
       commands.centerYAnchor.constraint(equalTo: scopePicker.centerYAnchor),
       commands.widthAnchor.constraint(equalToConstant: 28), commands.heightAnchor.constraint(equalToConstant: 28),
@@ -291,7 +295,7 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     let fullTitle = { if case .folder(let path) = scope, !path.isEmpty { return path }; return scope.title }()
     let title = scope.title
     let font = scopePicker.font ?? NSFont.systemFont(ofSize: 13, weight: .medium)
-    let width = max(40, (scopePicker.bounds.width > 0 ? scopePicker.bounds.width : 158) - 42)
+    let width = max(30, (scopePicker.bounds.width > 0 ? scopePicker.bounds.width : 190) - 36)
     let attributes: [NSAttributedString.Key: Any] = [.font: font]
     var visibleTitle = title
     if (title as NSString).size(withAttributes: attributes).width > width {
@@ -302,7 +306,8 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
       visibleTitle = String(shortened) + "…"
     }
     if scopePicker.title != visibleTitle { scopePicker.title = visibleTitle }
-    scopePicker.setAccessibilityLabel("Область: " + fullTitle)
+    scopePicker.setAccessibilityLabel("Область выбора заметок")
+    scopePicker.setAccessibilityValue(fullTitle)
     scopePicker.toolTip = fullTitle
     var notices: [String] = []
     let scanning = indexLoading || app.indexQueue.operationCount > 0
@@ -357,7 +362,7 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     return item
   }
   private func folderMenu() -> NSMenu {
-    let menu = NSMenu(title: "Папки")
+    let menu = NSMenu(title: "Выбрать папку")
     menu.addItem(scopeItem(.folder("")))
     func addFolders(_ nodes: [NoteNode], to menu: NSMenu) {
       for node in nodes where node.isFolder {
@@ -368,25 +373,22 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
           let branch = NSMenuItem(title: value.title, action: nil, keyEquivalent: "")
           branch.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
           let children = NSMenu(title: value.title)
-          children.addItem(scopeItem(value, title: "Открыть папку"))
+          children.addItem(scopeItem(value, title: "Выбрать эту папку"))
           children.addItem(.separator()); addFolders(folders, to: children)
           branch.submenu = children; menu.addItem(branch)
         }
       }
     }
     addFolders(app.allNotes, to: menu)
-    menu.addItem(.separator())
-    menu.addItem(command("Новая папка…", action: #selector(NotesApp.addTopic), target: app, image: "folder.badge.plus"))
-    if case .folder(let path) = scope, !path.isEmpty {
-      let sub = command("Новая подпапка…", action: #selector(NotesApp.contextNewFolder(_:)), target: app)
-      sub.representedObject = ["path": path]; menu.addItem(sub)
-    }
-    menu.addItem(command("Открыть дерево папок", action: #selector(showFolderTree), target: self, image: "list.bullet.indent"))
     return menu
   }
   @objc private func createRootNote() { selectScope(.folder("")); app.newNote() }
   @objc private func chooseScope(_ item: NSMenuItem) { selectScope(NativeLibraryScope(persisted: item.representedObject as? String)) }
-  @objc private func showFolderTree() { onShowFolders?() }
+  @objc private func toggleFolderTree() {
+    if let workspace = app.floatingWorkspace {
+      workspace.setVisible("folders", !workspace.isVisible("folders"))
+    } else { onShowFolders?() }
+  }
   @objc private func chooseSort(_ item: NSMenuItem) {
     if let order = LibrarySortOrder(rawValue: item.tag) { app.setLibrarySortOrder(order) }
   }
@@ -394,11 +396,13 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     let menu = NSMenu(title: "Область библиотеки")
     for value in [NativeLibraryScope.all, .recent, .favorites] { menu.addItem(scopeItem(value)) }
     menu.addItem(.separator())
-    let folders = NSMenuItem(title: "Папки", action: nil, keyEquivalent: "")
+    let folders = NSMenuItem(title: "Выбрать папку…", action: nil, keyEquivalent: "")
     folders.submenu = folderMenu(); menu.addItem(folders)
+    let treeVisible = app.floatingWorkspace?.isVisible("folders") == true
+    menu.addItem(command(treeVisible ? "Скрыть дерево папок" : "Показать дерево папок",
+      action: #selector(toggleFolderTree), target: self))
     ModernDropdown.present(menu: menu, anchor: sender)
   }
-  @objc private func showFoldersMenu(_ sender: NSButton) { ModernDropdown.present(menu: folderMenu(), anchor: sender) }
   @objc private func showListActions(_ sender: NSButton) {
     let menu = NSMenu(title: "Сортировка и действия библиотеки")
     menu.autoenablesItems = false
@@ -406,6 +410,12 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
       let item = command(order.titleText, action: #selector(chooseSort(_:)), target: self)
       item.tag = order.rawValue; item.state = order == app.librarySortOrder ? .on : .off
       item.isEnabled = scope != .recent; menu.addItem(item)
+    }
+    menu.addItem(.separator())
+    menu.addItem(command("Новая папка…", action: #selector(NotesApp.addTopic), target: app, image: "folder.badge.plus"))
+    if case .folder(let path) = scope, !path.isEmpty {
+      let sub = command("Новая подпапка…", action: #selector(NotesApp.contextNewFolder(_:)), target: app)
+      sub.representedObject = ["path": path]; menu.addItem(sub)
     }
     menu.addItem(.separator())
     let refresh = command(app.manualRefreshStarted != nil ? "Обновление…" : app.refreshButton.title == "Повторить обновление" ? "Повторить обновление" : "Обновить список",

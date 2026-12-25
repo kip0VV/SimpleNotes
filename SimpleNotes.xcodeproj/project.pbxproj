@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F2F61B124BB73A2C1F18C6F8 /* Sources/SimpleNotes/NoteLinkGraph.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8A0B7E77294E3D969CAED88 /* Sources/SimpleNotes/NoteLinkGraph.swift */; };
+		AD4354940BDFBA2AD1C83FDD /* Sources/SimpleNotes/NativeNoteLinkPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73058FF56AD40CC9994AAD2A /* Sources/SimpleNotes/NativeNoteLinkPicker.swift */; };
+		27951978D70785AEDBC3D5D4 /* Sources/SimpleNotes/NativeHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AADA882D66033EDA199825BF /* Sources/SimpleNotes/NativeHomeView.swift */; };
 		D12391D6484DFA470251C198 /* Sources/SimpleNotes/NativePlanningWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7548D48B3A20F540B6AEA1EF /* Sources/SimpleNotes/NativePlanningWorkspace.swift */; };
 		0B0B0269F067F1EBB037C4B5 /* Sources/SimpleNotes/NativeNoteEditorChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3A71D700FE07668DD7E6B6D /* Sources/SimpleNotes/NativeNoteEditorChrome.swift */; };
 		4205CC4360BD49733FE13AED /* Sources/SimpleNotes/NativeLibraryNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 339DAE3CDBC325FB8D0D34D8 /* Sources/SimpleNotes/NativeLibraryNavigation.swift */; };
@@ -109,6 +112,9 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		D8A0B7E77294E3D969CAED88 /* Sources/SimpleNotes/NoteLinkGraph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NoteLinkGraph.swift; sourceTree = "<group>"; };
+		73058FF56AD40CC9994AAD2A /* Sources/SimpleNotes/NativeNoteLinkPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NativeNoteLinkPicker.swift; sourceTree = "<group>"; };
+		AADA882D66033EDA199825BF /* Sources/SimpleNotes/NativeHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NativeHomeView.swift; sourceTree = "<group>"; };
 		7548D48B3A20F540B6AEA1EF /* Sources/SimpleNotes/NativePlanningWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NativePlanningWorkspace.swift; sourceTree = "<group>"; };
 		D3A71D700FE07668DD7E6B6D /* Sources/SimpleNotes/NativeNoteEditorChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NativeNoteEditorChrome.swift; sourceTree = "<group>"; };
 		339DAE3CDBC325FB8D0D34D8 /* Sources/SimpleNotes/NativeLibraryNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NativeLibraryNavigation.swift; sourceTree = "<group>"; };
@@ -231,6 +237,9 @@
 				67CEE8645FF49605C8093942 /* Sources/SimpleNotes/NoteVersionHistory.swift */,
 				DE0FAAC6BD107A142EDC2748 /* Sources/SimpleNotes/NoteZoom.swift */,
 				FBB02DF6CA9B50B55489C51C /* Sources/SimpleNotes/NotesApp.swift */,
+				AADA882D66033EDA199825BF /* Sources/SimpleNotes/NativeHomeView.swift */,
+				73058FF56AD40CC9994AAD2A /* Sources/SimpleNotes/NativeNoteLinkPicker.swift */,
+				D8A0B7E77294E3D969CAED88 /* Sources/SimpleNotes/NoteLinkGraph.swift */,
 				7548D48B3A20F540B6AEA1EF /* Sources/SimpleNotes/NativePlanningWorkspace.swift */,
 				D3A71D700FE07668DD7E6B6D /* Sources/SimpleNotes/NativeNoteEditorChrome.swift */,
 				339DAE3CDBC325FB8D0D34D8 /* Sources/SimpleNotes/NativeLibraryNavigation.swift */,
@@ -422,6 +431,9 @@
 				1BC449E114F5E41A4A5CF765 /* Sources/SimpleNotes/NoteVersionHistory.swift in Sources */,
 				4E896D1FA48BA51F2DA0000B /* Sources/SimpleNotes/NoteZoom.swift in Sources */,
 				AE1F4CD1039F7A33E8CCDD8E /* Sources/SimpleNotes/NotesApp.swift in Sources */,
+				27951978D70785AEDBC3D5D4 /* Sources/SimpleNotes/NativeHomeView.swift in Sources */,
+				AD4354940BDFBA2AD1C83FDD /* Sources/SimpleNotes/NativeNoteLinkPicker.swift in Sources */,
+				F2F61B124BB73A2C1F18C6F8 /* Sources/SimpleNotes/NoteLinkGraph.swift in Sources */,
 				D12391D6484DFA470251C198 /* Sources/SimpleNotes/NativePlanningWorkspace.swift in Sources */,
 				0B0B0269F067F1EBB037C4B5 /* Sources/SimpleNotes/NativeNoteEditorChrome.swift in Sources */,
 				4205CC4360BD49733FE13AED /* Sources/SimpleNotes/NativeLibraryNavigation.swift in Sources */,

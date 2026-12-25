@@ -10,12 +10,14 @@ final class ReadingFocusController {
   private var originalParent: NSView?
   private var savedConstraints: [NSLayoutConstraint] = []
   private var hiddenViews: [(NSView, Bool)] = []
+  private var buttonWasHidden = false
 
   func enter(preview: NSView, button: NSView, in host: NSView) {
     guard !isActive, let parent = preview.superview, button.superview === parent else { return }
     self.host = host
     self.preview = preview
     self.button = button
+    buttonWasHidden = button.isHidden
     originalParent = parent
     savedConstraints = parent.constraints.filter {
       ($0.firstItem as? NSView) === preview || ($0.secondItem as? NSView) === preview
@@ -31,6 +33,7 @@ final class ReadingFocusController {
     host.addSubview(overlay)
     overlay.addSubview(preview)
     overlay.addSubview(button)
+    button.isHidden = false
     NSLayoutConstraint.activate([
       overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor),
       overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor),
@@ -38,10 +41,10 @@ final class ReadingFocusController {
       overlay.bottomAnchor.constraint(equalTo: host.bottomAnchor),
       preview.leadingAnchor.constraint(equalTo: overlay.leadingAnchor),
       preview.trailingAnchor.constraint(equalTo: overlay.trailingAnchor),
-      preview.topAnchor.constraint(equalTo: overlay.topAnchor),
+      preview.topAnchor.constraint(equalTo: button.bottomAnchor, constant: 8),
       preview.bottomAnchor.constraint(equalTo: overlay.bottomAnchor),
       button.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -12),
-      button.bottomAnchor.constraint(equalTo: overlay.bottomAnchor, constant: -12),
+      button.topAnchor.constraint(equalTo: overlay.topAnchor, constant: 8),
     ])
     self.overlay = overlay
     isActive = true
@@ -56,6 +59,7 @@ final class ReadingFocusController {
     overlay?.removeFromSuperview()
     parent.addSubview(preview)
     parent.addSubview(button)
+    button.isHidden = buttonWasHidden
     NSLayoutConstraint.activate(savedConstraints)
     hiddenViews.forEach { $0.0.isHidden = $0.1 }
     isActive = false

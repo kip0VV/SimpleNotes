@@ -43,7 +43,7 @@ do {
   precondition(afterRefreshID == nil, "Rendering Add Board is read-only")
   let modes = findControl("nativeNoteBoardModes", chrome) as! NSSegmentedControl
   precondition(findControl("nativeAddNoteBoard", chrome) == nil && modes.isHidden &&
-               chrome.boardCommandTitle == "Добавить доску", "Absent board does not occupy permanent toolbar space")
+               chrome.boardCommandTitle == "Добавить набросок", "Absent board does not occupy permanent toolbar space")
   let insertMenu = NSApp.mainMenu?.item(withTitle: "Вставка")?.submenu
   let add = insertMenu?.items.first { $0.action == #selector(NotesApp.showNoteBoardFromMenu) }
   precondition(add != nil, "An empty note exposes Add Board in the actual Insert menu")
@@ -99,7 +99,7 @@ do {
   let openCanvas = workspace.main.controls.arrangedSubviews.compactMap { $0 as? NSButton }.first {
     $0.identifier?.rawValue == "editorOpenFreeCanvas"
   }!
-  precondition(openCanvas.image != nil && openCanvas.toolTip == nil && openCanvas.accessibilityLabel() == "Открыть полотно")
+  precondition(openCanvas.image != nil && openCanvas.toolTip == nil && openCanvas.accessibilityLabel() == "Открыть набросок")
   let sidebarItem = mode!.items.first { $0.representedObject as? String == "sidebar" }!
   let outer = notes.window.contentView!
   let edge = NSPoint(x: 8, y: outer.bounds.midY)
@@ -194,14 +194,23 @@ do {
   workspace.finishGesture()
   let board = workspace.canvasBoard!
   notes.window.contentView!.layoutSubtreeIfNeeded()
-  precondition(workspace.main.header.isHidden && workspace.main.contentTop.constant == 0,
-               "Canvas has no top chrome")
-  let windowGrip = workspace.canvasDragHandle
-  precondition(!windowGrip.isHidden && windowGrip.frame.height == 13 && windowGrip.toolTip == nil)
-  let gripPoint = windowGrip.convert(CGPoint(x: windowGrip.bounds.midX, y: windowGrip.bounds.midY), to: nil)
-  let parentPoint = workspace.main.superview!.convert(gripPoint, from: nil)
-  precondition(workspace.main.hitTest(parentPoint) === windowGrip,
-               "The thin handle receives mouse events instead of the drawing surface")
+  let reading = workspace.main.controls.arrangedSubviews.compactMap { $0 as? NSButton }.first {
+    $0.identifier?.rawValue == "noteReadingToggle"
+  }!
+  precondition(!workspace.main.header.isHidden && workspace.main.contentTop.constant == 42 &&
+               !reading.isHiddenOrHasHiddenAncestor && reading.title == "Чтение" &&
+               board.frame == workspace.main.body.frame && workspace.canvasDragHandle.isHidden,
+               "V4 sketch has a compact signed Reading header; actual board fills the body without duplicate drag chrome")
+  let windowGrip = workspace.main.header
+  precondition(!windowGrip.isHidden && !windowGrip.stablePosition && windowGrip.frame.height == 42)
+  let candidatePoints = [CGFloat(10), 30, 60, 100, windowGrip.bounds.midX].map { x in
+    windowGrip.convert(CGPoint(x: x, y: windowGrip.bounds.midY), to: nil)
+  }
+  let gripPoint = candidatePoints.first { point in
+    workspace.main.hitTest(workspace.main.superview!.convert(point, from: nil)) === windowGrip
+  }!
+  precondition(workspace.main.hitTest(workspace.main.superview!.convert(gripPoint, from: nil)) === windowGrip,
+               "The visible header receives mouse events instead of the drawing surface")
   let originalPanel = workspace.frames["editor"]!
   func gripEvent(_ type: NSEvent.EventType, dx: CGFloat, dy: CGFloat) -> NSEvent {
     NSEvent.mouseEvent(with: type, location: CGPoint(x: gripPoint.x + dx, y: gripPoint.y + dy),
@@ -228,8 +237,9 @@ do {
   precondition(notes.window.frame.width == 640 && notes.window.frame.height == 430)
   precondition(notes.window.contentView!.bounds.contains(workspace.main.frame)
                && workspace.main.frame.width >= 560
-               && !workspace.canvasDragHandle.isHidden,
-               "The actual smaller window keeps the canvas inside its bounds")
+               && !workspace.main.header.isHidden && !reading.isHiddenOrHasHiddenAncestor &&
+               workspace.canvasDragHandle.isHidden,
+               "The actual smaller window keeps the canvas inside bounds and direct Reading visible")
   let compactDock = board.subviews.compactMap { $0 as? OverlayThumbScrollView }.first!
   precondition(!compactDock.hasVerticalScroller,
                "The tool panel must not show the wide native scroller")
@@ -655,7 +665,7 @@ do {
   precondition(board.saveStatusText.isEmpty && notes.status.stringValue.isEmpty,
                "Save confirmation disappears in both modes")
   let returnToNote = findButton("canvasReturnToNote", in: board)!
-  precondition(returnToNote.image != nil && returnToNote.toolTip == nil && returnToNote.accessibilityLabel() == "К заметке")
+  precondition(returnToNote.image != nil && returnToNote.toolTip == nil && returnToNote.accessibilityLabel() == "К тексту")
   returnToNote.performClick(nil)
   precondition(notes.currentURL == originalURL, "Return stays in the same note")
   precondition((notes.saveNoteButton as? ModernButton)?.role == .plain &&

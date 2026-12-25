@@ -147,7 +147,13 @@ final class DateBoardScrollView: NSScrollView {
 }
 
 final class DateBoardCanvas: NSView {
+  var onAppearanceChange: (() -> Void)?
   override var isFlipped: Bool { true }
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsDisplay = true
+    onAppearanceChange?()
+  }
   override func draw(_ dirtyRect: NSRect) {
     ModernPalette.canvas.setFill(); dirtyRect.fill()
     NSColor(calibratedWhite: ModernPalette.dark ? 0.25 : 0.87, alpha: 1).setFill()
@@ -254,6 +260,16 @@ final class DateBoardCardView: NSView {
     layoutContent()
   }
   required init?(coder: NSCoder) { fatalError() }
+  func applyStyle() {
+    layer?.backgroundColor = ModernPalette.surface.withAlphaComponent(card.normalizedBackgroundOpacity ?? 1).cgColor
+    layer?.borderColor = ModernPalette.line.cgColor
+    accent.layer?.backgroundColor = (card.completed ? NSColor.systemGray : card.priorityColor).cgColor
+    day.textColor = ModernPalette.text
+    weekday.textColor = ModernPalette.muted
+    body.textColor = card.completed ? ModernPalette.muted : ModernPalette.text
+    actions.needsDisplay = true
+    noteButton?.needsDisplay = true
+  }
   override func layout() { super.layout(); layoutContent() }
   override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); layoutContent(); window?.invalidateCursorRects(for: self) }
   private func layoutContent() {
@@ -407,7 +423,7 @@ final class DateBoardEditor: NSWindowController {
     text.setAccessibilityLabel("Текст события")
     scroll.documentView = text
     let link = NSImageView(image: NSImage(systemSymbolName: "link", accessibilityDescription: nil)!)
-    link.contentTintColor = ModernPalette.muted; link.frame = NSRect(x: 18, y: 100, width: 16, height: 16)
+    link.contentTintColor = .secondaryLabelColor; link.frame = NSRect(x: 18, y: 100, width: 16, height: 16)
     note.frame = NSRect(x: 40, y: 95, width: 284, height: 26)
     note.font = .systemFont(ofSize: 12); note.isBordered = false
     note.cell?.lineBreakMode = .byTruncatingMiddle
@@ -420,7 +436,7 @@ final class DateBoardEditor: NSWindowController {
     note.setAccessibilityLabel("Связать с заметкой")
     let opacityLabel = NSTextField(labelWithString: "Непрозрачность фона")
     opacityLabel.font = .systemFont(ofSize: 11)
-    opacityLabel.textColor = ModernPalette.text
+    opacityLabel.textColor = .labelColor
     opacityLabel.frame = NSRect(x: 16, y: 62, width: 126, height: 18)
     opacitySlider.minValue = 0; opacitySlider.maxValue = 100
     opacitySlider.isContinuous = true
@@ -456,6 +472,18 @@ final class DateBoardEditor: NSWindowController {
     for view in [date, priority, scroll, link, note, opacityLabel, opacitySlider, opacityValue, resetOpacityButton, errorLabel, cancel, save] { content.addSubview(view) }
   }
   required init?(coder: NSCoder) { fatalError() }
+  func applyStyle() {
+    window?.appearance = nil
+    window?.backgroundColor = ModernPalette.surface
+    window?.contentView?.layer?.backgroundColor = ModernPalette.surface.cgColor
+    text.enclosingScrollView?.backgroundColor = ModernPalette.canvas
+    text.backgroundColor = ModernPalette.canvas
+    text.textColor = ModernPalette.text
+    text.insertionPointColor = ModernPalette.accent
+    opacityValue.textColor = ModernPalette.muted
+    window?.contentView?.subviews.forEach { $0.needsDisplay = true }
+    calendarPopover?.appearance = nil
+  }
   @objc private func showMonth(_ sender: NSButton) {
     if calendarPopover?.isShown == true { calendarPopover?.close(); return }
     monthPicker.datePickerStyle = .clockAndCalendar
@@ -531,6 +559,10 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
   private var loaded = false
   private var dayPlan: DayPlanWindowController?
   private var lastDeleted: DateBoardCard?
+  private weak var contentHost: NSView?
+  private weak var appliedStyleWindow: NSWindow?
+  private var appliedStyleKey: String?
+  private var applyingStyle = false
   private(set) var editor: DateBoardEditor?
   var didCloseWidgetWindow: (() -> Void)?
   init(app: NotesApp) {
@@ -547,6 +579,8 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     super.init(window: panel)
     panel.delegate = self
     let content = panel.contentView!
+    contentHost = content
+    content.identifier = NSUserInterfaceItemIdentifier("dateBoardContentHost")
     content.wantsLayer = true; content.layer?.backgroundColor = ModernPalette.surface.cgColor
     let add = ModernButton(title: "+ Дата", target: self, action: #selector(addCard))
     add.role = .primary; add.keyEquivalent = "n"
@@ -571,7 +605,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     hotbar.heightAnchor.constraint(equalToConstant: 28).isActive = true
     undoDelete.target = self; undoDelete.action = #selector(restoreDeleted); undoDelete.isBordered = false
     undoDelete.font = .systemFont(ofSize: 11); undoDelete.isHidden = true
-    status.font = .systemFont(ofSize: 10); status.textColor = .gray
+    status.font = .systemFont(ofSize: 10); status.textColor = .secondaryLabelColor
     status.lineBreakMode = .byTruncatingTail
     status.cell?.usesSingleLineMode = true
     status.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
@@ -603,10 +637,41 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     for name in [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange] {
       NotificationCenter.default.addObserver(self, selector: #selector(dateContextChanged(_:)), name: name, object: nil)
     }
+    canvas.onAppearanceChange = { [weak self] in self?.applyStyle() }
     panel.center(); panel.setFrameAutosaveName("SimpleNotes.DateBoard")
+    applyStyle()
     reloadLibrary()
   }
   required init?(coder: NSCoder) { fatalError() }
+  /// Repaint the same hosted/independent view, including extant cards. Theme
+  /// changes never reload stores, move a card, or disturb a gesture/draft.
+  func applyStyle() {
+    let key = "\(ModernPalette.dark)|\(app.defaults.string(forKey: "appearance") ?? "system")|\(ModernPalette.reduceTransparency)"
+    let actualWindow = contentHost?.window
+    guard !applyingStyle, appliedStyleKey != key || appliedStyleWindow !== actualWindow else { return }
+    applyingStyle = true
+    defer { applyingStyle = false }
+    appliedStyleKey = key
+    appliedStyleWindow = actualWindow
+    window?.appearance = nil
+    window?.backgroundColor = ModernPalette.surface
+    contentHost?.appearance = nil
+    contentHost?.layer?.backgroundColor = ModernPalette.surface.cgColor
+    scroll.backgroundColor = ModernPalette.canvas
+    canvas.needsDisplay = true
+    for view in canvas.subviews {
+      (view as? DateBoardCardView)?.applyStyle()
+      view.needsDisplay = true
+    }
+    updateZoomControls()
+    func invalidate(_ view: NSView) {
+      view.needsDisplay = true
+      view.subviews.forEach(invalidate)
+    }
+    if let contentHost { invalidate(contentHost) }
+    editor?.applyStyle()
+    dayPlan?.applyStyle()
+  }
   func reloadLibrary() {
     guard editor == nil else { return }
     if library.standardizedFileURL != app.root.standardizedFileURL {
@@ -646,7 +711,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     canvas.subviews.forEach { $0.removeFromSuperview() }
     if cards.isEmpty {
       let message = NSTextField(wrappingLabelWithString: "Пока нет дат. Нажми «+ Дата», чтобы создать карточку.")
-      message.font = .systemFont(ofSize: 14); message.textColor = .gray
+      message.font = .systemFont(ofSize: 14); message.textColor = .secondaryLabelColor
       message.frame = NSRect(x: 24, y: 45, width: 260, height: 130); canvas.addSubview(message)
     }
     for card in cards {
@@ -834,7 +899,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     guard controller.restoreStandalone() else { return }
     controller.model.reload()
     if let day, let date = DayPlanCalendar.date(for: day) { controller.model.date = date }
-    controller.window?.appearance = NSApp.appearance
+    controller.applyStyle()
     controller.model.windowVisible = true
     controller.showWindow(nil)
     controller.window?.makeKeyAndOrderFront(nil)
@@ -917,7 +982,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
   func windowDidResize(_ notification: Notification) { refreshHostedLayout() }
   /// The standard workspace already exposes Today in its main navigation.
   /// A separately presented board must retain its own link to the day plan.
-  func setHostedInWorkspace(_ hosted: Bool) { planButton.isHidden = hosted }
+  func setHostedInWorkspace(_ hosted: Bool) { planButton.isHidden = hosted; applyStyle() }
   func refreshHostedLayout() {
     scroll.superview?.layoutSubtreeIfNeeded()
     scroll.tile()
@@ -1160,6 +1225,24 @@ struct DateDayPlanStore {
     // A widget may have won the race. Read the persisted answer, never assume
     // this candidate was written; load applies completions before any move.
     return try load(library)
+  }
+
+  /// Home's preview reads the effective plan without reconciling journals,
+  /// writing preferences or publishing WidgetKit timelines. The editor's
+  /// existing load/save routes remain the only writers.
+  func previewTasks(_ library: URL) throws -> [DayPlanTask] {
+    let saved = try read(library)
+    var decisions = Dictionary(uniqueKeysWithValues: try localCarry(library).map { ($0.toDay, $0) })
+    for decision in readCarryDecisions(library) { decisions[decision.toDay] = decision }
+    let completions = readCompletions(library)
+    let completed = saved.map { task -> DayPlanTask in
+      guard let override = completions[task.id], override.generation != task.appliedWidgetCompletion else { return task }
+      var updated = task
+      updated.completed = override.completed
+      updated.appliedWidgetCompletion = override.generation
+      return updated
+    }
+    return DayPlanCarry.applied(decisions.values.sorted { $0.toDay < $1.toDay }, to: completed)
   }
 
   func load(_ library: URL) throws -> [DayPlanTask] {
@@ -1907,6 +1990,13 @@ final class DayPlanWindowController: NSWindowController, NSWindowDelegate {
     panel.setFrameAutosaveName("SimpleNotes.DayPlan")
   }
   required init?(coder: NSCoder) { fatalError() }
+  func applyStyle() {
+    window?.appearance = nil
+    window?.backgroundColor = ModernPalette.canvas
+    hosting.appearance = nil
+    hosting.needsDisplay = true
+    presentation.objectWillChange.send()
+  }
   /// Move the same live SwiftUI host between Today and the independent window:
   /// draft entry, sheet state and observed model are not copied.
   @discardableResult
@@ -1927,6 +2017,7 @@ final class DayPlanWindowController: NSWindowController, NSWindowDelegate {
       hosting.bottomAnchor.constraint(equalTo: target.bottomAnchor)]
     NSLayoutConstraint.activate(hostedPins)
     contentHost = target
+    applyStyle()
     return true
   }
 

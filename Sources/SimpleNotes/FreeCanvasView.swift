@@ -32,11 +32,11 @@ final class FreeCanvasView: NSView {
   var usesNativeNoteNavigation = false {
     didSet {
       guard oldValue != usesNativeNoteNavigation, let button = returnToNoteButton else { return }
-      button.title = usesNativeNoteNavigation ? "Текст" : ""
+      button.title = usesNativeNoteNavigation ? "К тексту" : ""
       button.font = .systemFont(ofSize: 12, weight: .medium)
       button.imagePosition = usesNativeNoteNavigation ? .imageLeading : .imageOnly
-      button.setAccessibilityLabel(usesNativeNoteNavigation ? "Текст заметки" : "К заметке")
-      returnToNoteWidth?.constant = usesNativeNoteNavigation ? 66 : 31
+      button.setAccessibilityLabel("К тексту")
+      returnToNoteWidth?.constant = usesNativeNoteNavigation ? 84 : 31
       tintCaption(button)
     }
   }
@@ -97,8 +97,8 @@ final class FreeCanvasView: NSView {
     paletteControl = ink
 
     let historyTools = NSStackView(views: [
-      iconButton("arrow.uturn.backward", "Отменить действие на полотне", #selector(undoOnCanvas), width: 38, height: 32, glyphSize: 16),
-      iconButton("arrow.uturn.forward", "Повторить действие на полотне", #selector(redoOnCanvas), width: 38, height: 32, glyphSize: 16),
+      iconButton("arrow.uturn.backward", "Отменить действие в наброске", #selector(undoOnCanvas), width: 38, height: 32, glyphSize: 16),
+      iconButton("arrow.uturn.forward", "Повторить действие в наброске", #selector(redoOnCanvas), width: 38, height: 32, glyphSize: 16),
     ])
     historyTools.orientation = .vertical
     historyTools.spacing = 2
@@ -115,7 +115,7 @@ final class FreeCanvasView: NSView {
     dockScroll = dock
 
     let fit = iconButton("arrow.up.left.and.arrow.down.right",
-      "Показать всё полотно", #selector(zoomToContents), width: 33, height: 33)
+      "Показать весь набросок", #selector(zoomToContents), width: 33, height: 33)
     fit.identifier = NSUserInterfaceItemIdentifier("canvasZoomFit")
     let zoomDivider = CanvasToolDivider(frame: .zero)
     zoomDivider.widthAnchor.constraint(equalToConstant: 1).isActive = true
@@ -129,7 +129,7 @@ final class FreeCanvasView: NSView {
     let returnDivider = CanvasToolDivider(frame: .zero)
     returnDivider.widthAnchor.constraint(equalToConstant: 1).isActive = true
     returnDivider.heightAnchor.constraint(equalToConstant: 15).isActive = true
-    let returnToNote = iconButton("doc.text", "К заметке", #selector(returnToRegularNote),
+    let returnToNote = iconButton("doc.text", "К тексту", #selector(returnToRegularNote),
                                   width: 31, height: 33, glyphSize: 13)
     returnToNote.identifier = NSUserInterfaceItemIdentifier("canvasReturnToNote")
     returnToNoteButton = returnToNote
@@ -875,7 +875,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     history.groupsByEvent = false
     history.levelsOfUndo = 40
     setAccessibilityElement(true)
-    setAccessibilityLabel("Свободное полотно заметки")
+    setAccessibilityLabel("Набросок заметки")
     NotificationCenter.default.addObserver(self, selector: #selector(canvasAppearanceChanged),
       name: FreeCanvasAppearance.notification, object: nil)
   }
@@ -1892,7 +1892,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     view.allowsUndo = true
     view.font = font(row, factor: viewport.zoom)
     view.string = row.text
-    view.setAccessibilityLabel("Текст на свободном полотне")
+    view.setAccessibilityLabel("Текст в наброске")
     editor = view
     addSubview(view)
     positionEditor()

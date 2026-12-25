@@ -5,13 +5,490 @@ let domain = "io.github.kip0vv.SimpleNotes.workspace-tests"
 precondition(Bundle.main.bundleIdentifier == domain)
 let defaults = UserDefaults.standard
 let manager = FileManager.default
-if CommandLine.arguments.contains("--v3-recording") {
+// Real user-editable synthetic canvas objects, not a painted thumbnail.
+func qaSketchDocument() -> FreeCanvasDocument {
+  let ink = [0.63, 0.51, 0.92, 1.0], secondary = [0.34, 0.69, 0.83, 1.0]
+  return FreeCanvasDocument(objects: [
+    FreeCanvasObject(kind: .shape, points: [CGPoint(x: 12, y: 20), CGPoint(x: 165, y: 89)], rgba: ink, width: 5, shape: .rectangle),
+    FreeCanvasObject(kind: .text, frame: CGRect(x: 34, y: 38, width: 120, height: 38), text: "Парк", rgba: ink, width: 20),
+    FreeCanvasObject(kind: .stroke, points: [CGPoint(x: 165, y: 52), CGPoint(x: 190, y: 40), CGPoint(x: 210, y: 70), CGPoint(x: 240, y: 60)], rgba: ink, width: 5),
+    FreeCanvasObject(kind: .shape, points: [CGPoint(x: 240, y: 60), CGPoint(x: 280, y: 60)], rgba: ink, width: 5, shape: .arrow),
+    FreeCanvasObject(kind: .shape, points: [CGPoint(x: 284, y: 30), CGPoint(x: 455, y: 105)], rgba: secondary, width: 5, shape: .rectangle),
+    FreeCanvasObject(kind: .text, frame: CGRect(x: 305, y: 49, width: 150, height: 40), text: "Кофейня", rgba: secondary, width: 20),
+  ])
+}
+if CommandLine.arguments.contains("--v4-home-volume") {
+  let fixture = manager.temporaryDirectory.appendingPathComponent("V4Volume-" + UUID().uuidString)
+  try manager.createDirectory(at: fixture, withIntermediateDirectories: true)
+  defaults.removePersistentDomain(forName: domain)
+  for n in 0..<1000 {
+    try ("Синтетическая заметка " + String(n)).write(to: fixture.appendingPathComponent("Заметка \(n).md"), atomically: true, encoding: .utf8)
+  }
+  defaults.set(fixture.path, forKey: "notesDirectory"); defaults.set(true, forKey: "startupShowHome")
+  defaults.set(false, forKey: "notificationsEnabled")
+  let start = Date(), app = NotesApp(); app.pendingRegularWindow = true
+  app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+  let deadline = Date().addingTimeInterval(10)
+  while (app.noteLinkGraph?.nodes.count != 1000 || app.homeView?.notePreviewLines.isEmpty != false) && Date() < deadline {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+  }
+  precondition(app.isHomeVisible && app.noteLinkGraph?.nodes.count == 1000 && app.homeView?.notePreviewLines.count == 3,
+    "1000 actual note entries produce real graph nodes and bounded Home preview")
+  let indexed = Date().timeIntervalSince(start)
+  let transitionStart = Date()
+  for i in 0..<12 {
+    app.showWorkArea(); app.showHome()
+    app.window.setContentSize(NSSize(width: i.isMultiple(of: 2) ? 900 : 1200, height: 800))
+  }
+  RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+  precondition(app.isHomeVisible && app.noteLinkGraph?.nodes.count == 1000 && app.homeView?.notePreviewLines.count == 3,
+    "Repeated route/resize at 1000 notes keeps bounded real preview")
+  print(String(format: "PASS V4 1000-note Home and connections: %.3fs startup/index, %.3fs 12 rapid round trips (+0.5s settle)",
+    indexed, Date().timeIntervalSince(transitionStart)))
+  app.window.orderOut(nil); defaults.removePersistentDomain(forName: domain); try? manager.removeItem(at: fixture)
+  exit(0)
+}
+if CommandLine.arguments.contains("--v4-link-restart") {
+  // Child process proves links survive app relaunch. Only accept the parent
+  // synthetic fixture, never an arbitrary user library or fallback path.
+  let environment = ProcessInfo.processInfo.environment
+  guard let path = environment["SIMPLENOTES_QA_LINK_FIXTURE"], let idString = environment["SIMPLENOTES_QA_LINK_ID"],
+    let id = UUID(uuidString: idString), let movedPath = environment["SIMPLENOTES_QA_LINK_MOVED"],
+    defaults.string(forKey: "notesDirectory") == path,
+    URL(fileURLWithPath: path).lastPathComponent.hasPrefix("V4Home-") else { fatalError("Refuse unisolated link restart") }
+  let fixture = URL(fileURLWithPath: path, isDirectory: true)
+  let moved = URL(fileURLWithPath: movedPath)
+  let source = fixture.appendingPathComponent("Идеи.md")
+  precondition(moved.path.hasPrefix(fixture.path + "/"))
+  let app = NotesApp(); app.pendingRegularWindow = true
+  app.pendingCalendarNoteURL = NoteLinkIdentity.url(for: id)
+  app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+  let deadline = Date().addingTimeInterval(6)
+  while (app.currentURL != moved || app.noteLinkGraph?.resolve(id: id) != moved) && Date() < deadline {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+  }
+  precondition(app.currentURL == moved && app.noteLinkGraph?.resolve(id: id) == moved && !app.isHomeVisible,
+    "Fresh process resolves persisted UUID, bypasses Home, opens moved note")
+  precondition(app.noteLinkGraph?.incoming(to: moved).contains(source) == true && !app.editor.string.contains("simplenotes:id="))
+  app.window.setContentSize(NSSize(width: 1200, height: 800)); app.showHome()
+  RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+  func find(_ id: String, _ view: NSView) -> NSView? {
+    if view.identifier?.rawValue == id && !view.isHiddenOrHasHiddenAncestor { return view }
+    return view.subviews.lazy.compactMap { find(id, $0) }.first
+  }
+  let card = find("nativeHomeConnections", app.window.contentView!) as! NSButton
+  precondition(card.isEnabled); card.performClick(nil)
+  RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+  precondition(app.homeView?.connectionSourceURL == moved && app.homeView?.connectionIncomingURLs.contains(source) == true)
+  if let output = environment["WORKSPACE_SNAPSHOTS"], let body = app.window.contentView {
+    body.layoutSubtreeIfNeeded(); body.displayIfNeeded()
+    let rep = body.bitmapImageRepForCachingDisplay(in: body.bounds)!
+    body.cacheDisplay(in: body.bounds, to: rep)
+    try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: output).appendingPathComponent("v4-links-restarted-backlinks.png"))
+  }
+  app.window.orderOut(nil)
+  print("PASS V4 real process restart: cold UUID deep link opens renamed/moved note; fresh graph finds original backlink")
+  exit(0)
+}
+if CommandLine.arguments.contains("--v4-home") || CommandLine.arguments.contains("--v4-home-empty") {
+  // Native production entry point against isolated synthetic notes/preferences.
+  let fixture = manager.temporaryDirectory.appendingPathComponent("V4Home-" + UUID().uuidString)
+  try manager.createDirectory(at: fixture, withIntermediateDirectories: true)
+  defaults.removePersistentDomain(forName: domain)
+  let empty = CommandLine.arguments.contains("--v4-home-empty")
+  let bodies = [("Идеи", "Сделать заметки проще и удобнее.\n\n## Что попробовать\n\n- [ ] Оставить больше места для текста\n- [ ] Сохранить свободное расположение панелей\n\nБиблиотеку можно скрыть, когда хочется сосредоточиться."),
+    ("Python", "Заметки по изучению, ссылки и идеи."), ("Обзор редизайна", "Что улучшилось, что ещё доработать."),
+    ("План на выходные", "Поездка, дела, покупки.")]
+  let first = fixture.appendingPathComponent("Идеи.md")
+  let sketchNote = fixture.appendingPathComponent("План на выходные.md")
+  if !empty {
+    for (name, body) in bodies { try body.write(to: fixture.appendingPathComponent(name + ".md"), atomically: true, encoding: .utf8) }
+    let existingTarget = fixture.appendingPathComponent("Обзор редизайна.md")
+    let existingID = try NoteLinkIdentity.ensure(for: existingTarget, root: fixture)
+    let existingSource = fixture.appendingPathComponent("Python.md")
+    try (bodies[1].1 + "\n[Обзор редизайна](" + NoteLinkIdentity.url(for: existingID).absoluteString + ")").write(to: existingSource, atomically: true, encoding: .utf8)
+    let store = FreeCanvasStore(root: fixture)
+    let id = try store.ensureID(for: sketchNote)
+    let sketch = qaSketchDocument()
+    try store.save(sketch, id: id)
+    let roundTrip = try store.load(id)
+    precondition(roundTrip == sketch, "Actual sketch JSON round trips before Home preview")
+    let day = DateBoardCard.day(Date())
+    _ = try DateDayPlanStore(defaults: defaults).save([
+      DayPlanTask(day: day, text: "Проверить список", time: "09:00"),
+      DayPlanTask(day: day, text: "Позвонить в сервис", time: "14:00")], library: fixture)
+  }
+  if !empty, let destination = ProcessInfo.processInfo.environment["SIMPLENOTES_QA_DEMO_FIXTURE"] {
+    let clean = URL(fileURLWithPath: destination, isDirectory: true)
+    precondition(clean.lastPathComponent == "demo-fixture" && clean.deletingLastPathComponent().lastPathComponent.hasPrefix("simplenotes-v4-final."))
+    if !manager.fileExists(atPath: clean.path) { try manager.copyItem(at: fixture, to: clean) }
+  }
+  defaults.set(fixture.path, forKey: "notesDirectory")
+  defaults.set(true, forKey: "startupShowHome")
+  defaults.set(false, forKey: "notificationsEnabled")
+  defaults.set("dark", forKey: "appearance")
+  let app = NotesApp(); app.pendingRegularWindow = true
+  app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+  var assertions = 0
+  func checkHome(_ condition: @autoclosure () -> Bool, _ message: String, line: UInt = #line) {
+    guard condition() else { print("FAIL V4 Home \(line): \(message)"); exit(1) }; assertions += 1
+  }
+  func waitHome(_ duration: Double = 0.25) { RunLoop.current.run(until: Date().addingTimeInterval(duration)) }
+  func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+  func homeControl(_ identifier: String) -> NSView? {
+    let content = app.window.contentView.map(descendants) ?? []
+    let titlebar = app.window.titlebarAccessoryViewControllers.flatMap { descendants($0.view) }
+    return (content + titlebar).first { ($0.identifier?.rawValue == identifier || $0.accessibilityIdentifier() == identifier) && !$0.isHiddenOrHasHiddenAncestor && $0.window === app.window }
+  }
+  func pressHome(_ identifier: String) {
+    guard let button = homeControl(identifier) as? NSButton else { fatalError("No visible button " + identifier) }
+    checkHome(button.isEnabled && !(button.accessibilityLabel() ?? button.title).isEmpty, "Accessible route " + identifier)
+    button.performClick(nil); waitHome()
+  }
+  func snapHome(_ name: String) throws {
+    guard let path = ProcessInfo.processInfo.environment["WORKSPACE_SNAPSHOTS"], let view = app.window.contentView else { return }
+    view.layoutSubtreeIfNeeded(); view.displayIfNeeded()
+    let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+    view.cacheDisplay(in: view.bounds, to: rep)
+    try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path).appendingPathComponent(name))
+  }
+  waitHome(0.7)
+  let workspace = app.floatingWorkspace!, editor = app.editor
+  checkHome(homeControl("nativeHomeView") != nil, "Startup setting shows Home")
+  let routeIDs = ["nativeHomeNotes", "nativeHomeSketches", "nativeHomePlan", "nativeHomeConnections"]
+  for id in routeIDs { checkHome(homeControl(id) != nil, "One visible navigation card: " + id) }
+  let graphDeadline = Date().addingTimeInterval(4)
+  while (homeControl("nativeHomeConnections") as? NSButton)?.isEnabled != true && Date() < graphDeadline { waitHome(0.05) }
+  let connections = homeControl("nativeHomeConnections") as? NSButton
+  let relationText = connections?.accessibilityValue() as? String ?? ""
+  checkHome(connections?.isEnabled == true && (empty ? relationText.contains("Связей пока нет") : (relationText.contains("Python") && relationText.contains("Обзор редизайна"))),
+    "Home previews actual relations, or honest empty available graph")
+  if !empty {
+    let deadline = Date().addingTimeInterval(4)
+    while (homeControl("nativeHomeSketches")?.accessibilityValue() as? String)?.contains("План на выходные") != true && Date() < deadline { waitHome(0.05) }
+    let notesPreview = homeControl("nativeHomeNotes")?.accessibilityValue() as? String ?? ""
+    let sketchPreview = homeControl("nativeHomeSketches")?.accessibilityValue() as? String ?? ""
+    let planPreview = homeControl("nativeHomePlan")?.accessibilityValue() as? String ?? ""
+    checkHome(bodies.contains { notesPreview.contains($0.0) }, "Recent preview contains actual indexed note")
+    checkHome(sketchPreview.contains("План на выходные"), "Thumbnail preview names actual source note")
+    checkHome(planPreview.contains("Проверить список") && planPreview.contains("Позвонить в сервис") &&
+      planPreview.contains("Сегодня") && planPreview.contains("09:00") && planPreview.contains("14:00"),
+      "Plan preview has real tasks, localized day and actual times")
+  }
+  for theme in ["dark", "light", "system"] {
+    defaults.set(theme, forKey: "appearance"); app.applyTheme()
+    for size in [NSSize(width: 1440, height: 900), NSSize(width: 1200, height: 800), NSSize(width: 900, height: 650)] {
+      app.window.setContentSize(size); waitHome()
+      checkHome(homeControl("nativeHomeView") != nil && homeControl("nativeHomeCapture") != nil, "Home stays operable on resize")
+      try snapHome("v4-home\(empty ? "-empty" : "")-\(theme)-\(Int(size.width)).png")
+    }
+  }
+  if empty {
+    checkHome(app.allNotes.isEmpty && app.currentURL == nil, "No fake content in empty library")
+    checkHome(homeControl("nativeHomeContinue") == nil, "Empty Home has no false recent item")
+    pressHome("nativeHomeConnections")
+    checkHome(homeControl("nativeHomeConnectionMap") != nil && app.homeView?.connectionIncomingURLs.isEmpty == true &&
+      app.homeView?.connectionOutgoingURLs.isEmpty == true && (homeControl("nativeHomeInsertLink") as? NSButton)?.isEnabled == false,
+      "No source and no fake graph in empty Connections section")
+    app.showHome(); waitHome()
+  } else {
+    pressHome("nativeHomeNotes")
+    checkHome(homeControl("nativeHomeView") == nil && !workspace.main.isHidden, "Notes card opens real editor")
+    app.openNote(first); waitHome()
+    checkHome(app.currentURL == first && editor.string == bodies[0].1, "Notes card opens existing file unchanged")
+    app.window.makeFirstResponder(editor)
+    editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+    editor.insertText("\nПроверка возврата на главную.", replacementRange: editor.selectedRange())
+    let originalSelection = editor.selectedRange(), originalSource = editor.string
+    let hadUndo = editor.undoManager?.canUndo == true
+    checkHome(hadUndo && app.dirty, "Actual typed edit creates undo and dirty state")
+    let originalIdentity = ObjectIdentifier(editor)
+    let layout = defaults.data(forKey: "dockedWorkspaceLayoutV2")
+    pressHome("workspaceHome")
+    checkHome(homeControl("nativeHomeContinue") != nil, "Real last document continuation available")
+    pressHome("nativeHomeContinue")
+    checkHome(ObjectIdentifier(app.editor) == originalIdentity && app.currentURL == first && editor.string == originalSource &&
+      editor.selectedRange() == originalSelection && editor.undoManager?.canUndo == hadUndo && defaults.data(forKey: "dockedWorkspaceLayoutV2") == layout,
+      "Home and continue preserve dirty source, editor, selection, undo, layout and document identity")
+    editor.undoManager?.undo(); app.saveNote()
+    let savedDeadline = Date().addingTimeInterval(4)
+    while app.saveInProgress && Date() < savedDeadline { waitHome(0.05) }
+    checkHome(editor.string == bodies[0].1 && !app.dirty, "Undo after Home round trip restores exact text")
+    for i in 0..<6 { app.showHome(); app.window.setContentSize(NSSize(width: i.isMultiple(of: 2) ? 900 : 1200, height: 800)); app.showWorkArea() }
+    checkHome(!app.isHomeVisible && app.currentURL == first && editor.string == bodies[0].1, "Rapid alternating Home/Work transitions and resizing settle on last action")
+    pressHome("noteReadingToggle")
+    checkHome(app.mode.selectedSegment == 1 && app.currentURL == first, "Visible Reading button opens same document renderer")
+    try snapHome("v4-reading.png")
+    pressHome("noteReadingToggle")
+    checkHome(app.mode.selectedSegment == 0 && editor.string == bodies[0].1, "Visible Edit button returns same source")
+    app.toggleReadingFocus(); waitHome()
+    checkHome(app.readingFocus.isActive && homeControl("readingFocusToggle") != nil, "Focus mode preserves explicit readable return control")
+    try snapHome("v4-reading-focus.png")
+    pressHome("readingFocusToggle")
+    checkHome(!app.readingFocus.isActive && app.mode.selectedSegment == 0 && app.currentURL == first, "Visible focus Edit leaves focus and keeps note")
+    pressHome("workspaceHome"); pressHome("nativeHomeSketches")
+    checkHome(homeControl("nativeHomeSketchList") != nil, "Sketches routes to real sketch section")
+    pressHome("nativeHomeSketchOpen")
+    checkHome(homeControl("nativeHomeView") == nil && workspace.canvasBoard != nil && app.currentURL == sketchNote,
+      "Sketch row opens the actual same note's native sketch, not a new independent store")
+    try snapHome("v4-sketch.png")
+    pressHome("noteReadingToggle")
+    checkHome(workspace.canvasBoard == nil && app.mode.selectedSegment == 1 && app.currentURL == sketchNote && editor.string == bodies[3].1,
+      "Reading while a sketch is open renders the same note text")
+    pressHome("noteReadingToggle")
+    checkHome(app.mode.selectedSegment == 0 && app.currentURL == sketchNote && editor.string == bodies[3].1,
+      "Read to edit keeps original note")
+    let beforeID = try FreeCanvasStore.id(for: first)
+    checkHome(beforeID == nil, "Preview and section navigation do not allocate a blank sketch")
+    app.showHome(); waitHome(); pressHome("nativeHomePlan")
+    checkHome(homeControl("nativeHomeView") == nil, "Plan route exits Home")
+    app.showHome(); waitHome()
+    // Real Quick Note entry bypasses Home, then returns same editor rather than duplicate.
+    app.openQuickNote(); waitHome()
+    checkHome(app.quickMode && homeControl("nativeHomeView") == nil && app.window.firstResponder === editor, "Direct quick note bypasses Home")
+    editor.insertText("Вымышленная быстрая заметка", replacementRange: editor.selectedRange()); waitHome()
+    pressHome("quickNoteReadingToggle")
+    checkHome(app.quickMode && app.mode.selectedSegment == 1 && editor.string == "Вымышленная быстрая заметка",
+      "Mini Reading renders same draft without expanding")
+    try snapHome("v4-quick-reading.png")
+    pressHome("quickNoteReadingToggle")
+    checkHome(app.quickMode && app.mode.selectedSegment == 0 && editor.string == "Вымышленная быстрая заметка", "Mini Edit retains draft")
+    try snapHome("v4-quick-edit.png")
+    pressHome("quickNoteExpand")
+    checkHome(!app.quickMode && editor.string == "Вымышленная быстрая заметка" && homeControl("nativeHomeView") == nil,
+      "Quick note expands same draft without Home")
+    let quickDeadline = Date().addingTimeInterval(4)
+    while app.saveInProgress && Date() < quickDeadline { waitHome(0.05) }
+    checkHome(!app.saveInProgress, "Quick save finishes")
+    app.showHome(); waitHome()
+    // Direct scoped Favorite deep link must bypass Home, select the exact file.
+    let star = NSMenuItem(); star.representedObject = ["path": app.relativePath(first)]
+    app.contextFavorite(star)
+    var link = URLComponents(); link.scheme = "simplenotes"; link.host = "favorite"
+    link.queryItems = [URLQueryItem(name: "id", value: app.relativePath(first)),
+      URLQueryItem(name: "library", value: WidgetBoardBridge.libraryKey(fixture))]
+    app.openCalendarNoteURL(link.url!); waitHome()
+    checkHome(homeControl("nativeHomeView") == nil && app.currentURL == first, "Scoped direct deep link bypasses Home")
+    // Real native link insertion, with a unique untouched target and an
+    // existing canvas xattr. Cancellation must not allocate its ID.
+    let targetBefore = try Data(contentsOf: sketchNote)
+    let sketchIdentityBefore = try FreeCanvasStore.id(for: sketchNote)
+    func awaitGraph(_ description: String, _ condition: () -> Bool) {
+      let deadline = Date().addingTimeInterval(5)
+      while !condition() && Date() < deadline { waitHome(0.05) }
+      checkHome(condition(), description)
+    }
+    awaitGraph("Graph ready before picker") { app.noteLinkGraph?.nodes.contains(sketchNote) == true }
+    func openPicker() {
+      let command = NSApp.mainMenu?.item(withTitle: "Вставка")?.submenu?.items.first { $0.action == #selector(NotesApp.showNoteLinkPickerFromMenu) }
+      checkHome(command != nil, "Link insertion visible in actual Insert menu")
+      checkHome(NSApp.sendAction(command!.action!, to: command!.target, from: command!), "Actual Insert link action")
+      waitHome()
+      checkHome(app.window.attachedSheet != nil, "Native searchable link picker sheet presented")
+    }
+    func pickerControl(_ id: String) -> NSView? {
+      app.window.attachedSheet?.contentView.map(descendants)?.first { $0.identifier?.rawValue == id }
+    }
+    func capturePicker(_ name: String) throws {
+      guard let output = ProcessInfo.processInfo.environment["WORKSPACE_SNAPSHOTS"],
+        let panel = app.window.attachedSheet, let body = panel.contentView else { return }
+      body.layoutSubtreeIfNeeded(); body.displayIfNeeded(); let rep = body.bitmapImageRepForCachingDisplay(in: body.bounds)!
+      body.cacheDisplay(in: body.bounds, to: rep)
+      let image = rep.cgImage!
+      let surface = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+        bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+      panel.effectiveAppearance.performAsCurrentDrawingAppearance { surface.setFillColor((panel.backgroundColor ?? .windowBackgroundColor).cgColor) }
+      let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+      surface.fill(rect); surface.draw(image, in: rect)
+      let rendered = NSBitmapImageRep(cgImage: surface.makeImage()!)
+      try rendered.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: output).appendingPathComponent(name))
+    }
+    defaults.set("dark", forKey: "appearance"); app.applyTheme(); waitHome()
+    openPicker()
+    let cancel = pickerControl("noteLinkPicker.cancel") as! NSButton
+    let confirm = pickerControl("noteLinkPicker.insert") as! NSButton
+    checkHome(cancel.title == "Отмена" && confirm.title == "Вставить ссылку" && !cancel.isHidden && !confirm.isHidden,
+      "Picker has real visible signed footer controls")
+    try capturePicker("v4-links-picker-dark.png")
+    cancel.performClick(nil); waitHome()
+    checkHome(app.window.attachedSheet == nil && (try? Data(contentsOf: sketchNote)) == targetBefore && !app.dirty,
+      "Cancelling picker has zero source/target writes")
+    let previousBody = editor.string
+    editor.setSelectedRange(NSRange(location: (previousBody as NSString).length, length: 0))
+    defaults.set("light", forKey: "appearance"); app.applyTheme(); waitHome()
+    openPicker()
+    let field = pickerControl("noteLinkPicker.search") as! NSSearchField
+    field.stringValue = "План на выходные"
+    checkHome(NSApp.sendAction(field.action!, to: field.target, from: field), "Native picker search action")
+    waitHome()
+    let table = pickerControl("noteLinkPicker.results") as! NSTableView
+    checkHome(table.numberOfRows == 1, "Picker finds exact target and excludes current")
+    try capturePicker("v4-links-picker-light.png")
+    try capturePicker("v4-links-real-picker.png")
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    let insert = pickerControl("noteLinkPicker.insert") as! NSButton
+    checkHome(insert.isEnabled, "Filtered target enables Insert")
+    insert.performClick(nil); waitHome()
+    defaults.set("dark", forKey: "appearance"); app.applyTheme(); waitHome()
+    let targetRaw = try String(contentsOf: sketchNote, encoding: .utf8)
+    let targetID = try NoteLinkIdentity.read(from: targetRaw)
+    checkHome(targetID != nil && (try? NoteLinkIdentity.strip(from: targetRaw)) == bodies[3].1 &&
+      (try? FreeCanvasStore.id(for: sketchNote)) == sketchIdentityBefore,
+      "Explicit selection writes portable target ID without changing body or canvas identity")
+    let destination = NoteLinkIdentity.url(for: targetID!)
+    checkHome(editor.string.contains(destination.absoluteString) && app.dirty && editor.undoManager?.canUndo == true,
+      "Picker inserted a real undoable Markdown link")
+    let insertedBody = editor.string
+    editor.undoManager?.undo()
+    checkHome(editor.string == previousBody, "Link insertion undo preserves source exactly")
+    editor.undoManager?.redo()
+    checkHome(editor.string == insertedBody, "Link insertion redo preserves destination")
+    app.saveNote(); awaitGraph("Saved real source and backlinks indexed") {
+      !app.saveInProgress && app.noteLinkGraph?.outgoing(from: first).contains(sketchNote) == true &&
+      app.noteLinkGraph?.incoming(to: sketchNote).contains(first) == true
+    }
+    pressHome("noteReadingToggle")
+    func domLinkState() -> [String]? {
+      guard app.previewReady, let preview = app.preview else { return nil }
+      var response: [String]?, done = false
+      preview.evaluateJavaScript("(()=>{const a=document.querySelector('a[href^=\"simplenotes://note-id?\"]');return a?[a.textContent,a.dataset.noteLinkState||'resolved']:[]})()") { result, _ in
+        response = result as? [String]; done = true
+      }
+      let deadline = Date().addingTimeInterval(1)
+      while !done && Date() < deadline { waitHome(0.03) }
+      return response
+    }
+    awaitGraph("Real rendered authored link is resolved") { domLinkState() == ["План на выходные", "resolved"] }
+    let renderedGeneration = app.previewRenderGeneration
+    try snapHome("v4-links-source-resolved.png")
+    let renamed = fixture.appendingPathComponent("Новый план выходных.md")
+    try app.moveEntry(sketchNote, to: renamed, newTitle: "Новый план выходных")
+    let folder = fixture.appendingPathComponent("Вложенная папка")
+    try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+    let moved = folder.appendingPathComponent(renamed.lastPathComponent)
+    try app.moveEntry(renamed, to: moved)
+    awaitGraph("Rename and move preserve resolved edge/backlink") {
+      app.noteLinkGraph?.resolve(id: targetID!) == moved && app.noteLinkGraph?.incoming(to: moved).contains(first) == true
+    }
+    // App duplicate gets no old portable identity; external same-name file
+    // must not steal an existing UUID. Ambiguous pasted IDs stay unresolved.
+    let duplicate = try app.duplicateEntry(moved)
+    let duplicateBody = try String(contentsOf: duplicate, encoding: .utf8)
+    checkHome((try? NoteLinkIdentity.read(from: duplicateBody)) == nil && duplicateBody == bodies[3].1,
+      "App duplicate strips copied identity without altering body")
+    try "Другая запись с прежним именем".write(to: sketchNote, atomically: true, encoding: .utf8)
+    app.refreshTree()
+    awaitGraph("Same-name replacement cannot hijack UUID edge") {
+      app.noteLinkGraph?.nodes.contains(sketchNote) == true && app.noteLinkGraph?.resolve(id: targetID!) == moved
+    }
+    let movedRaw = try String(contentsOf: moved, encoding: .utf8)
+    let conflicting = fixture.appendingPathComponent("Внешняя неоднозначная копия.md")
+    try movedRaw.write(to: conflicting, atomically: true, encoding: .utf8); app.refreshTree()
+    awaitGraph("External duplicate marker becomes ambiguous, never redirects") {
+      app.noteLinkGraph?.ambiguousIDs.contains(targetID!) == true && app.noteLinkGraph?.resolve(id: targetID!) == nil &&
+      app.noteLinkGraph?.unresolved(from: first).contains(targetID!) == true
+    }
+    app.refreshLinkAvailability()
+    awaitGraph("Actual DOM marks ambiguous target without changing authored text or rerendering") {
+      domLinkState() == ["План на выходные", "ambiguous"] && app.previewRenderGeneration == renderedGeneration
+    }
+    try snapHome("v4-links-ambiguous.png")
+    app.showHome(); waitHome(); pressHome("nativeHomeConnections")
+    try snapHome("v4-connections-ambiguous-warning.png")
+    let conflictWarning = homeControl("nativeHomeUnavailableConnection")
+    let conflictDetails = app.homeView?.connectionUnavailableLinks
+    checkHome(conflictDetails?.contains { $0.id == targetID! && $0.label == "План на выходные" && $0.ambiguous } == true &&
+      conflictWarning != nil && !(conflictWarning is NSControl) && conflictWarning?.accessibilityLabel()?.contains("Конфликт идентификаторов") == true &&
+      app.homeView?.connectionRenderedWarningEdgeCount == 1 && app.homeView?.connectionRenderedEdgeCount == 1 &&
+      (app.homeView?.connectionMaximumRenderedEdgeRise ?? 999) <= 8,
+      "Ambiguous relation renders one honest non-actionable warning row and dashed directed edge, preserving authored label")
+    app.showWorkArea(); waitHome()
+    try manager.removeItem(at: conflicting); app.refreshTree()
+    awaitGraph("Removing ambiguity repairs same edge") { app.noteLinkGraph?.resolve(id: targetID!) == moved }
+    let externalBody = "Внешнее атомарное изменение"
+    try NoteLinkIdentity.attach(targetID!, to: externalBody).write(to: moved, atomically: true, encoding: .utf8)
+    app.refreshTree()
+    awaitGraph("External atomic replacement retaining marker remains linked") { app.noteLinkGraph?.resolve(id: targetID!) == moved }
+    try externalBody.write(to: moved, atomically: true, encoding: .utf8); app.refreshTree()
+    awaitGraph("External removal of marker makes original link invalid, not relinked by path") {
+      app.noteLinkGraph?.unresolved(from: first).contains(targetID!) == true && app.noteLinkGraph?.resolve(id: targetID!) == nil
+    }
+    app.refreshLinkAvailability()
+    awaitGraph("Actual DOM marks missing link without rewriting label") { domLinkState() == ["План на выходные", "missing"] }
+    app.showHome(); waitHome(); pressHome("nativeHomeConnections")
+    try snapHome("v4-connections-missing-warning.png")
+    let missingWarning = homeControl("nativeHomeUnavailableConnection")
+    checkHome(app.homeView?.connectionUnavailableLinks.contains { $0.id == targetID! && !$0.ambiguous } == true &&
+      missingWarning != nil && !(missingWarning is NSControl) && missingWarning?.accessibilityLabel()?.contains("Заметка не найдена") == true &&
+      app.homeView?.connectionRenderedWarningEdgeCount == 1, "Missing target is a static warning, distinct from conflict")
+    app.showWorkArea(); waitHome()
+    try movedRaw.write(to: moved, atomically: true, encoding: .utf8); app.refreshTree()
+    awaitGraph("Restored portable marker resolves again") { app.noteLinkGraph?.resolve(id: targetID!) == moved }
+    app.refreshLinkAvailability()
+    awaitGraph("Actual DOM restored same authored link without rerender") {
+      domLinkState() == ["План на выходные", "resolved"] && app.previewRenderGeneration == renderedGeneration
+    }
+    try snapHome("v4-links-source-after-target-move.png")
+    defaults.synchronize()
+    let restart = Process()
+    restart.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+    restart.arguments = ["--v4-link-restart"]
+    var restartEnv = ProcessInfo.processInfo.environment
+    restartEnv["SIMPLENOTES_QA_LINK_FIXTURE"] = fixture.path
+    restartEnv["SIMPLENOTES_QA_LINK_MOVED"] = moved.path
+    restartEnv["SIMPLENOTES_QA_LINK_ID"] = targetID!.uuidString
+    restart.environment = restartEnv
+    try restart.run(); restart.waitUntilExit()
+    checkHome(restart.terminationStatus == 0, "Fresh native child process resolves moved target and backlink from cold deep link")
+    app.showHome(); waitHome(); app.openCalendarNoteURL(destination); waitHome()
+    checkHome(!app.isHomeVisible && app.currentURL == moved && editor.string == bodies[3].1 && !editor.string.contains("simplenotes:id="),
+      "Real UUID deep link follows moved note, metadata remains hidden from editor")
+    try snapHome("v4-links-target-after-follow.png")
+    app.showHome(); waitHome(); pressHome("nativeHomeConnections")
+    checkHome(app.homeView?.isShowingConnections == true && app.homeView?.connectionIncomingURLs.contains(first) == true &&
+      app.homeView?.connectionSourceURL == moved, "Actual backlinks view derives incoming edge for moved note")
+    try snapHome("v4-connections-backlink.png")
+    checkHome(app.homeView?.connectionRenderedEdgeCount == 1 && app.homeView?.connectionRenderedWarningEdgeCount == 0 &&
+      (app.homeView?.connectionMaximumRenderedEdgeRise ?? 999) <= 8 &&
+      (homeControl("nativeHomeIncomingNode") as? NSButton)?.isEnabled == true,
+      "Resolved actual incoming edge is drawn and its real node can be opened")
+    pressHome("nativeHomeIncomingNode")
+    checkHome(!app.isHomeVisible && app.currentURL == first, "Actual map node opens the linked source note")
+    app.showHome(); waitHome(); app.showWorkArea(); app.openNote(first); waitHome()
+    checkHome(editor.string == insertedBody, "Renaming/moving target does not rewrite authored link label or source body")
+
+  }
+  app.showHome(); waitHome()
+  guard let capture = homeControl("nativeHomeCapture") as? NSTextField else { fatalError("Missing native capture text field") }
+  capture.stringValue = "Вымышленная мысль из главной"
+  pressHome("nativeHomeCaptureButton")
+  checkHome(homeControl("nativeHomeView") == nil && app.editor.string.contains("Вымышленная мысль из главной"), "Capture opens real editable draft")
+  if !empty {
+    let target = fixture.appendingPathComponent("Вложенная папка/Новый план выходных.md")
+    let id = try NoteLinkIdentity.read(from: String(contentsOf: target, encoding: .utf8))!
+    let length = (app.editor.string as NSString).length
+    checkHome(app.currentURL == nil && app.insertNoteLink(to: target, at: NSRange(location: length, length: 0)) &&
+      app.editor.string.contains(NoteLinkIdentity.url(for: id).absoluteString), "Unsaved capture draft inserts existing stable target without a duplicate source file")
+  }
+  app.saveNote(); let deadline = Date().addingTimeInterval(4)
+  while app.saveInProgress && Date() < deadline { waitHome(0.05) }
+  checkHome(!app.saveInProgress && !app.dirty && app.currentURL != nil, "Capture truthfully saves")
+  let saved = try String(contentsOf: app.currentURL!, encoding: .utf8)
+  checkHome(saved.contains("Вымышленная мысль из главной"), "Captured text actually reached disk")
+  try snapHome("v4-home-capture-editor.png")
+  app.window.orderOut(nil)
+  print("PASS V4 Home: \(assertions) native checks, synthetic data and route preservation")
+  defaults.removePersistentDomain(forName: domain); try? manager.removeItem(at: fixture)
+  exit(0)
+}
+if CommandLine.arguments.contains("--v3-recording") || CommandLine.arguments.contains("--v4-recording") {
+  let isV4Recording = CommandLine.arguments.contains("--v4-recording")
   // Capture real AppKit content views of this synthetic application only.
   // No desktop/other-window capture, system pointer events, or screen recording permission.
   guard let framePath = ProcessInfo.processInfo.environment["SIMPLENOTES_QA_VIDEO_FRAMES"] else { fatalError("Missing frame output") }
   let frameDirectory = URL(fileURLWithPath: framePath, isDirectory: true)
   try manager.createDirectory(at: frameDirectory, withIntermediateDirectories: true)
-  let demo = manager.temporaryDirectory.appendingPathComponent("V3Video-" + UUID().uuidString)
+  let demo = manager.temporaryDirectory.appendingPathComponent("QARecording-" + UUID().uuidString)
   try manager.createDirectory(at: demo, withIntermediateDirectories: true)
   defaults.removePersistentDomain(forName: domain)
   defer { defaults.removePersistentDomain(forName: domain); try? manager.removeItem(at: demo) }
@@ -20,17 +497,31 @@ if CommandLine.arguments.contains("--v3-recording") {
     ("План на выходные", "Поездка, дела, покупки.")]
   for (name, body) in bodies { try body.write(to: demo.appendingPathComponent(name + ".md"), atomically: true, encoding: .utf8) }
   defaults.set(demo.path, forKey: "notesDirectory"); defaults.set("dark", forKey: "appearance")
+  defaults.set(isV4Recording, forKey: "startupShowHome")
   defaults.set(false, forKey: "notificationsEnabled")
+  if isV4Recording {
+    let related = demo.appendingPathComponent("Обзор редизайна.md")
+    let identity = try NoteLinkIdentity.ensure(for: related, root: demo)
+    try (bodies[1].1 + "\n[Обзор редизайна](" + NoteLinkIdentity.url(for: identity).absoluteString + ")")
+      .write(to: demo.appendingPathComponent("Python.md"), atomically: true, encoding: .utf8)
+    let store = FreeCanvasStore(root: demo)
+    let sketch = demo.appendingPathComponent("Идеи.md")
+    let id = try store.ensureID(for: sketch)
+    let drawing = qaSketchDocument()
+    try store.save(drawing, id: id)
+    let roundTrip = try store.load(id)
+    precondition(roundTrip == drawing)
+  }
+  let day = DateBoardCard.day(Date())
+  _ = try DateDayPlanStore(defaults: defaults).save([
+    DayPlanTask(day: day, text: "Проверить мини-заметку"), DayPlanTask(day: day, text: "Обновить руководство")], library: demo)
   let recording = NotesApp(); recording.pendingRegularWindow = true
   recording.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
   RunLoop.current.run(until: Date().addingTimeInterval(0.35))
   let model = recording.floatingWorkspace!, editor = recording.editor
   model.setPanelTransitionAccessibilityOverride(reduceMotion: false, reduceTransparency: false)
   recording.window.setContentSize(NSSize(width: 1200, height: 800))
-  recording.openNote(demo.appendingPathComponent("Идеи.md"))
-  let day = DateBoardCard.day(Date())
-  _ = try DateDayPlanStore(defaults: defaults).save([
-    DayPlanTask(day: day, text: "Проверить мини-заметку"), DayPlanTask(day: day, text: "Обновить руководство")], library: demo)
+  if !isV4Recording { recording.openNote(demo.appendingPathComponent("Идеи.md")) }
   var frameIndex = 0
   let width = 1280, height = 850, fps = 12.0
   func captureWindow(_ window: NSWindow) throws {
@@ -81,6 +572,62 @@ if CommandLine.arguments.contains("--v3-recording") {
       .filter { $0.accessibilityLabel() == label && String(describing: type(of: $0)) == "DropdownRow" }
     precondition(choices.count == 1); choices[0].performClick(nil)
   }
+  if isV4Recording {
+    func visibleButton(_ id: String) -> NSButton {
+      let all = videoButtons(recording.window.contentView!) + recording.window.titlebarAccessoryViewControllers.flatMap { videoButtons($0.view) }
+      let candidates = all.filter { ($0.identifier?.rawValue == id || $0.accessibilityIdentifier() == id) && !$0.isHiddenOrHasHiddenAncestor && $0.window === recording.window }
+      guard let button = candidates.first else { fatalError("No real visible recording button: " + id) }
+      return button
+    }
+    func waitVideo() { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+    func dropdownWindow() -> NSWindow? {
+      NSApp.windows.first { window in window.isVisible && window !== recording.window &&
+        window.contentView.map(videoButtons)?.contains { String(describing: type(of: $0)) == "DropdownRow" } == true }
+    }
+    precondition(recording.isHomeVisible)
+    try record(1.3)
+    visibleButton("nativeHomeNotes").performClick(nil); waitVideo()
+    recording.openNote(demo.appendingPathComponent("Идеи.md")); try record(1)
+    visibleButton("noteReadingToggle").performClick(nil); try record(1.2)
+    precondition(recording.mode.selectedSegment == 1)
+    visibleButton("noteReadingToggle").performClick(nil); try record(0.8)
+    let modes = model.main.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSSegmentedControl }
+    _ = modes // use actual Insert menu rather than manipulate hidden segmented control
+    let add = NSApp.mainMenu?.item(withTitle: "Вставка")?.submenu?.items.first { $0.action == #selector(NotesApp.showNoteBoardFromMenu) }
+    precondition(add != nil && NSApp.sendAction(add!.action!, to: add!.target, from: add!))
+    try record(1.2); precondition(model.canvasBoard != nil)
+    visibleButton("workspaceHome").performClick(nil); try record(1)
+    precondition(recording.isHomeVisible)
+    visibleButton("nativeHomeNotes").performClick(nil); waitVideo()
+    if model.canvasBoard != nil {
+      visibleButton("canvasReturnToNote").performClick(nil); waitVideo()
+    }
+    visibleButton("libraryScopePicker").performClick(nil); waitVideo()
+    if let dropdown = dropdownWindow() { try record(1.1, window: dropdown) }
+    else { fatalError("No actual dropdown window") }
+    videoMenuChoice("Показать дерево папок"); try record(1.1)
+    precondition(model.isVisible("folders"))
+    model.setVisible("folders", false); waitVideo()
+    recording.window.setContentSize(NSSize(width: 1440, height: 850)); waitVideo()
+    videoViewCommand("today"); try record(1)
+    visibleButton("auxiliaryPanelMenu").performClick(nil); waitVideo()
+    videoMenuChoice("Отделить в окно")
+    let external = recording.dateBoardController!.sharedDayPlanController().window!
+    waitVideo(); precondition(external.isVisible); try record(1.1, window: external)
+    (external.titlebarAccessoryViewControllers.first { $0.view.identifier?.rawValue == "redockWorkspacePanel" }!.view as! NSButton).performClick(nil)
+    try record(1); precondition(!external.isVisible && model.dockedPanelIDs.contains("today"))
+    recording.openQuickNote(); try record(0.8)
+    editor.insertText("Позвонить в сервис ", replacementRange: editor.selectedRange()); try record(0.5)
+    editor.insertText("завтра.", replacementRange: editor.selectedRange()); try record(0.8)
+    visibleButton("quickNoteReadingToggle").performClick(nil); try record(0.8)
+    visibleButton("quickNoteReadingToggle").performClick(nil); try record(0.6)
+    visibleButton("quickNoteExpand").performClick(nil); try record(1.4)
+    precondition(!recording.quickMode && editor.string.contains("Позвонить в сервис"))
+    recording.window.orderOut(nil)
+    print("PASS V4 native content recording: \(frameIndex) frames at \(fps) fps, \(Double(frameIndex)/fps)s, no desktop capture")
+    defaults.removePersistentDomain(forName: domain); try? manager.removeItem(at: demo)
+    exit(0)
+  }
   try record(0.8)
   recording.openQuickNote()
   precondition(recording.window.firstResponder === editor)
@@ -100,7 +647,7 @@ if CommandLine.arguments.contains("--v3-recording") {
   model.setSidebarVisible(true); try record(0.7)
   recording.window.setContentSize(NSSize(width: 1440, height: 850)); try record(0.35)
   videoViewCommand("today"); try record(0.8)
-  videoViewCommand("info"); try record(0.7)
+  model.addDockTab("info"); try record(0.7)
   videoTab("today"); try record(0.7)
   let bottom = model.host.convert(NSPoint(x: model.host.bounds.midX, y: 10), to: nil)
   model.updateDockPreview(atWindowPoint: bottom); try record(0.5)
@@ -143,6 +690,7 @@ if CommandLine.arguments.contains("--v2-reference") || CommandLine.arguments.con
   }
   defaults.set(referenceFixture.path, forKey: "notesDirectory")
   defaults.set("dark", forKey: "appearance")
+  defaults.set(false, forKey: "startupShowHome")
   defaults.set(false, forKey: "notificationsEnabled")
   let reference = NotesApp(); reference.pendingRegularWindow = true
   reference.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -184,7 +732,7 @@ if CommandLine.arguments.contains("--v2-reference") || CommandLine.arguments.con
       DayPlanTask(day: today, text: "Проверить мини-заметку"),
       DayPlanTask(day: today, text: "Обновить руководство")], library: referenceFixture)
     reference.window.setContentSize(NSSize(width: 1440, height: 900)); waitUI()
-    workspace.setVisible("today", true); workspace.setVisible("info", true)
+    workspace.setVisible("today", true); workspace.addDockTab("info")
     workspace.setVisible("today", true); waitUI()
     precondition(Set(workspace.dockedPanelIDs) == Set(["today", "info"]) && !workspace.main.isHidden)
     try captureRef(workspace.host, "v2-reference-custom.png")
@@ -233,6 +781,7 @@ try "# Идея небольшого календаря\n\nВсе важные �
 let notes = NotesApp()
 notes.defaults.set(fixture.path, forKey: "notesDirectory")
 notes.defaults.set("dark", forKey: "appearance")
+notes.defaults.set(false, forKey: "startupShowHome")
 notes.pendingRegularWindow = true
 notes.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
 spin(0.3)
@@ -254,7 +803,7 @@ let settings = NotesSettingsController(app: notes); notes.settingsController = s
 let tabs = settings.workspaceTabs!.tabViewItems.compactMap { $0.identifier as? String }
 check(!tabs.contains("Боковое меню"), "Legacy sidebar settings removed")
 for tab in ["Общие", "Интеграции", "Экспорт PDF", "Горячие клавиши", "Панели"] { check(tabs.contains(tab), "Settings preserved: " + tab) }
-check(settings.theme.numberOfItems == 3 && settings.pdfExport.target != nil && settings.calendarIntegration.superview == nil && settings.widgetEnabled.target != nil, "Calendar is not exposed and widget settings remain wired")
+check(settings.theme.numberOfItems == 3 && settings.pdfExport.target != nil && settings.calendarIntegration.superview != nil && settings.calendarIntegration.target != nil && settings.widgetEnabled.target != nil, "Calendar setting and widget setting remain accessible and wired")
 check(settings.actionLabels.count == notes.noteActions.count, "All configurable shortcuts preserved")
 let before = ws.frames["sidebar"]!
 ws.move("sidebar", dx: 36, dy: 0); ws.finishGesture()
@@ -567,8 +1116,8 @@ func control(_ id: String, in view: NSView) -> NSView? {
 }
 check(control("librarySearchField", in: ws.sidebar) != nil &&
       control("libraryNewNote", in: ws.sidebar) != nil && control("libraryScopePicker", in: ws.sidebar) != nil &&
-      control("libraryFoldersMenu", in: ws.sidebar) != nil && control("libraryListActions", in: ws.sidebar) != nil,
-      "Unified library has visible search/new/scope/folder/actions controls")
+      control("libraryFoldersMenu", in: ws.sidebar) == nil && control("libraryListActions", in: ws.sidebar) != nil,
+      "Unified library has one scope/folder menu, search, one plus and list actions")
 check(!ws.isVisible("today") && !ws.isVisible("info") && !ws.isVisible("board"),
       "Fresh default has no auxiliary planning, outline or board panels")
 func buttons(in view: NSView) -> [NSButton] {
@@ -586,7 +1135,9 @@ func clickLibraryControl(_ id: String) {
         "Accessible library command: " + id)
   button.performClick(nil)
 }
-clickLibraryControl("libraryScopePicker"); clickMenuChoice("Избранное")
+clickLibraryControl("libraryScopePicker"); spin()
+if let dropdown = openDropdownBodies().first { try snapshot(dropdown, "v4-library-scope-dropdown.png") }
+clickMenuChoice("Избранное")
 check(nav.scope == .favorites && (control("libraryScopePicker", in: ws.sidebar) as? NSButton)?.title == "Избранное",
       "Current scope is visible after choosing it in native menu")
 clickLibraryControl("libraryScopePicker"); clickMenuChoice("Все заметки")
@@ -596,9 +1147,12 @@ let refreshDeadline = Date().addingTimeInterval(4)
 while notes.manualRefreshStarted != nil && Date() < refreshDeadline { spin(0.05) }
 check(notes.manualRefreshStarted == nil && notes.refreshButton.title == "✓ Обновлено" &&
       notes.currentURL == note, "Compact refresh command performs indexed refresh and real completion feedback")
-clickLibraryControl("libraryFoldersMenu"); clickMenuChoice("Открыть дерево папок")
-check(ws.isVisible("folders"), "Folder hierarchy is discoverable without a second permanent navigation column")
-ws.setVisible("folders", false); spin()
+clickLibraryControl("libraryScopePicker"); clickMenuChoice("Выбрать папку…"); clickMenuChoice("Без папки")
+check(nav.scope == .folder("") && !ws.isVisible("folders"), "Choosing root scope does not open the separate tree panel")
+clickLibraryControl("libraryScopePicker"); clickMenuChoice("Все заметки")
+clickLibraryControl("libraryScopePicker"); clickMenuChoice("Показать дерево папок")
+check(ws.isVisible("folders") && nav.scope == .all, "Separate tree action opens panel without changing scope")
+clickLibraryControl("libraryScopePicker"); clickMenuChoice("Скрыть дерево папок")
 check(!ws.isVisible("folders") && nav.isHidden && notes.currentURL == note, "Closing folder tree keeps current note")
 for theme in ["dark", "light"] {
   // Re-theme a fully visible, already-instantiated row in place: rebuilding a
@@ -640,10 +1194,18 @@ for theme in ["dark", "light"] {
           "Only library and editor remain visible at \(Int(size.width)) points")
     check(frames[0].maxX <= frames[1].minX + 1 &&
           frames.allSatisfy { ws.host.bounds.insetBy(dx: -1, dy: -1).contains($0) },
-          "Visible columns do not overlap and fill the workspace")
+          "Visible rounded columns remain within the workspace")
+    let gutter = frames[1].minX - frames[0].maxX
+    let margins = [frames[0].minX - ws.host.bounds.minX, ws.host.bounds.maxX - frames[1].maxX,
+      frames[0].minY - ws.host.bounds.minY, ws.host.bounds.maxY - frames[0].maxY]
+    check((10...14).contains(gutter) && margins.allSatisfy { (10...14).contains($0) } &&
+          [ws.main, ws.sidebar].allSatisfy { (14...18).contains($0.layer?.cornerRadius ?? 0) },
+          "V4 gutter, external margins and rounded panel radii match reference")
+    check(abs(ws.libraryDividerFrame.minX - frames[0].maxX) < 1 && abs(ws.libraryDividerFrame.width - gutter) < 1,
+          "Accessible resize region occupies actual gutter")
     print("V2 \(theme) \(size.width): usable=\(ws.host.bounds.width), library=\(ws.sidebar.frame.width), editor=\(ws.main.frame.width)")
     if size.width == 1200 {
-      check((230...280).contains(ws.sidebar.frame.width) && ws.main.frame.width >= ws.host.bounds.width * 0.75,
+      check((230...280).contains(ws.sidebar.frame.width) && ws.main.frame.width >= (ws.host.bounds.width - 36) * 0.75,
             "At 1200pt library is compact and editor gets at least three quarters")
     }
     check(ws.main.frame.width > 500, "Editor remains readable")
@@ -667,7 +1229,7 @@ for theme in ["dark", "light"] {
   let selectedURL = notes.currentURL
   let selection = sourceEditor.selectedRange()
   ws.setSidebarVisible(false); spin()
-  check(ws.sidebar.isHidden && ws.main.frame.width >= ws.host.bounds.width - 1 && notes.currentURL == selectedURL &&
+  check(ws.sidebar.isHidden && ws.main.frame.width >= ws.host.bounds.width - 29 && notes.currentURL == selectedURL &&
         sourceEditor.selectedRange() == selection, "Hiding library expands the same note without moving selection")
   try snapshot(ws.host, "v2-\(theme)-hidden-library.png")
   ws.setSidebarVisible(true); spin()
@@ -742,15 +1304,51 @@ func toggleViewPanel(_ id: String) {
   check(NSApp.sendAction(item.action!, to: item.target, from: item), "View menu routes panel " + id)
   spin()
 }
+func checkAuxHeader(_ expectedTitles: [String]) {
+  guard let shell = control("auxiliaryPanelSurface", in: ws.host), let header = control("auxiliaryPanelHeader", in: shell),
+        let body = control("auxiliaryPanelBody", in: shell), let menu = control("auxiliaryPanelMenu", in: header),
+        let close = control("auxiliaryPanelClose", in: header) else { fatalError("Missing common V4 auxiliary header elements") }
+  check(ws.isAuxiliaryHeaderVisible && !header.isHiddenOrHasHiddenAncestor && (34...40).contains(header.bounds.height) &&
+        (14...18).contains(shell.layer?.cornerRadius ?? 0), "One bounded rounded auxiliary surface/header")
+  let headerRect = header.convert(header.bounds, to: shell), bodyRect = body.convert(body.bounds, to: shell)
+  check(shell.bounds.insetBy(dx: -1, dy: -1).contains(headerRect) &&
+        shell.bounds.insetBy(dx: -1, dy: -1).contains(bodyRect) && abs(headerRect.minY - bodyRect.maxY) < 1,
+        "Header owns row above body without protruding/overlapping strip")
+  for item in [menu, close] {
+    check(header.bounds.insetBy(dx: -1, dy: -1).contains(item.convert(item.bounds, to: header)) && item.frame.height >= 28 && item.frame.width >= 28,
+          "Shared menu and close controls are aligned and have usable hit areas")
+  }
+  let title = control("auxiliaryPanelTitle", in: header) as? NSTextField
+  if expectedTitles.count == 1 {
+    check(title?.stringValue == expectedTitles[0] && title?.isHiddenOrHasHiddenAncestor == false,
+          "Single panel has its own real title, not a gratuitous tab")
+  } else {
+    check(title == nil || title?.isHiddenOrHasHiddenAncestor == true, "Real group has tabs, not a second title")
+    let tabs = buttons(in: header).compactMap { $0.accessibilityLabel() }
+    check(expectedTitles.allSatisfy(tabs.contains), "Explicit group tab names are discoverable")
+  }
+}
 notes.window.setContentSize(NSSize(width: 1440, height: 900)); spin()
 toggleViewPanel("today")
+checkAuxHeader(["План на день"])
 check(ws.standardPlanning?.isActive == true && ws.standardPlanning?.section == .today && !ws.main.isHidden &&
       ws.activeDockedPanelID == "today", "Plan is an auxiliary docked panel; editor remains visible")
 let todayController = notes.dateBoardController?.sharedDayPlanController()
 try snapshot(ws.host, "v2-today.png")
 toggleViewPanel("info")
+check(ws.dockedPanelIDs == ["today"] && ws.detachedDockedPanelIDs.contains("info") && !ws.main.isHidden,
+      "Opening outline with an occupied dock keeps it separate, not an automatic mixed group")
+func dockMenuChoice(_ label: String) {
+  guard let menu = buttons(in: ws.host).first(where: { $0.accessibilityLabel() == "Размещение панели" && !$0.isHiddenOrHasHiddenAncestor && $0.window === notes.window }) else {
+    fatalError("Missing dock placement menu")
+  }
+  menu.performClick(nil); clickMenuChoice(label)
+}
+dockMenuChoice("Добавить вкладку…"); clickMenuChoice("Оглавление")
 check(Set(ws.dockedPanelIDs) == Set(["today", "info"]) && ws.activeDockedPanelID == "info" &&
-      !ws.main.isHidden, "Plan and outline share tabs alongside the same editor")
+      !ws.detachedDockedPanelIDs.contains("info") && !ws.main.isHidden,
+      "Explicit Add Tab groups the same plan and outline alongside editor")
+checkAuxHeader(["План на день", "Оглавление"])
 func chooseDockTab(_ id: String) {
   let candidates = buttons(in: ws.host).filter { $0.identifier?.rawValue == id && !$0.isHidden && $0.window === notes.window }
   check(candidates.count == 1, "One native tab button: " + id)
@@ -761,12 +1359,6 @@ chooseDockTab("today")
 check(notes.dateBoardController?.sharedDayPlanController() === todayController && !ws.main.isHidden,
       "Tab switching does not recreate day plan or hide note")
 try snapshot(ws.host, "v2-custom-plan-outline.png")
-func dockMenuChoice(_ label: String) {
-  guard let menu = buttons(in: ws.host).first(where: { $0.accessibilityLabel() == "Размещение панели" && !$0.isHidden }) else {
-    fatalError("Missing dock placement menu")
-  }
-  menu.performClick(nil); clickMenuChoice(label)
-}
 dockMenuChoice("Закрепить снизу"); check(ws.dockedPanelEdge == "bottom", "Dock placement menu changes edge")
 dockMenuChoice("Закрепить слева"); check(ws.dockedPanelEdge == "left", "Auxiliary group can dock left")
 dockMenuChoice("Закрепить справа"); check(ws.dockedPanelEdge == "right", "Auxiliary group returns right")
@@ -781,6 +1373,15 @@ libraryDivider.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: dividerPoint.x + 24,
 spin()
 check(abs(ws.dockedLibraryWidth - beforeDockWidth - 24) < 1 && notes.window.frame == beforeDockWindow,
       "A real divider drag resizes the library without resizing the whole window")
+let accessibleWidth = ws.dockedLibraryWidth
+check(notes.window.makeFirstResponder(libraryDivider) && libraryDivider.acceptsFirstResponder, "Divider can be focused by keyboard")
+let rightArrow = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+  windowNumber: notes.window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 124)!
+libraryDivider.keyDown(with: rightArrow); spin()
+check(abs(ws.dockedLibraryWidth - accessibleWidth - 12) < 1, "Keyboard arrow resizes actual divider")
+check(libraryDivider.accessibilityPerformDecrement(), "Divider exposes accessibility decrement action")
+spin(); check(abs(ws.dockedLibraryWidth - accessibleWidth) < 1, "AX decrement restores exact width")
+notes.window.makeFirstResponder(sourceEditor)
 let customWidth = ws.dockedLibraryWidth
 ws.saveLayout(named: "QA План и оглавление")
 var persistedLayout = defaults.data(forKey: "namedWorkspaceLayouts")
@@ -836,7 +1437,7 @@ if let external = detached, let screen = external.screen ?? NSScreen.main {
 }
 let returnButton = detached?.titlebarAccessoryViewControllers.compactMap { $0.view as? NSButton }
   .first { $0.identifier?.rawValue == "redockWorkspacePanel" }
-check(returnButton != nil && returnButton?.accessibilityLabel() == "Вернуть в основное окно", "Detached panel exposes accessible return command")
+check(returnButton != nil && returnButton?.accessibilityLabel() == "Вернуть в основное окно вкладкой", "Detached panel exposes accessible return command")
 returnButton!.performClick(nil); spin()
 check(detached?.isVisible == false && ws.dockedPanelIDs.contains("today") &&
       notes.dateBoardController?.sharedDayPlanController() === todayController,
@@ -856,11 +1457,46 @@ toggleViewPanel("board")
 check(ws.activeDockedPanelID == "board" && notes.dateBoardController != nil && !ws.main.isHidden,
       "Date board is reachable from View without replacing the editor")
 try snapshot(ws.host, "v2-date-board.png")
+// Compare resolved surface colors in actual reparented content, not only
+// header geometry: static CGColor from a prior theme must never remain white.
+func colorMatches(_ color: NSColor?, _ expected: NSColor) -> Bool {
+  guard let lhs = color?.usingColorSpace(.sRGB), let rhs = expected.usingColorSpace(.sRGB) else { return false }
+  return abs(lhs.redComponent - rhs.redComponent) < 0.02 && abs(lhs.greenComponent - rhs.greenComponent) < 0.02 &&
+    abs(lhs.blueComponent - rhs.blueComponent) < 0.02
+}
+func checkAuxTheme(_ id: String, in actualView: NSView? = nil) {
+  if id == "board", let controller = notes.dateBoardController {
+    let actualRoot = controller.scroll.superview?.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))
+    check(colorMatches(actualRoot, ModernPalette.surface) && colorMatches(controller.scroll.backgroundColor, ModernPalette.canvas),
+          "Actual DateBoard live root and scroll colors follow current theme")
+    let cards = controller.canvas.subviews.compactMap { $0 as? DateBoardCardView }
+    check(!cards.isEmpty && cards.allSatisfy { card in
+      colorMatches(card.layer?.backgroundColor.flatMap(NSColor.init(cgColor:)), ModernPalette.surface) &&
+      abs((card.layer?.backgroundColor?.alpha ?? 0) - CGFloat(card.card.normalizedBackgroundOpacity ?? 1)) < 0.02 &&
+      colorMatches(card.body.textColor, card.card.completed ? ModernPalette.muted : ModernPalette.text)
+    }, "Existing DateBoard cards repaint with same opacity and readable foreground")
+  } else if id == "reminders" {
+    let host = control("remindersContentHost", in: actualView ?? ws.host)
+    check(host != nil && colorMatches(host?.layer?.backgroundColor.flatMap(NSColor.init(cgColor:)), ModernPalette.sidebar),
+          "Actual Reminders live host paints current semantic surface, without white margins")
+  }
+}
 // Every auxiliary type uses the actual placement menu and visible native
 // return accessory. Capture only synthetic controller state and window identity.
 for id in ["board", "reminders", "info", "folders"] {
   if ws.activeDockedPanelID != id { toggleViewPanel(id) }
   check(ws.activeDockedPanelID == id && ws.dockedPanelIDs.contains(id), "Auxiliary dock is active: " + id)
+  let title = ["board": "Полотно дат", "reminders": "Напоминания", "info": "Оглавление", "folders": "Дерево папок"][id]!
+  checkAuxHeader([title]); checkAuxTheme(id); try snapshot(ws.host, "v4-panel-\(id)-light.png")
+  defaults.set("dark", forKey: "appearance"); notes.applyTheme(); spin()
+  checkAuxHeader([title]); checkAuxTheme(id); try snapshot(ws.host, "v4-panel-\(id)-dark.png")
+  defaults.set("light", forKey: "appearance"); notes.applyTheme(); spin()
+  let priorWidth = ws.dockedLibraryWidth
+  notes.window.setContentSize(NSSize(width: 900, height: 650)); spin()
+  ws.setVisible(id, true); spin(); checkAuxHeader([title])
+  try snapshot(ws.host, "v4-panel-\(id)-narrow.png")
+  notes.window.setContentSize(NSSize(width: 1440, height: 900)); spin()
+  check(abs(ws.dockedLibraryWidth - priorWidth) < 1, "Temporary narrow panel overlay does not rewrite saved library width")
   let originalController: AnyObject? = id == "board" ? notes.dateBoardController : (id == "reminders" ? notes.remindersController : nil)
   let existing = Set(NSApp.windows.filter { $0.isVisible }.map { ObjectIdentifier($0) })
   dockMenuChoice("Отделить в окно")
@@ -871,6 +1507,12 @@ for id in ["board", "reminders", "info", "folders"] {
   check(windows.count == 1 && ws.detachedDockedPanelIDs.contains(id) && !ws.dockedPanelIDs.contains(id),
         "Exactly one live detached auxiliary and no duplicate dock tab: " + id)
   let external = windows[0]
+  if id == "board" || id == "reminders" {
+    defaults.set("dark", forKey: "appearance"); notes.applyTheme(); spin()
+    checkAuxTheme(id, in: external.contentView)
+    defaults.set("light", forKey: "appearance"); notes.applyTheme(); spin()
+    checkAuxTheme(id, in: external.contentView)
+  }
   let returnAction = external.titlebarAccessoryViewControllers.compactMap { $0.view as? NSButton }
     .first { $0.identifier?.rawValue == "redockWorkspacePanel" }
   check(returnAction != nil, "Actual return accessory: " + id)
@@ -881,6 +1523,7 @@ for id in ["board", "reminders", "info", "folders"] {
   if id == "reminders" { check(notes.remindersController === originalController, "Reminders controller identity retained") }
   check(notes.editor === sourceEditor && notes.editor.string == prePlanningSource,
         "Auxiliary reparent preserves the live note: " + id)
+  checkAuxHeader([title]); checkAuxTheme(id)
   ws.restoreStandardWorkspace(); spin()
 }
 // V3 feedback decorates the already committed layout, never delays editing.
@@ -926,7 +1569,7 @@ check(ws.panelTransitionIsAnimating && abs(ws.dockedLibraryWidth - transitionWid
 spin(0.35)
 check(!ws.panelTransitionIsAnimating && ws.panelTransitionDecorationCount == 0,
       "Last transition completion removes all transient decorations")
-ws.setVisible("today", true); ws.setVisible("info", true)
+ws.setVisible("today", true); ws.addDockTab("info")
 notes.window.makeFirstResponder(sourceEditor)
 let planTab = buttons(in: ws.host).first { $0.identifier?.rawValue == "today" }!
 let outlineTab = buttons(in: ws.host).first { $0.identifier?.rawValue == "info" }!

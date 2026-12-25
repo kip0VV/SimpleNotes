@@ -35,8 +35,12 @@ extension NotesApp {
       button.state = linked ? .on : .off
       button.isEnabled = !saveInProgress
     }
-    calendarButton.isHidden = true
-    quickCalendarButton.isHidden = true
+    // Authorized integration is accessible without showing an unavailable
+    // action or prompting for permissions. Compact editor uses its Note menu;
+    // the mini window and expanded tools keep their existing inline controls.
+    let available = calendarIntegrationAvailable
+    calendarButton.isHidden = !available || quickMode || readingFocus.isActive || (floatingWorkspace?.compact == true)
+    quickCalendarButton.isHidden = !available || !quickMode || readingFocus.isActive
     settingsController?.refreshCalendarSettings()
   }
   @objc func editCurrentNoteCalendar() {
@@ -169,8 +173,14 @@ extension NotesApp {
     return ["date-board", "day-plan", "refresh-widgets"].contains(route)
   }
   func openCalendarNoteURL(_ link: URL) {
+    guard link.scheme?.lowercased() == "simplenotes" else { return }
     switch link.host?.lowercased() {
+    case "note-id":
+      guard NoteLinkIdentity.id(from: link) != nil else { return }
+      openInternalNoteLink(link)
+      return
     case "date-board":
+      if isHomeVisible { showWorkArea() }
       showDateBoardFromWidget()
       return
     case "refresh-widgets":
@@ -179,9 +189,11 @@ extension NotesApp {
     case "day-plan":
       let day = URLComponents(url: link, resolvingAgainstBaseURL: false)?
         .queryItems?.first(where: { $0.name == "day" })?.value
+      if isHomeVisible { showWorkArea() }
       showDayPlan(day: day)
       return
     case "favorites":
+      if isHomeVisible { showWorkArea() }
       revealNotesSidebar(favoritesOnly: true)
       return
     case "favorite":
@@ -191,6 +203,7 @@ extension NotesApp {
       guard items?.first(where: { $0.name == "library" })?.value == WidgetBoardBridge.libraryKey(root),
         let path = items?.first(where: { $0.name == "id" })?.value,
         favoritePaths.contains(path), let url = validatedFavoriteURL(path) else {
+        if isHomeVisible { showWorkArea() }
         revealNotesSidebar(favoritesOnly: true)
         return
       }

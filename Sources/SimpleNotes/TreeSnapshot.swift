@@ -14,6 +14,8 @@ extension NotesApp {
         url: URL(fileURLWithPath: target.path + suffix, isDirectory: node.isFolder),
         children: node.children.map(rebased), isFolder: node.isFolder)
       copy.searchBody = node.searchBody
+      copy.noteID = node.noteID
+      copy.conflictingNoteIDs = node.conflictingNoteIDs
       copy.modifiedAt = node.modifiedAt
       copy.createdAt = node.createdAt
       return copy

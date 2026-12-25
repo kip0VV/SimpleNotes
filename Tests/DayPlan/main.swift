@@ -38,6 +38,20 @@ try check(DayPlanTask.quickEntry("25:10 текст", day: today)?.text == "25:10
 let batch = [later, dinner, different, breakfast]
 try store.save(batch, library: root)
 try check(store.load(root) == batch, "preserves date, time, text color, type size and labels")
+// Real Home preview sees the effective shared completion without becoming a
+// second writer, acknowledging journals or publishing snapshots.
+let previewKey = DateBoardStore(defaults: defaults).key(root)
+let previewRaw = defaults.dictionary(forKey: "simpleNotesDayPlans")?[previewKey] as? Data
+var previewWrites = 0
+let previewCompletion = WidgetBoardBridge.DayCompletion(generation: UUID(), completed: true)
+let readonlyPreview = DateDayPlanStore(defaults: defaults, readCompletions: { _ in [breakfast.id: previewCompletion] },
+  readCarryDecisions: { _ in [] }, recordSharedCarry: { _, _ in previewWrites += 1; return false })
+let effectivePreview = try readonlyPreview.previewTasks(root)
+try check(effectivePreview.first(where: { $0.id == breakfast.id })?.completed == true,
+  "Home preview overlays effective completion")
+try check(defaults.dictionary(forKey: "simpleNotesDayPlans")?[previewKey] as? Data == previewRaw && previewWrites == 0,
+  "Home preview never persists, reconciles or publishes a widget timeline")
+
 let ordinaryPayload = try JSONEncoder().encode(later)
 try check(JSONDecoder().decode(DayPlanTask.self, from: ordinaryPayload).textColor == nil,
           "old task without text color decodes as default")

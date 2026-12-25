@@ -22,9 +22,10 @@ extension NotesApp {
   // A title or folder change is also an unsaved edit, even when the body is unchanged.
   func editingMatchesLoadedNote() -> Bool {
     guard let content = loadedContent, let url = currentURL else { return false }
-    let lines = content.components(separatedBy: "\n")
+    let visibleContent = NoteLinkIdentity.displayContent(content)
+    let lines = visibleContent.components(separatedBy: "\n")
     let hasHeader = NoteMetadata.hasHeader(lines)
-    let body = hasHeader ? lines.dropFirst(lines[3].isEmpty ? 4 : 3).joined(separator: "\n") : content
+    let body = hasHeader ? lines.dropFirst(lines[3].isEmpty ? 4 : 3).joined(separator: "\n") : visibleContent
     let title = hasHeader ? lines[0] : url.deletingPathExtension().lastPathComponent
     let folder = String(url.deletingLastPathComponent().path.dropFirst(root.path.count + 1))
     return editor.string == body && titleField.stringValue == title && selectedTopicPath == folder
@@ -77,6 +78,7 @@ extension NotesApp {
   }
 
   func windowDidBecomeKey(_ notification: Notification) {
+    refreshVisibleHomeOnActivation()
     refreshCalendarControls()
     refreshOpenNoteFromDisk(force: true)
   }

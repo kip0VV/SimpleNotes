@@ -7,6 +7,9 @@ struct CachedNoteBody {
   let identity: NSObject?
   let generation: NSObject?
   let body: String
+  var noteID: UUID? = nil
+  var conflictingNoteIDs: Set<UUID> = []
+  var identityIssue: String? = nil
 }
 
 extension NotesApp {
@@ -51,12 +54,14 @@ struct NoteIndexScanner {
       if isCancelled() { throw CancellationError() }
       do {
         let values = try url.resourceValues(forKeys: [
-          .isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey,
+          .isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey, .contentModificationDateKey, .fileSizeKey,
           .attributeModificationDateKey, .fileResourceIdentifierKey, .generationIdentifierKey, .creationDateKey,
         ])
+        guard values.isSymbolicLink != true else { return nil }
         if values.isDirectory == true {
           return NoteNode(url: url, children: try nodes(in: url), isFolder: true)
         }
+        guard values.isRegularFile == true else { return nil }
         visited.insert(url)
         let node = NoteNode(url: url)
         node.modifiedAt = values.contentModificationDate
@@ -71,8 +76,21 @@ struct NoteIndexScanner {
           generation != nil || cached.changed == values.attributeModificationDate
         {
           node.searchBody = cached.body
+          node.noteID = cached.noteID
+          node.conflictingNoteIDs = cached.conflictingNoteIDs
+          if let issue = cached.identityIssue { issues.append("\(url.lastPathComponent): " + issue) }
         } else {
-          let content = try String(contentsOf: url, encoding: .utf8)
+          let raw = try String(contentsOf: url, encoding: .utf8)
+          var content = raw
+          var identityIssue: String?
+          do {
+            let parsed = try NoteLinkIdentity.split(raw)
+            content = parsed.body; node.noteID = parsed.id
+          } catch {
+            node.conflictingNoteIDs = NoteLinkIdentity.conflictingIDs(in: raw)
+            identityIssue = error.localizedDescription
+            issues.append("\(url.lastPathComponent): " + error.localizedDescription)
+          }
           let lines = content.components(separatedBy: "\n")
           node.searchBody =
             NoteMetadata.hasHeader(lines)
@@ -80,7 +98,8 @@ struct NoteIndexScanner {
           cache[url] = CachedNoteBody(
             modified: values.contentModificationDate,
             size: values.fileSize, changed: values.attributeModificationDate, identity: identity,
-            generation: generation, body: node.searchBody)
+            generation: generation, body: node.searchBody, noteID: node.noteID,
+            conflictingNoteIDs: node.conflictingNoteIDs, identityIssue: identityIssue)
         }
         return node
       } catch is CancellationError { throw CancellationError() }

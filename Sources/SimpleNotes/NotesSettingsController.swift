@@ -65,6 +65,8 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   private let widgetStatus = NSTextField(wrappingLabelWithString: "")
   let calendarIntegration = NSButton(checkboxWithTitle: "Разрешить интеграцию с Календарём", target: nil, action: nil)
   let calendarStatus = NSTextField(wrappingLabelWithString: "")
+  private let calendarPermissionsButton = ModernButton(title: "Разрешения macOS…", target: nil, action: nil)
+  private let startupScreen = ModernPopUpButton(frame: .zero, pullsDown: false)
   var calendarAccessRequest: UUID?
   var calendarAccessError = ""
   var workspaceTabs: NSTabView?
@@ -289,6 +291,13 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     let datesRow = preferenceRow(dates)
     editorPage.addArrangedSubview(datesRow)
     datesRow.widthAnchor.constraint(equalTo: editorPage.widthAnchor).isActive = true
+    section("При запуске", in: stack)
+    startupScreen.addItems(withTitles: ["Главная", "Последняя заметка и расположение"])
+    startupScreen.target = self
+    startupScreen.action = #selector(changeStartupScreen)
+    startupScreen.setAccessibilityLabel("Начальный экран")
+    startupScreen.setAccessibilityIdentifier("settings.startupScreen")
+    row(in: stack, NSTextField(labelWithString: "Открывать"), startupScreen)
     section("Библиотека", in: stack)
     let favoritesRow = preferenceRow(favoriteNotesFirst)
     stack.addArrangedSubview(favoritesRow)
@@ -297,6 +306,20 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     let notificationsRow = preferenceRow(notifications)
     planning.addArrangedSubview(notificationsRow)
     notificationsRow.widthAnchor.constraint(equalTo: planning.widthAnchor).isActive = true
+    section("Календарь", in: planning)
+    calendarIntegration.target = self
+    calendarIntegration.action = #selector(toggleCalendarIntegration)
+    calendarIntegration.setAccessibilityIdentifier("settings.calendar.enabled")
+    calendarIntegration.focusRingType = .default
+    planning.addArrangedSubview(calendarIntegration)
+    calendarStatus.textColor = .secondaryLabelColor
+    calendarStatus.setAccessibilityIdentifier("settings.calendar.status")
+    planning.addArrangedSubview(calendarStatus)
+    calendarStatus.widthAnchor.constraint(equalTo: planning.widthAnchor).isActive = true
+    calendarPermissionsButton.target = self
+    calendarPermissionsButton.action = #selector(openCalendarPermissions)
+    calendarPermissionsButton.role = .secondary
+    planning.addArrangedSubview(calendarPermissionsButton)
     section("Папка заметок", in: stack)
     folder.isSelectable = true
     folder.font = .systemFont(ofSize: 12)
@@ -327,7 +350,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     widgetStatus.widthAnchor.constraint(equalTo: widget.widthAnchor).isActive = true
     section("Источник и оформление", in: widget)
     let sources = [
-      ("calendar", "Список по датам", "Активные карточки полотна, по дате и приоритету"),
+      ("calendar", "Список по датам", "Активные карточки полотна дат, по дате и приоритету"),
       ("square.grid.2x2", "Полотно дат", "Карточки, их расположение, размер и оформление"),
       ("star", "Избранные заметки", "Звёздочки из текущей библиотеки"),
       ("checklist", "План на день", "Дела на сегодня или завтра, порядок, время и отметки")
@@ -428,7 +451,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       controls.widthAnchor.constraint(equalTo: panels.widthAnchor).isActive = true
     }
     let canvas = editorPage
-    section("Доска заметки", in: canvas)
+    section("Набросок", in: canvas)
     canvasBackground.addItems(withTitles: ["Как в приложении", "Светлый", "Тёмный", "Свой цвет"])
     for option in canvasGridOptions {
       if option.value == "sparse" || option.value == "squareSparse" {
@@ -437,9 +460,9 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       canvasGrid.addItem(withTitle: option.title)
       canvasGrid.lastItem?.representedObject = option.value
     }
-    canvasBackground.setAccessibilityLabel("Фон полотна")
-    canvasBackgroundColor.setAccessibilityLabel("Свой цвет фона полотна")
-    canvasGrid.setAccessibilityLabel("Узор полотна")
+    canvasBackground.setAccessibilityLabel("Фон наброска")
+    canvasBackgroundColor.setAccessibilityLabel("Свой цвет фона наброска")
+    canvasGrid.setAccessibilityLabel("Узор наброска")
     for control in [canvasBackground as NSControl, canvasBackgroundColor, canvasGrid] {
       control.target = self
       control.action = #selector(changeCanvasAppearance(_:))
@@ -455,7 +478,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       row.widthAnchor.constraint(equalTo: canvas.widthAnchor).isActive = true
     }
     refreshCanvasAppearance()
-    section("Инструменты доски", in: keyboard)
+    section("Инструменты наброска", in: keyboard)
     canvasShortcutMode.addItems(withTitles: ["Переключать нажатием", "Выбирать удержанием"])
     canvasShortcutMode.item(at: 0)?.representedObject = FreeCanvasShortcutMode.toggle.rawValue
     canvasShortcutMode.item(at: 1)?.representedObject = FreeCanvasShortcutMode.hold.rawValue
@@ -485,7 +508,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       keyboard.addArrangedSubview(row)
       row.widthAnchor.constraint(equalTo: keyboard.widthAnchor).isActive = true
     }
-    keyboard.addArrangedSubview(button("Вернуть стандартные клавиши полотна", #selector(resetCanvasShortcuts)))
+    keyboard.addArrangedSubview(button("Вернуть стандартные клавиши наброска", #selector(resetCanvasShortcuts)))
     canvasShortcutStatus.textColor = .secondaryLabelColor
     keyboard.addArrangedSubview(canvasShortcutStatus)
     canvasShortcutStatus.widthAnchor.constraint(equalTo: keyboard.widthAnchor).isActive = true
@@ -499,6 +522,10 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  @objc private func changeStartupScreen() {
+    app.defaults.set(startupScreen.indexOfSelectedItem == 0, forKey: "startupShowHome")
+  }
 
   @objc private func toggleWidget() {
     guard WidgetBoardBridge.available else { refreshWidgetSettings(); return }
@@ -538,6 +565,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
 
   func refresh() {
     refreshWidgetSettings()
+    startupScreen.selectItem(at: app.shouldShowHomeOnStartup ? 0 : 1)
     theme.selectItem(
       at: ["system", "light", "dark"].firstIndex(
         of: app.defaults.string(forKey: "appearance") ?? "system") ?? 0)
@@ -666,7 +694,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   @objc private func resetCanvasShortcuts() {
     for action in FreeCanvasShortcut.allCases { app.defaults.removeObject(forKey: action.key) }
     refreshCanvasShortcuts()
-    canvasShortcutStatus.stringValue = "Стандартные клавиши полотна восстановлены."
+    canvasShortcutStatus.stringValue = "Стандартные клавиши наброска восстановлены."
   }
 
   func windowDidBecomeKey(_ notification: Notification) { app.refreshCalendarControls() }
@@ -674,6 +702,8 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   func refreshCalendarSettings() {
     if app.calendarBackend.authorization == .authorized { calendarAccessError = "" }
     calendarIntegration.isEnabled = calendarAccessRequest == nil
+    calendarPermissionsButton.isHidden = app.calendarBackend.authorization == .authorized
+      || app.calendarBackend.authorization == .notDetermined
     calendarIntegration.state = (app.calendarIntegrationAvailable || calendarAccessRequest != nil) ? .on : .off
     if calendarAccessRequest != nil {
       calendarStatus.stringValue = "Подтверди доступ в системном запросе macOS…"

@@ -119,7 +119,8 @@ extension NotesApp {
     actions.addItem(move)
     addMenuCommand("История версий…", #selector(showNoteHistory), to: actions)
     addMenuCommand("Экспорт PDF…", #selector(openPDFExportSettings), to: actions)
-    addMenuCommand("Экспорт заметки и доски…", #selector(exportNoteBoardFromMenu), to: actions)
+    addMenuCommand("Экспорт заметки и наброска…", #selector(exportNoteBoardFromMenu), to: actions)
+    addMenuCommand("В календарь…", #selector(showCalendarFromMenu), to: actions)
     actions.addItem(.separator())
     addShortcutItems(["reminder", "cancelReminder", "trash", "actions"], to: actions)
     addMenuCommand("Группировать заметки по смыслу…", #selector(groupNotesByMeaning), to: actions)
@@ -128,8 +129,11 @@ extension NotesApp {
     menu.insertItem(notesItem, at: 1)
 
     let insertion = NSMenu(title: "Вставка")
+    insertionActionsMenu = insertion
+    insertion.delegate = self
     addShortcutItems(["link", "tasks"], to: insertion)
-    addMenuCommand("Доска…", #selector(showNoteBoardFromMenu), to: insertion)
+    addMenuCommand("Добавить набросок", #selector(showNoteBoardFromMenu), to: insertion)
+    addMenuCommand("Ссылка на заметку…", #selector(showNoteLinkPickerFromMenu), to: insertion)
     let insertItem = NSMenuItem(title: "Вставка", action: nil, keyEquivalent: "")
     insertItem.submenu = insertion
     menu.insertItem(insertItem, at: 2)
@@ -161,6 +165,7 @@ extension NotesApp {
   }
 
   func appendViewActionShortcuts(to menu: NSMenu) {
+    addMenuCommand("Главная", #selector(showHomeFromMenu), to: menu)
     if let sidebar = menu.items.first(where: { ($0.representedObject as? String) == "sidebar" }) {
       shortcutMenuItems["sidebar"] = sidebar
     } else { addShortcutItems(["sidebar"], to: menu) }
@@ -182,6 +187,9 @@ extension NotesApp {
   }
 
   func updateNoteActionMenu(_ menu: NSMenu) {
+    if let calendar = menu.items.first(where: { $0.action == #selector(showCalendarFromMenu) }) {
+      calendar.title = calendarIntegrationAvailable ? "В календарь…" : "Настроить интеграцию с Календарём…"
+    }
     let url = menuDocumentURL()
     let entry = url.map { $0.standardizedFileURL }
     if let favorite = menu.items.first(where: { $0.action == #selector(toggleActiveFavoriteFromMenu) }) {
@@ -211,8 +219,21 @@ extension NotesApp {
 
   @objc func openPDFExportSettings() { showPDFSettings() }
 
+  @objc func showCalendarFromMenu() {
+    if calendarIntegrationAvailable {
+      showWorkArea()
+      editCurrentNoteCalendar()
+    } else {
+      showSettings()
+      if let tabs = settingsController?.workspaceTabs,
+         let page = tabs.tabViewItems.first(where: { $0.label == "Планирование" }) {
+        tabs.selectTabViewItem(page)
+      }
+    }
+  }
+
   @objc func showDayPlanFromMenu() { showDayPlan(day: nil) }
-  @objc func showNoteBoardFromMenu() { floatingWorkspace?.showFreeCanvas() }
+  @objc func showNoteBoardFromMenu() { showWorkArea(); floatingWorkspace?.showFreeCanvas() }
   @objc func exportNoteBoardFromMenu() { floatingWorkspace?.exportFreeCanvasNote() }
 
   func installActionKeyMonitor() {
@@ -398,7 +419,8 @@ extension NotesApp {
     guard let id = sender.representedObject as? String,
       let action = noteActions.first(where: { $0.id == id })
     else { return }
-    if readingFocus.isActive && !["readingFocus", "preview", "save", "zoomIn", "zoomOut", "zoomReset",
+    if isHomeVisible && !["new", "refresh", "theme", "dates", "notifications", "autoHide"].contains(id) { showWorkArea() }
+    if readingFocus.isActive && !["readingFocus", "preview", "editor", "save", "zoomIn", "zoomOut", "zoomReset",
       "noteFindNext", "noteFindPrevious", "dates", "theme", "refresh"].contains(id) {
       leaveReadingFocus()
     }
@@ -418,7 +440,7 @@ extension NotesApp {
         return
       }
       if action.formatTag != nil { return }
-      if ["preview", "editor", "readingFocus", "noteFind"].contains(id) { workspace.showRegularNote() }
+      if ["readingFocus", "noteFind"].contains(id) { workspace.showRegularNote() }
     }
     if let tag = action.formatTag {
       let control = ModernButton()
@@ -426,7 +448,7 @@ extension NotesApp {
       formatText(control)
       return
     }
-    if quickMode && !["new", "save", "normalWindow", "zoomIn", "zoomOut", "zoomReset", "refresh"].contains(id) {
+    if quickMode && !["new", "save", "normalWindow", "zoomIn", "zoomOut", "zoomReset", "refresh", "preview", "editor"].contains(id) {
       expandQuickNote()
     }
     switch id {
@@ -446,13 +468,8 @@ extension NotesApp {
       setMenuVisible(true, animated: true)
       window.makeFirstResponder(searchField)
     case "sidebar": toggleMenu()
-    case "preview":
-      mode.selectedSegment = 1
-      changeMode()
-    case "editor":
-      mode.selectedSegment = 0
-      changeMode()
-      window.makeFirstResponder(editor)
+    case "preview": setNoteReading(true)
+    case "editor": setNoteReading(false)
     case "recent":
       if nativeLibraryRowsActive, let navigation = nativeLibraryNavigation {
         navigation.selectScope(.recent)

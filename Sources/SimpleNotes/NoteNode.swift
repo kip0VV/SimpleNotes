@@ -6,6 +6,8 @@ final class NoteNode: NSObject {
   let isFolder: Bool
   let noteCount: Int
   var searchBody = ""
+  var noteID: UUID?
+  var conflictingNoteIDs: Set<UUID> = []
   var snippet = ""
   var modifiedAt: Date?
   var createdAt: Date?

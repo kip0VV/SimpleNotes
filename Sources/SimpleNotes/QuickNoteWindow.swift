@@ -24,7 +24,9 @@ extension NotesApp {
     expandButton.action = #selector(expandQuickNoteImmediately)
     expandButton.title = "Развернуть"
     expandButton.image = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: nil)
-    expandButton.imagePosition = .imageLeading
+    // Secondary window expansion yields its label to the signed Reading
+    // control so that the minimum-size quick window stays compact.
+    expandButton.imagePosition = .imageOnly
     expandButton.setAccessibilityLabel("Развернуть заметку")
     expandButton.identifier = NSUserInterfaceItemIdentifier("quickNoteExpand")
     expandButton.role = .plain
@@ -33,6 +35,7 @@ extension NotesApp {
     expandButton.controlSize = .small
     expandButton.setContentCompressionResistancePriority(.required, for: .horizontal)
     expandButton.setContentHuggingPriority(.required, for: .horizontal)
+    configureNoteReadingControl(quickReadingButton, identifier: "quickNoteReadingToggle")
     quickTopics.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     (quickTopics.cell as? NSPopUpButtonCell)?.lineBreakMode = .byTruncatingTail
     quickTopics.target = self
@@ -75,7 +78,7 @@ extension NotesApp {
     quickStatus.textColor = .secondaryLabelColor
     quickStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     quickStatus.lineBreakMode = .byTruncatingTail
-    quickChrome = [quickTopics, expandButton, quickMore, quickStatus, quickCalendarButton]
+    quickChrome = [quickTopics, quickReadingButton, expandButton, quickMore, quickStatus, quickCalendarButton]
     for control in quickChrome {
       control.translatesAutoresizingMaskIntoConstraints = false
       control.isHidden = true
@@ -169,6 +172,7 @@ extension NotesApp {
       pendingQuickNote = true
       return
     }
+    if isHomeVisible { showWorkArea() }
     if quickMode { flushQuickSave() }
     guard canLeaveNote() else { return }
     resetNoteForWriting()
@@ -188,6 +192,7 @@ extension NotesApp {
     hoverTimer?.invalidate()
     animationGeneration += 1
     quickMode = true
+    refreshHomeTitlebar()
     NSLayoutConstraint.deactivate(regularConstraints)
     titleHeight.isActive = false
     regularHiddenViews.forEach { $0.isHidden = true }
@@ -197,6 +202,8 @@ extension NotesApp {
     quickChrome.forEach { $0.isHidden = false }
     refreshCalendarControls()
     editorScroll.isHidden = false
+    previewContainer.isHidden = true
+    updateQuickReadingButton()
     editorScroll.borderType = .noBorder
     editor.textContainerInset = NSSize(width: 16, height: 14)
     NSLayoutConstraint.activate(quickConstraints)
@@ -225,6 +232,7 @@ extension NotesApp {
     flushQuickSave(asynchronously: flushAsynchronously)
     quickAutomaticTitle = false
     quickMode = false
+    refreshHomeTitlebar()
     editor.quickPlaceholder = false
     NSLayoutConstraint.deactivate(quickConstraints)
     quickChrome.forEach { $0.isHidden = true }
@@ -242,7 +250,7 @@ extension NotesApp {
     else { setMenuVisible(!defaults.bool(forKey: "sidebarHidden")) }
     changeMode()
     refreshCalendarControls()
-    window.makeFirstResponder(editor)
+    window.makeFirstResponder(mode.selectedSegment == 1 ? ((preview as NSView?) ?? previewContainer) : editor)
     editor.setSelectedRange(selection)
     editorScroll.contentView.scroll(to: scrollOrigin)
     editorScroll.reflectScrolledClipView(editorScroll.contentView)

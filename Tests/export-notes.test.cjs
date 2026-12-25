@@ -7,7 +7,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const {spawnSync} = require('node:child_process');
 const vm = require('node:vm');
-const {exportNotes, hasHeader} = require('../scripts/export-notes.cjs');
+const {exportNotes, hasHeader, splitIdentity, noteIdFromLink} = require('../scripts/export-notes.cjs');
 const {matchesNote} = require('../scripts/export/catalog.js');
 
 function fixture(t) {
@@ -128,4 +128,74 @@ test('CLI produces an artifact and reports misuse with a failing exit status', t
   assert.notEqual(failure.status, 0);
   assert.match(failure.stderr, /already exists/);
   assert.notEqual(spawnSync(process.execPath, [cli]).status, 0);
+});
+
+
+const uuid = '11111111-2222-4333-8444-555555555555';
+const other = 'AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE';
+const marker = id => `<!-- simplenotes:id=${id} -->`;
+const link = id => `simplenotes://note-id?id=${id}`;
+
+test('portable identity strips exactly the reserved trailing marker and separator', () => {
+  for (const body of ['', 'текст', 'текст\n', 'строка\r\n', 'text\n```\nexample\n```']) {
+    const newline = body.includes('\r\n') ? '\r\n' : '\n';
+    const raw = `${body}${newline}${marker(other.toLowerCase())}${newline}`;
+    assert.deepEqual(splitIdentity(raw), {body, id: other});
+  }
+  assert.deepEqual(splitIdentity(marker(uuid)), {body: '', id: uuid.toUpperCase()});
+  for (const raw of [
+    `\`\`\`md\n${marker(uuid)}`, `~~~\n${marker(uuid)}\n~~~`,
+    `   \`\`\`md\n${marker(uuid)}`, `    ${marker(uuid)}`,
+    `${marker(uuid)}\n\n`, `${marker(uuid)}\nbody`,
+    `${marker(uuid)}\n${marker(other)}`, `${marker(uuid)} \n`,
+    '<!-- simplenotes:id=bad -->', `${marker(uuid)}\r`,
+    `> ${marker(uuid)}`, `\`${marker(uuid)}\``,
+  ]) assert.deepEqual(splitIdentity(raw), {body: raw, id: null}, raw);
+  const body = `~~~\n${marker(uuid)}\n~~~`;
+  assert.deepEqual(splitIdentity(`${body}\n${marker(other)}`), {body, id: other});
+});
+
+test('portable link route rejects path, fragments, credentials, duplicate or invalid parameters', () => {
+  assert.equal(noteIdFromLink(link(other.toLowerCase())), other);
+  for (const href of [
+    `simplenotes://note-id/?id=${uuid}`, `${link(uuid)}#x`,
+    `simplenotes://user@note-id?id=${uuid}`, `simplenotes://note-id:1?id=${uuid}`,
+    `${link(uuid)}&id=${other}`, `${link(uuid)}&x=1`, `${link(uuid)}&`,
+    `simplenotes://note-id?ID=${uuid}`, 'simplenotes://note-id?id=%ZZ',
+    'simplenotes://note-id?id=bad', `https://note-id?id=${uuid}`,
+  ]) assert.equal(noteIdFromLink(href), null, href);
+});
+
+test('catalog resolves unique portable IDs after renames, safely marks absent/conflicting links, and preserves text', t => {
+  const {input, output} = fixture(t);
+  fs.mkdirSync(path.join(input, 'folder'));
+  const target = `# Цель\r\n\r\nСодержание\r\n${marker(uuid)}\r\n`;
+  fs.writeFileSync(path.join(input, 'folder', 'new name.md'), target);
+  const duplicate = '55555555-2222-4333-8444-555555555555';
+  fs.writeFileSync(path.join(input, 'a.md'), `one\n${marker(duplicate)}\n`);
+  fs.writeFileSync(path.join(input, 'b.txt'), `two\n${marker(duplicate)}\n`);
+  fs.writeFileSync(path.join(input, 'source.md'), [
+    `[**Цель**](${link(uuid)})`, `[Утерянная](${link(other)})`,
+    `[Дублированная](${link(duplicate)})`, `[Некорректная](${link(uuid)}&id=${other})`,
+    `[Старый маршрут](simplenotes://note?path=a.md)`, '[Обычная](folder/new%20name.md)',
+    '[Внешняя](https://example.com)', `\`[пример](${link(uuid)})\``,
+    '```md', marker(other), '```',
+  ].join('\n\n'));
+  const manifest = exportNotes(input, output);
+  const html = fs.readFileSync(path.join(output, 'index.html'), 'utf8');
+  assert.match(html, /href="#note-3"><strong>Цель<\/strong><\/a>/);
+  assert.match(html, /href="#note-3">Обычная<\/a>/);
+  assert.match(html, /<span[^>]*>Утерянная <small>\(заметка не найдена\)<\/small><\/span>/);
+  assert.match(html, /<span[^>]*>Дублированная <small>\(неоднозначная ссылка\)<\/small><\/span>/);
+  assert.match(html, /<span[^>]*>Некорректная <small>\(некорректная ссылка\)<\/small><\/span>/);
+  assert.match(html, /<span[^>]*>Старый маршрут <small>\(некорректная ссылка\)<\/small><\/span>/);
+  assert.match(html, /href="https:\/\/example.com">Внешняя/);
+  assert.doesNotMatch(html, /href="simplenotes:/i);
+  assert.match(html, /<code>\[пример\]\(simplenotes:/);
+  assert.match(html, /&lt;!-- simplenotes:id=AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE --&gt;/);
+  assert.doesNotMatch(html, /simplenotes:id=11111111|simplenotes:id=55555555/);
+  assert.match(html, /<pre>two<\/pre>/);
+  assert.equal(fs.readFileSync(path.join(input, 'folder', 'new name.md'), 'utf8'), target);
+  assert.equal(manifest.notes.find(note => note.path === 'folder/new name.md').sha256,
+    crypto.createHash('sha256').update(target).digest('hex'));
 });

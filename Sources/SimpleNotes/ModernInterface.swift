@@ -7,6 +7,13 @@ enum ModernPalette {
   static var canvas: NSColor { dark ? GraphitePalette.canvas : color("#FFFFFF") }
   static var surface: NSColor { dark ? GraphitePalette.surface : color("#F7F8FA") }
   static var sidebar: NSColor { dark ? GraphitePalette.sidebar : color("#F0F1F4") }
+  // V4 window gutter and home cards share the same existing matte palettes.
+  static var workspaceBackground: NSColor {
+    color(dark ? (UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#1B1714" : "#17171A") : "#E9EAEE")
+  }
+  static var cardSurface: NSColor { surface }
+  static let panelGap: CGFloat = 12
+  static let panelRadius: CGFloat = 16
   static var line: NSColor { dark ? color("#35353A") : color("#E3E5EA") }
   static var text: NSColor { dark ? color("#EEEEF0") : color("#242630") }
   static var muted: NSColor { dark ? color("#A0A0AA") : color("#656973") }
@@ -106,10 +113,13 @@ final class ModernButton: NSButton {
     super.mouseDown(with: event)
   }
   private var displayTitle: String { imagePosition == .imageOnly || (image != nil && title == "Button") ? "" : title }
+  private var hasTrailingImage: Bool { image != nil && !displayTitle.isEmpty && imagePosition == .imageTrailing }
+  private var iconWidth: CGFloat { image == nil ? 0 : hasTrailingImage ? 10 : 16 }
+  private var iconGap: CGFloat { iconWidth == 0 || displayTitle.isEmpty ? 0 : hasTrailingImage ? 6 : 8 }
   override var intrinsicContentSize: NSSize {
     let height: CGFloat = controlSize == .small ? 28 : 32
     let textWidth = (displayTitle as NSString).size(withAttributes: [.font: font ?? NSFont.systemFont(ofSize: 12, weight: .medium)]).width
-    return NSSize(width: displayTitle.isEmpty ? height : ceil(textWidth) + 24 + (image == nil ? 0 : 24), height: height)
+    return NSSize(width: displayTitle.isEmpty ? height : ceil(textWidth) + 24 + iconWidth + iconGap, height: height)
   }
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
@@ -160,27 +170,42 @@ final class ModernButton: NSButton {
       }
       return
     }
-    let attributes: [NSAttributedString.Key: Any] = [.font: font ?? NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: color]
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.lineBreakMode = .byTruncatingTail
+    let attributes: [NSAttributedString.Key: Any] = [.font: font ?? NSFont.systemFont(ofSize: 12, weight: .medium),
+      .foregroundColor: color, .paragraphStyle: paragraph]
     let textSize = (displayTitle as NSString).size(withAttributes: attributes)
-    let iconWidth: CGFloat = image == nil ? 0 : 16
-    let gap: CGFloat = iconWidth > 0 && !displayTitle.isEmpty ? 8 : 0
-    let total = textSize.width + iconWidth + gap
-    var x = alignment == .left ? 12 : max(6, (bounds.width - total) / 2)
-    if let image = image {
-      let iconRect = NSRect(x: x, y: (bounds.height - 16) / 2, width: 16, height: 16)
-      let tinted = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
+    let horizontalPadding: CGFloat = alignment == .left ? 12 : 6
+    let contentWidth = max(0, bounds.width - horizontalPadding * 2)
+    let displayedTextWidth = min(ceil(textSize.width), max(0, contentWidth - iconWidth - iconGap))
+    let total = displayedTextWidth + iconWidth + iconGap
+    var x = alignment == .left ? horizontalPadding : max(horizontalPadding, (bounds.width - total) / 2)
+    func drawIcon(at startX: CGFloat) {
+      guard let image = image, iconWidth > 0 else { return }
+      // Respect the configured symbol's aspect ratio for a fine trailing
+      // chevron instead of stretching it into a heavy square V.
+      let nativeSize = image.size
+      let factor = min(iconWidth / max(1, nativeSize.width), iconWidth / max(1, nativeSize.height))
+      let size = NSSize(width: max(1, nativeSize.width * factor), height: max(1, nativeSize.height * factor))
+      let iconRect = NSRect(x: startX + (iconWidth - size.width) / 2,
+        y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+      let tinted = NSImage(size: size, flipped: false) { rect in
         image.draw(in: rect)
         color.setFill()
         rect.fill(using: .sourceAtop)
         return true
       }
       tinted.draw(in: iconRect)
-      x += iconWidth + gap
     }
-    if !displayTitle.isEmpty {
+    if !hasTrailingImage && iconWidth > 0 {
+      drawIcon(at: x)
+      x += iconWidth + iconGap
+    }
+    if displayedTextWidth > 0 && !displayTitle.isEmpty {
       (displayTitle as NSString).draw(in: NSRect(x: x, y: (bounds.height - textSize.height) / 2,
-        width: max(0, bounds.width - x - 6), height: textSize.height), withAttributes: attributes)
+        width: displayedTextWidth, height: textSize.height), withAttributes: attributes)
     }
+    if hasTrailingImage { drawIcon(at: x + displayedTextWidth + iconGap) }
 
   }
 }

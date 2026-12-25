@@ -398,6 +398,9 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
 
   private func show(_ menu: NSMenu, at anchor: NSView, appearance: NSAppearance, preferredEdge: NSRectEdge) {
     popover.behavior = .transient
+    // AppKit animates both opening and closing when this is true; a
+    // closing popover then retains its key monitor and anchor highlight.
+    // Keep ownership/dismissal synchronous; optional feedback is presentation-only.
     popover.animates = false
     popover.delegate = self
     popover.appearance = appearance
@@ -420,6 +423,13 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
     Self.current = self
     popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: preferredEdge)
     guard popover.isShown else { Self.current = nil; closeMenus(); return }
+    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+      body.wantsLayer = true
+      let reveal = CABasicAnimation(keyPath: "opacity")
+      reveal.fromValue = 0.90; reveal.toValue = 1; reveal.duration = 0.12
+      reveal.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      body.layer?.add(reveal, forKey: "dropdown.reveal")
+    }
     // A settings sheet or utility window may keep the parent as key window.
     // Scope navigation to this transient menu and its parent; no global hotkeys.
     localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -448,6 +458,7 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
   }
 
   func popoverDidClose(_ notification: Notification) {
+    body.layer?.removeAnimation(forKey: "dropdown.reveal")
     if let localMonitor { NSEvent.removeMonitor(localMonitor); self.localMonitor = nil }
     (anchor as? ModernButton)?.resetTransientHighlight()
     closeMenus()
@@ -471,14 +482,15 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
       let shortcutWidth: CGFloat = item.keyEquivalent.isEmpty ? 0 : 55
       return titleWidth + imageWidth + 35 + shortcutWidth
     }.max() ?? 0
-    let width: CGFloat = min(390, max(168, max(anchor?.bounds.width ?? 0, contentWidth)))
+    let screenWidth = anchor?.window?.screen?.visibleFrame.width ?? 640
+    let width: CGFloat = min(390, max(120, screenWidth - 32), max(168, max(anchor?.bounds.width ?? 0, contentWidth)))
     let maxHeight = min(390, max(90, (anchor?.window?.screen?.visibleFrame.height ?? 640) - 100))
     var y: CGFloat = 0
     rows = items.enumerated().map { index, item in
       let row = DropdownRow(item, reservesImage: hasIcons, chosen: item.map {
         owner?.pullsDown == false && owner?.selectedItem === $0
       } ?? false)
-      row.frame = NSRect(x: 0, y: y, width: width - 10, height: item?.isSeparatorItem == true ? 9 : 27)
+      row.frame = NSRect(x: 0, y: y, width: width - 12, height: item?.isSeparatorItem == true ? 9 : 28)
       y += row.frame.height
       row.target = self
       row.action = #selector(rowClicked(_:))
@@ -487,24 +499,27 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
       document.addSubview(row)
       return row
     }
-    let height = min(maxHeight, y + 10)
+    let height = min(maxHeight, y + 12)
     body.frame.size = NSSize(width: width, height: height)
     popover.contentSize = body.frame.size
-    scroll.frame = NSRect(x: 5, y: 5, width: width - 10, height: height - 10)
-    scroll.hasVerticalScroller = y > height - 10
-    document.frame = NSRect(x: 0, y: 0, width: width - 10, height: y)
+    scroll.frame = NSRect(x: 6, y: 6, width: width - 12, height: height - 12)
+    scroll.hasVerticalScroller = y > height - 12
+    document.frame = NSRect(x: 0, y: 0, width: width - 12, height: y)
     scroll.contentView.scroll(to: .zero)
     scroll.reflectScrolledClipView(scroll.contentView)
     let desired = priorItem ?? (root && owner?.pullsDown == false ? owner?.selectedItem : nil)
-    setFocus(desired.flatMap { selection in items.firstIndex { $0 === selection } }, reveal: true)
+    let checked = items.firstIndex { $0?.state == .on }
+    let initial = desired.flatMap { selection in items.firstIndex { $0 === selection } }
+      ?? checked ?? rows.firstIndex(where: { $0.isEnabled })
+    setFocus(initial, reveal: true)
   }
 
   private func setFocus(_ index: Int?, reveal: Bool) {
     let candidate = index.flatMap { rows.indices.contains($0) && rows[$0].isEnabled ? $0 : nil }
-    if let focused { rows[focused].hasMenuFocus = false }
+    if let focused, rows.indices.contains(focused) { rows[focused].hasMenuFocus = false }
     focused = candidate
     if let candidate {
-      rows[candidate].hasMenuFocus = true
+      rows[candidate].hasMenuFocus = reveal
       if reveal { document.scrollToVisible(rows[candidate].frame) }
     }
   }
@@ -636,7 +651,7 @@ private final class DropdownBody: NSView {
   override func draw(_ dirtyRect: NSRect) {
     super.draw(dirtyRect)
     guard drawsPanel else { return }
-    let panel = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 9, yRadius: 9)
+    let panel = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
     let look = DropdownLook(effectiveAppearance)
     look.surface.setFill()
     panel.fill()
@@ -654,6 +669,7 @@ private final class DropdownRow: NSButton {
   private let reservesImage: Bool
   private let chosen: Bool
   var hasMenuFocus = false { didSet { needsDisplay = true } }
+  private var hovered = false { didSet { needsDisplay = true } }
   var onHover: (() -> Void)?
 
   init(_ item: NSMenuItem?, reservesImage: Bool, chosen: Bool) {
@@ -680,7 +696,8 @@ private final class DropdownRow: NSButton {
     trackingAreas.forEach(removeTrackingArea)
     addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
   }
-  override func mouseEntered(with event: NSEvent) { onHover?() }
+  override func mouseEntered(with event: NSEvent) { hovered = isEnabled; onHover?() }
+  override func mouseExited(with event: NSEvent) { hovered = false }
 
   private var hint: String {
     guard let item, !item.keyEquivalent.isEmpty else { return "" }
@@ -696,9 +713,12 @@ private final class DropdownRow: NSButton {
       NSRect(x: 4, y: bounds.midY.rounded(), width: bounds.width - 8, height: 1).fill()
       return
     }
-    if hasMenuFocus && isEnabled {
-      look.hover.setFill()
-      NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 1), xRadius: 5, yRadius: 5).fill()
+    let selectionShape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 1), xRadius: 6, yRadius: 6)
+    if isEnabled && (hovered || isHighlighted || hasMenuFocus) {
+      (isHighlighted ? ModernPalette.pressed : look.hover).setFill(); selectionShape.fill()
+    }
+    if hasMenuFocus && isEnabled && !hovered {
+      ModernPalette.accent.setStroke(); selectionShape.lineWidth = 1; selectionShape.stroke()
     }
     let color = isEnabled ? look.text : look.muted
     func glyph(_ value: String, x: CGFloat, size: CGFloat = 11, color: NSColor) {
@@ -712,8 +732,12 @@ private final class DropdownRow: NSButton {
         respectFlipped: true, hints: nil)
     }
     let marker = item?.submenu != nil ? "›" : chosen || item?.state == .on ? "✓" : item?.state == .mixed ? "−" : ""
-    let trailing = marker.isEmpty ? 7.0 : 24.0
-    if !marker.isEmpty { glyph(marker, x: bounds.width - 17, color: item?.submenu == nil ? ModernPalette.accent : look.muted) }
+    let trailing = marker.isEmpty ? 8.0 : 24.0
+    if marker == "›" {
+      let x = bounds.width - 14, y = bounds.midY
+      let arrow = NSBezierPath(); arrow.move(to: NSPoint(x: x - 2, y: y - 3)); arrow.line(to: NSPoint(x: x + 1, y: y)); arrow.line(to: NSPoint(x: x - 2, y: y + 3))
+      look.muted.setStroke(); arrow.lineWidth = 1.15; arrow.lineCapStyle = .round; arrow.lineJoinStyle = .round; arrow.stroke()
+    } else if !marker.isEmpty { glyph(marker, x: bounds.width - 17, color: ModernPalette.accent) }
     let hintWidth = hint.isEmpty ? 0 : ceil((hint as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width) + 9
     if !hint.isEmpty { glyph(hint, x: bounds.width - trailing - hintWidth + 4, color: look.muted) }
     let leading: CGFloat = reservesImage ? 29 : 8

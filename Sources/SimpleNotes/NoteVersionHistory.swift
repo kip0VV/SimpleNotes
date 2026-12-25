@@ -15,10 +15,11 @@ struct NoteVersion: Codable, Equatable {
   }
 
   static func read(_ content: String, url: URL) -> NoteVersion {
-    let lines = content.components(separatedBy: "\n")
+    let visibleContent = NoteLinkIdentity.displayContent(content)
+    let lines = visibleContent.components(separatedBy: "\n")
     let header = NoteMetadata.hasHeader(lines)
     return NoteVersion(title: header ? lines[0] : url.deletingPathExtension().lastPathComponent,
-      body: header ? lines.dropFirst(lines[3].isEmpty ? 4 : 3).joined(separator: "\n") : content)
+      body: header ? lines.dropFirst(lines[3].isEmpty ? 4 : 3).joined(separator: "\n") : visibleContent)
   }
 }
 

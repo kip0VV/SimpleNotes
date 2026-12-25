@@ -124,7 +124,7 @@ final class NativePlanningWorkspace: NSView {
     }
     externalNotice.isHidden = matchingID == nil || window == nil
     if matchingID == "board" {
-      externalMessage.stringValue = "Полотно открыто в отдельном окне"
+      externalMessage.stringValue = "Полотно дат открыто в отдельном окне"
       externalButton.setAccessibilityLabel("Показать окно полотна дат")
     } else if matchingID == "reminders" {
       externalMessage.stringValue = "Напоминания открыты в отдельном окне"

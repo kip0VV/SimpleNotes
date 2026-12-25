@@ -50,6 +50,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   private var noteIndex: [String: NoteNode] = [:]
   private var surfaces: [NSView] = []
   private var sidebarSurfaces: [NSView] = []
+  private var appliedStyleKey: String?
 
   private func label(_ title: String, _ size: CGFloat, bold: Bool = false) -> NSTextField {
     let text = NSTextField(labelWithString: title)
@@ -230,6 +231,11 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     root.translatesAutoresizingMaskIntoConstraints = false
     let content = window.contentView!
     contentHost = content
+    content.identifier = NSUserInterfaceItemIdentifier("remindersContentHost")
+    // This actual root is moved out of the window when docked. A window
+    // background alone cannot paint its margins and the gaps between children.
+    content.wantsLayer = true
+    content.layer?.backgroundColor = ModernPalette.sidebar.cgColor
     content.addSubview(root)
     NSLayoutConstraint.activate([
       root.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
@@ -246,12 +252,30 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
   func applyStyle() {
+    window?.appearance = nil
     window?.backgroundColor = ModernPalette.sidebar
+    contentHost?.appearance = nil
+    contentHost?.layer?.backgroundColor = ModernPalette.sidebar.cgColor
     surfaces.forEach { $0.layer?.backgroundColor = ModernPalette.surface.cgColor }
     sidebarSurfaces.forEach { $0.layer?.backgroundColor = ModernPalette.sidebar.cgColor }
     (headerBell as? NSImageView)?.contentTintColor = ModernPalette.accent
-    // Regenerate row-specific accent colors without changing selection or filters.
-    applyFilter()
+    func invalidate(_ view: NSView) {
+      view.needsDisplay = true
+      view.subviews.forEach(invalidate)
+    }
+    if let contentHost { invalidate(contentHost) }
+    // Repaint only realized rows. The already-filtered model, selection and
+    // exact scroll position remain untouched (including initial cold mount).
+    let key = "\(ModernPalette.dark)|\(app.defaults.string(forKey: "appearance") ?? "system")|\(ModernPalette.reduceTransparency)"
+    guard appliedStyleKey != key else { return }
+    appliedStyleKey = key
+    guard table.numberOfRows > 0 else { return }
+    let visible = table.rows(in: table.visibleRect)
+    guard visible.location != NSNotFound, visible.location < table.numberOfRows else { return }
+    for row in visible.location..<min(NSMaxRange(visible), table.numberOfRows) {
+      let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false)
+      (cell?.subviews.first as? ReminderRowCard)?.applyStyle()
+    }
   }
 
   func refresh(_ reminders: [ActiveReminder]) {
@@ -316,6 +340,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   func setHostedInWorkspace(_ hosted: Bool) {
     guard hosted != hostedInWorkspace else { return }
     hostedInWorkspace = hosted
+    applyStyle()
     headerTitle?.isHidden = hosted; headerBell?.isHidden = hosted
     headerHeight?.constant = hosted ? 42 : 60
     controlsHeight?.constant = hosted ? 36 : 42
@@ -388,6 +413,9 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   }
 
   func applyFilter(now: Date = Date()) {
+    // NSPopUpButton.item(at:) raises an Objective-C exception on an empty
+    // menu, rather than returning nil. Cold styling/filter events are safe.
+    guard folders.numberOfItems >= 2 else { return }
     let selected = selectedReminder?.path
     for option in filterButtons {
       option.showsSelection = true
@@ -469,6 +497,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     more.tag = row; more.toolTip = "Действия напоминания"
     more.setAccessibilityLabel("Действия напоминания")
     let card = ReminderRowCard(views: [time, captions, more]); card.spacing = 16
+    card.timeLabel = time
     card.edgeInsets = NSEdgeInsets(top: 6, left: 14, bottom: 6, right: 8)
     card.wantsLayer = true; card.layer?.cornerRadius = 6
     card.rowSelected = table.selectedRow == row
@@ -597,6 +626,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
 /// Selection remains legible in a non-key window; hover never masquerades
 /// as selection and never changes the row's geometry.
 private final class ReminderRowCard: NSStackView {
+  weak var timeLabel: NSTextField?
   var rowSelected = false { didSet { updateTint() } }
   private var hovering = false
   private var rowTracking: NSTrackingArea?
@@ -628,6 +658,11 @@ private final class ReminderRowCard: NSStackView {
   }
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
+    applyStyle()
+  }
+  func applyStyle() {
+    timeLabel?.textColor = ModernPalette.accent
+    needsDisplay = true
     updateTint()
   }
   @objc private func windowActivityChanged(_ notification: Notification) { hovering = false; updateTint() }

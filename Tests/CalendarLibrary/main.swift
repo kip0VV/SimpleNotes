@@ -57,6 +57,7 @@ let notes = NotesApp()
 notes.calendarBackend = backend
 notes.defaults.set(fixture.path, forKey: "notesDirectory")
 notes.defaults.set(true, forKey: "sidebarHidden")
+notes.defaults.set(false, forKey: "startupShowHome")
 notes.pendingRegularWindow = true
 try write("Встреча по проекту.md", "# Обсудить проект\n\n**Повестка:** план запуска\n- [ ] Подготовить [документ](https://example.com)\n- [x] Позвать команду")
 try write("Учёба/Тригонометрия.md", "Формулы синуса и косинуса. Подготовка к экзамену.")
@@ -68,6 +69,8 @@ notes.openNote(fixture.appendingPathComponent("Встреча по проект�
 let settings = NotesSettingsController(app: notes)
 notes.settingsController = settings
 notes.refreshCalendarControls()
+check(settings.calendarIntegration.superview != nil && settings.calendarIntegration.target != nil && backend.accessRequests == 0,
+      "Calendar setting is visible but startup never requests authorization")
 check(notes.calendarButton.isHidden && notes.quickCalendarButton.isHidden, "Calendar buttons hidden initially")
 notes.editCurrentNoteCalendar()
 check(backend.accessRequests == 0 && notes.calendarEditor == nil, "Calendar actions never request permission outside settings")
@@ -81,12 +84,12 @@ check(notes.outline.action == #selector(NotesApp.openClickedNote), "Compact list
 // Settings are the only permission entry point, including denial and re-enabling.
 backend.grantAccess = false
 settings.calendarIntegration.state = .on
-settings.toggleCalendarIntegration()
+check(NSApp.sendAction(settings.calendarIntegration.action!, to: settings.calendarIntegration.target, from: settings.calendarIntegration), "Actual Calendar setting action")
 check(backend.accessRequests == 1 && !notes.calendarIntegrationAvailable, "Denied request leaves integration off")
 check(notes.calendarButton.isHidden && !settings.calendarStatus.stringValue.isEmpty, "Denial hides button and explains access")
 backend.grantAccess = true
 settings.calendarIntegration.state = .on
-settings.toggleCalendarIntegration()
+check(NSApp.sendAction(settings.calendarIntegration.action!, to: settings.calendarIntegration.target, from: settings.calendarIntegration), "Actual Calendar setting action")
 check(backend.accessRequests == 2 && notes.calendarIntegrationAvailable, "Settings permission enables integration")
 check(notes.calendarButton.isHidden && notes.quickCalendarButton.isHidden, "Legacy calendar buttons stay hidden after permission")
 notes.keyboardContextURL = notes.currentURL
@@ -97,16 +100,16 @@ print("PASS calendar permissions: off by default, settings-only request, denial 
 
 // Quick note → one event, with readable content and an app link.
 notes.openQuickNote()
-check(notes.quickMode && notes.quickCalendarButton.isHidden && notes.calendarButton.isHidden, "Quick calendar button stays hidden with legacy permission")
+check(notes.quickMode && !notes.quickCalendarButton.isHidden && notes.calendarButton.isHidden, "Authorized quick Calendar has a real visible control")
 notes.editor.string = "# Приём у врача\n\n**Взять:** результаты анализов\n- [ ] Паспорт"
 notes.dirty = true
-notes.editCurrentNoteCalendar()
+notes.quickCalendarButton.performClick(nil)
 check(notes.currentURL != nil && notes.calendarEditor != nil, "Calendar action saves quick draft before opening editor")
 check(backend.events.isEmpty, "Opening calendar editor does not create an event")
 let cancelledEditor = notes.calendarEditor!
 cancelledEditor.cancel()
 check(notes.calendarEditor == nil && backend.events.isEmpty && notes.quickCalendarButton.state == .off, "Cancel leaves note unlinked")
-notes.editCurrentNoteCalendar()
+notes.quickCalendarButton.performClick(nil)
 let editor = notes.calendarEditor!
 check(editor.titleInput.stringValue == "Приём у врача", "Event title is readable rather than a file path or Markdown heading")
 check(editor.textPreview.string.contains("Взять: результаты анализов") && editor.textPreview.string.contains("☐ Паспорт"), "Event description cleans Markdown")
@@ -174,10 +177,10 @@ notes.synchronizeCalendarNote(at: renamed, title: "No access", body: "No writes"
 check(backend.saves == beforeDenied && backend.accessRequests == 2, "Revoked access never prompts or writes implicitly")
 backend.authorization = .authorized
 settings.calendarIntegration.state = .off
-settings.toggleCalendarIntegration()
+check(NSApp.sendAction(settings.calendarIntegration.action!, to: settings.calendarIntegration.target, from: settings.calendarIntegration), "Actual Calendar setting action")
 check(!notes.calendarIntegrationAvailable && backend.events.count == 1, "Turning off keeps existing calendar event")
 settings.calendarIntegration.state = .on
-settings.toggleCalendarIntegration()
+check(NSApp.sendAction(settings.calendarIntegration.action!, to: settings.calendarIntegration.target, from: settings.calendarIntegration), "Actual Calendar setting action")
 check(backend.accessRequests == 2 && notes.calendarIntegrationAvailable, "Re-enable granted permission without new request")
 notes.storeLibraryState(at: fixture)
 notes.restoreLibraryState(at: fixture.appendingPathComponent("other"))

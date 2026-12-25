@@ -312,7 +312,7 @@ struct FreeCanvasStore {
     }
     let document = try JSONDecoder().decode(FreeCanvasDocument.self, from: bytes)
     guard (1...2).contains(document.version) else {
-      throw NSError(domain: "SimpleNotes.Canvas", code: 1, userInfo: [NSLocalizedDescriptionKey: "Это полотно сохранено в другой версии SimpleNotes. Исходный файл не изменён."])
+      throw NSError(domain: "SimpleNotes.Canvas", code: 1, userInfo: [NSLocalizedDescriptionKey: "Этот набросок сохранён в другой версии SimpleNotes. Исходный файл не изменён."])
     }
     return document
   }
@@ -450,7 +450,7 @@ extension FloatingWorkspace {
     if app.currentURL == nil {
       if app.titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
         app.editor.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        app.titleField.stringValue = "Свободная заметка"
+        app.titleField.stringValue = "Набросок"
       }
       guard app.saveCurrent() else { return }
     }
@@ -460,13 +460,13 @@ extension FloatingWorkspace {
       app.defaults.set(true, forKey: canvasPreference(id, "visible"))
       setVisible("editor", true)
       openCanvas(id)
-    } catch { app.showError("Не удалось открыть свободное полотно: " + error.localizedDescription) }
+    } catch { app.showError("Не удалось открыть набросок: " + error.localizedDescription) }
   }
 
   @objc func exportFreeCanvasNote() {
     guard !app.saveInProgress else { app.status.stringValue = "Дождись завершения сохранения…"; return }
     guard !app.quickMode, let note = app.currentURL, let id = try? FreeCanvasStore.id(for: note) else {
-      app.showError("Сначала открой заметку со свободным полотном.")
+      app.showError("Сначала открой заметку с наброском.")
       return
     }
     canvasBoard?.finishEditing()
@@ -475,7 +475,7 @@ extension FloatingWorkspace {
       guard app.saveCurrent(preservingExistingFile: true) else { return }
     }
     let panel = NSOpenPanel()
-    panel.title = "Куда сохранить заметку и полотно?"
+    panel.title = "Куда сохранить заметку и набросок?"
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
     panel.canCreateDirectories = true
@@ -485,7 +485,7 @@ extension FloatingWorkspace {
     do {
       let result = try FreeCanvasStore(root: app.root).exportNote(note, id: id, to: directory)
       NSWorkspace.shared.activateFileViewerSelecting([result])
-    } catch { app.showError("Не удалось экспортировать заметку и полотно: " + error.localizedDescription) }
+    } catch { app.showError("Не удалось экспортировать заметку и набросок: " + error.localizedDescription) }
   }
 
   @objc func showRegularNote() {
@@ -497,7 +497,7 @@ extension FloatingWorkspace {
     // retained by the existing root/ID queue; the text view must not imply it
     // is already safe on disk just because the canvas is no longer visible.
     if let id, unsavedCanvasDocuments[app.root]?[id] != nil {
-      app.status.stringValue = "Доска не сохранена"
+      app.status.stringValue = "Набросок не сохранён"
     }
     if app.mode.selectedSegment == 0 { app.window.makeFirstResponder(app.editor) }
   }
@@ -532,7 +532,7 @@ extension FloatingWorkspace {
           } catch {
             self.unsavedCanvasDocuments[store.root, default: [:]][id] = value
             self.canvasBoard?.showSaveStatus("Изменено · не сохранено")
-            self.app.showError("Полотно не сохранилось на диск. Не закрывай приложение, пока не устранишь ошибку: " + error.localizedDescription)
+            self.app.showError("Набросок не записался на диск. Не закрывай приложение, пока не устранишь ошибку: " + error.localizedDescription)
           }
         }, onViewport: { [weak self] state in
           guard let self else { return }
@@ -551,7 +551,7 @@ extension FloatingWorkspace {
       installCanvas(board, id: id)
     } catch {
       app.defaults.set(false, forKey: canvasPreference(id, "visible"))
-      app.showError("Не удалось прочитать полотно: " + error.localizedDescription)
+      app.showError("Не удалось прочитать набросок: " + error.localizedDescription)
     }
   }
 
@@ -584,7 +584,7 @@ extension FloatingWorkspace {
           pending[id] = nil
         } catch {
           unsavedCanvasDocuments[root] = pending
-          app.showError("Не удалось сохранить полотно. Приложение пока не закрыто: " + error.localizedDescription)
+          app.showError("Не удалось сохранить набросок. Приложение пока не закрыто: " + error.localizedDescription)
           return false
         }
       }

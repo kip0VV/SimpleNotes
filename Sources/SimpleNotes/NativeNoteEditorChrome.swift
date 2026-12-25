@@ -5,7 +5,7 @@ import Cocoa
 /// The workspace remains the only owner of both live surfaces and their saves.
 final class NativeNoteEditorChrome: NSStackView {
   private weak var workspace: FloatingWorkspace?
-  private let modes = NSSegmentedControl(labels: ["Текст", "Доска"], trackingMode: .selectOne,
+  private let modes = NSSegmentedControl(labels: ["Текст", "Набросок"], trackingMode: .selectOne,
                                          target: nil, action: nil)
   private enum BoardAvailability: Equatable { case absent, present, unreadable }
   private var availability: BoardAvailability = .absent
@@ -28,7 +28,7 @@ final class NativeNoteEditorChrome: NSStackView {
     modes.action = #selector(selectMode(_:))
     modes.segmentStyle = .rounded
     modes.setWidth(48, forSegment: 0)
-    modes.setWidth(53, forSegment: 1)
+    modes.setWidth(76, forSegment: 1)
     modes.setAccessibilityLabel("Режим заметки")
     modes.identifier = NSUserInterfaceItemIdentifier("nativeNoteBoardModes")
     modes.focusRingType = .default
@@ -65,7 +65,7 @@ final class NativeNoteEditorChrome: NSStackView {
   }
 
   var boardCommandTitle: String {
-    availability == .absent ? "Добавить доску" : "Открыть доску"
+    availability == .absent ? "Добавить набросок" : "Открыть набросок"
   }
 
   @objc private func selectMode(_ sender: NSSegmentedControl) {
@@ -75,4 +75,55 @@ final class NativeNoteEditorChrome: NSStackView {
     // If Save/board opening was cancelled or failed, show the actual state.
     refresh(forceRead: true)
   }
+}
+
+
+extension NotesApp {
+  /// One action for the visible signed Reading control, mini window and menu.
+  /// The existing editor and WKWebView own their content; no duplicate note.
+  @objc func toggleNoteReading() {
+    let reading = mode.selectedSegment == 1 && floatingWorkspace?.canvasBoard == nil
+    setNoteReading(!reading)
+  }
+
+  func setNoteReading(_ reading: Bool) {
+    if isHomeVisible { showWorkArea() }
+    if readingFocus.isActive {
+      if reading { return }
+      leaveReadingFocus()
+    }
+    if floatingWorkspace?.isStandardPlanningVisible == true { floatingWorkspace?.recordActiveNote() }
+    if floatingWorkspace?.canvasBoard != nil { floatingWorkspace?.showRegularNote() }
+    let targetMode = reading ? 1 : 0
+    if mode.selectedSegment != targetMode { mode.selectedSegment = targetMode }
+    changeMode()
+    window.makeFirstResponder(reading ? ((preview as NSView?) ?? previewContainer) : editor)
+  }
+
+  func configureNoteReadingControl(_ button: ModernButton, identifier: String) {
+    button.target = self
+    button.action = #selector(toggleNoteReading)
+    button.imagePosition = .imageLeading
+    button.role = .plain
+    button.controlSize = .small
+    button.focusRingType = .default
+    button.setAccessibilityIdentifier(identifier)
+    button.setContentCompressionResistancePriority(.required, for: .horizontal)
+    updateNoteReadingControl(button)
+  }
+
+  func updateNoteReadingControl(_ button: ModernButton) {
+    let reading = mode.selectedSegment == 1 && floatingWorkspace?.canvasBoard == nil
+    let title = reading ? "Редактировать" : "Чтение"
+    button.title = title
+    button.image = NSImage(systemSymbolName: reading ? "square.and.pencil" : "book", accessibilityDescription: nil)
+    button.setAccessibilityLabel(title)
+    let binding = noteActions.first { $0.id == (reading ? "editor" : "preview") }
+      .map { actionBinding($0).0.isEmpty ? "" : " · " + bindingLabel($0) } ?? ""
+    button.toolTip = title + binding
+    button.invalidateIntrinsicContentSize()
+    button.needsDisplay = true
+  }
+
+  func updateQuickReadingButton() { updateNoteReadingControl(quickReadingButton) }
 }
