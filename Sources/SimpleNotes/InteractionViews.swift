@@ -260,22 +260,16 @@ final class SnapOutline: NSOutlineView {
   func showGuide(at y: CGFloat, indent: CGFloat) {
     if guide.superview == nil {
       guide.wantsLayer = true
-      guide.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
       guide.layer?.cornerRadius = 1.5
       addSubview(guide)
     }
-    let frame = NSRect(x: indent, y: y - 1.5, width: max(30, bounds.width - indent - 8), height: 3)
-    let wasHidden = guide.isHidden || guide.frame == .zero
+    let next = NSRect(x: indent, y: y - 1.5, width: max(30, bounds.width - indent - 8), height: 3)
+    // Drag targets must follow the actual validated insertion point immediately.
+    // No tween/lag and no repeated work for the same target, including when
+    // Reduce Motion is enabled. Reuse the lightweight view; never reload rows.
+    guide.layer?.backgroundColor = ModernPalette.accent.cgColor
+    if guide.frame != next { guide.frame = next }
     guide.isHidden = false
-    if wasHidden {
-      guide.frame = frame
-    } else {
-      NSAnimationContext.runAnimationGroup { context in
-        context.duration = 0.12
-        context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        guide.animator().frame = frame
-      }
-    }
   }
   override func draggingExited(_ sender: NSDraggingInfo?) {
     guide.isHidden = true

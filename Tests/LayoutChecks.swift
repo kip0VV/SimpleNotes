@@ -41,9 +41,13 @@ func runLayoutChecks(notes: NotesApp) {
   notes.toggleAutoHide()
   check(notes.autoHide.state == .off && notes.menuVisible, "Disabling auto-hide reveals sidebar")
   let frame = notes.window.frame
+  notes.applyHeaderScale(1.0)
+  let baselineHeading = notes.headingLabel.font!.pointSize
+  let baselineTitle = notes.titleField.font!.pointSize
   notes.applyHeaderScale(1.2)
-  check(abs(notes.headingLabel.font!.pointSize - 28.8) < 0.1 && abs(notes.titleField.font!.pointSize - 33.6) < 0.1,
-               "Header fonts scale proportionally")
+  check(abs(notes.headingLabel.font!.pointSize - baselineHeading * 1.2) < 0.1 &&
+        abs(notes.titleField.font!.pointSize - baselineTitle * 1.2) < 0.1,
+               "Header fonts scale proportionally from the actual layout's title style")
   check(notes.window.frame == frame && abs(notes.headerHeight.constant - 177.6) < 0.1,
                "Header resizing keeps outer window size")
   notes.applyTopicScale(1.4)

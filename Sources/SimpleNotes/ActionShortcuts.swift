@@ -25,14 +25,14 @@ extension NotesApp {
       NoteAction(id: "noteFindNext", title: "Следующее совпадение", group: "Навигация", key: "g"),
       NoteAction(id: "noteFindPrevious", title: "Предыдущее совпадение", group: "Навигация", key: "g", modifiers: [.command, .shift]),
       NoteAction(
-        id: "sidebar", title: "Показать / скрыть меню", group: "Навигация", key: "m",
+        id: "sidebar", title: "Показать / скрыть библиотеку", group: "Навигация", key: "m",
         modifiers: [.command, .shift]),
       NoteAction(
-        id: "preview", title: "Рендер заметки", group: "Навигация", key: "p",
+        id: "preview", title: "Чтение", group: "Навигация", key: "p",
         modifiers: [.command, .shift]),
-      NoteAction(id: "readingFocus", title: "Рендер на всё окно", group: "Навигация", key: "f",
+      NoteAction(id: "readingFocus", title: "Чтение на всё окно", group: "Навигация", key: "f",
         modifiers: [.command, .shift]),
-      NoteAction(id: "editor", title: "Вернуться в редактор", group: "Навигация", key: "e"),
+      NoteAction(id: "editor", title: "Редактировать текст", group: "Навигация", key: "e"),
       NoteAction(id: "recent", title: "Недавние заметки", group: "Навигация"),
       NoteAction(id: "folder", title: "Открыть папку темы в Finder", group: "Навигация"),
       NoteAction(id: "dateBoard", title: "Полотно дат", group: "Навигация", key: "d", modifiers: [.command, .shift]),
@@ -57,7 +57,7 @@ extension NotesApp {
       NoteAction(id: "code", title: "Код", group: "Форматирование", formatTag: 7),
       NoteAction(
         id: "link", title: "Добавить ссылку", group: "Форматирование", key: "k", formatTag: 8),
-      NoteAction(id: "actions", title: "Меню действий записи / папки", group: "Работа с файлами"),
+      NoteAction(id: "actions", title: "Действия с заметкой / папкой", group: "Работа с файлами"),
       NoteAction(id: "rename", title: "Переименовать запись / папку", group: "Работа с файлами"),
       NoteAction(id: "duplicate", title: "Создать копию", group: "Работа с файлами"),
       NoteAction(id: "trash", title: "Переместить в Корзину…", group: "Работа с файлами"),
@@ -66,7 +66,7 @@ extension NotesApp {
       NoteAction(
         id: "notifications", title: "Включить / выключить уведомления", group: "Напоминания"),
       NoteAction(id: "dates", title: "Показать / скрыть дату", group: "Оформление"),
-      NoteAction(id: "autoHide", title: "Автоскрытие бокового меню", group: "Оформление"),
+      NoteAction(id: "autoHide", title: "Автоскрытие библиотеки", group: "Оформление"),
       NoteAction(id: "theme", title: "Следующая тема приложения", group: "Оформление"),
     ]
   }
@@ -87,26 +87,133 @@ extension NotesApp {
     return (key, NSEvent.ModifierFlags(rawValue: modifiers))
   }
 
-  func installActionShortcuts(in menu: NSMenu) {
-    let parent = NSMenuItem()
-    let actions = NSMenu(title: "Заметки")
-    notesActionsMenu = actions
-    actions.delegate = self
-    var group = ""
-    for action in noteActions {
-      if !group.isEmpty && action.group != group { actions.addItem(.separator()) }
-      group = action.group
-      let item = NSMenuItem(
-        title: action.title, action: #selector(performNoteAction(_:)), keyEquivalent: "")
+  // The key-binding model stays unchanged; only the menu placement changes.
+  // One menu item per configurable action keeps shortcuts and the menu in sync.
+  private func addShortcutItems(_ ids: [String], to menu: NSMenu) {
+    for id in ids {
+      guard let action = noteActions.first(where: { $0.id == id }) else { continue }
+      let item = NSMenuItem(title: action.title, action: #selector(performNoteAction(_:)), keyEquivalent: "")
       item.target = self
       item.representedObject = action.id
       shortcutMenuItems[action.id] = item
-      actions.addItem(item)
+      menu.addItem(item)
     }
-    parent.submenu = actions
-    menu.insertItem(parent, at: 1)
+  }
+
+  private func addMenuCommand(_ title: String, _ selector: Selector, to menu: NSMenu) {
+    let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
+    item.target = self
+    menu.addItem(item)
+  }
+
+  func installActionShortcuts(in menu: NSMenu) {
+    let actions = NSMenu(title: "Заметка")
+    notesActionsMenu = actions
+    actions.delegate = self
+    addShortcutItems(["new", "normalWindow", "save", "topic"], to: actions)
+    actions.addItem(.separator())
+    addShortcutItems(["rename", "duplicate"], to: actions)
+    addMenuCommand("В избранное / убрать из избранного", #selector(toggleActiveFavoriteFromMenu), to: actions)
+    let move = NSMenuItem(title: "Переместить в…", action: nil, keyEquivalent: "")
+    move.submenu = NSMenu(title: "Переместить в…")
+    actions.addItem(move)
+    addMenuCommand("История версий…", #selector(showNoteHistory), to: actions)
+    addMenuCommand("Экспорт PDF…", #selector(openPDFExportSettings), to: actions)
+    addMenuCommand("Экспорт заметки и доски…", #selector(exportNoteBoardFromMenu), to: actions)
+    actions.addItem(.separator())
+    addShortcutItems(["reminder", "cancelReminder", "trash", "actions"], to: actions)
+    addMenuCommand("Группировать заметки по смыслу…", #selector(groupNotesByMeaning), to: actions)
+    let notesItem = NSMenuItem(title: "Заметка", action: nil, keyEquivalent: "")
+    notesItem.submenu = actions
+    menu.insertItem(notesItem, at: 1)
+
+    let insertion = NSMenu(title: "Вставка")
+    addShortcutItems(["link", "tasks"], to: insertion)
+    addMenuCommand("Доска…", #selector(showNoteBoardFromMenu), to: insertion)
+    let insertItem = NSMenuItem(title: "Вставка", action: nil, keyEquivalent: "")
+    insertItem.submenu = insertion
+    menu.insertItem(insertItem, at: 2)
+
+    let planning = NSMenu(title: "План")
+    addMenuCommand("План дня", #selector(showDayPlanFromMenu), to: planning)
+    addMenuCommand("Напоминания", #selector(showAllReminders), to: planning)
+    addShortcutItems(["dateBoard", "noteToDateBoard", "notifications"], to: planning)
+    let planItem = NSMenuItem(title: "План", action: nil, keyEquivalent: "")
+    planItem.submenu = planning
+    menu.insertItem(planItem, at: 3)
+
+    if let editMenu = menu.items.compactMap(\.submenu).first(where: { $0.title == "Правка" }) {
+      editMenu.addItem(.separator())
+      let formatItem = NSMenuItem(title: "Форматирование", action: nil, keyEquivalent: "")
+      let formats = NSMenu(title: "Форматирование")
+      addShortcutItems(["bold", "italic", "heading1", "heading2", "heading3", "bullets", "numbers", "quote", "code"], to: formats)
+      formatItem.submenu = formats
+      editMenu.addItem(formatItem)
+    }
+    // Register the whole shortcut map before constructing the native window.
+    // The workspace replaces this initial View menu with its panel-aware one.
+    let initialView = NSMenu(title: "Вид")
+    appendViewActionShortcuts(to: initialView)
+    let initialViewItem = NSMenuItem(title: "Вид", action: nil, keyEquivalent: "")
+    initialViewItem.submenu = initialView
+    menu.insertItem(initialViewItem, at: max(1, menu.numberOfItems - 1))
     updateActionShortcuts()
   }
+
+  func appendViewActionShortcuts(to menu: NSMenu) {
+    if let sidebar = menu.items.first(where: { ($0.representedObject as? String) == "sidebar" }) {
+      shortcutMenuItems["sidebar"] = sidebar
+    } else { addShortcutItems(["sidebar"], to: menu) }
+    menu.addItem(.separator())
+    addShortcutItems(["search", "noteFind", "noteFindNext", "noteFindPrevious", "refresh", "recent"], to: menu)
+    menu.addItem(.separator())
+    addShortcutItems(["preview", "editor", "readingFocus", "zoomIn", "zoomOut", "zoomReset"], to: menu)
+    addMenuCommand("Комфортная ширина текста", #selector(toggleReadableNoteWidth), to: menu)
+    menu.addItem(.separator())
+    addShortcutItems(["folder", "library", "dates", "theme", "autoHide"], to: menu)
+    updateActionShortcuts()
+  }
+
+  func menuDocumentURL() -> URL? {
+    if window.firstResponder === outline, outline.selectedRow >= 0, let node = outline.item(atRow: outline.selectedRow) as? NoteNode {
+      return node.url
+    }
+    return currentURL
+  }
+
+  func updateNoteActionMenu(_ menu: NSMenu) {
+    let url = menuDocumentURL()
+    let entry = url.map { $0.standardizedFileURL }
+    if let favorite = menu.items.first(where: { $0.action == #selector(toggleActiveFavoriteFromMenu) }) {
+      favorite.title = entry.map { isFavorite($0) } == true ? "Убрать из избранного" : "В избранное"
+    }
+    if let grouping = menu.items.first(where: { $0.action == #selector(groupNotesByMeaning) }) {
+      grouping.title = groupingJob == nil ? "Группировать заметки по смыслу…" : "Отменить анализ заметок"
+    }
+    guard let move = menu.items.first(where: { $0.title == "Переместить в…" }), let submenu = move.submenu else { return }
+    submenu.removeAllItems()
+    guard let url else { return }
+    func folders(_ nodes: [NoteNode]) -> [URL] { nodes.filter { $0.isFolder }.flatMap { [$0.url] + folders($0.children) } }
+    for target in [root] + folders(allNotes) where target != url && !target.path.hasPrefix(url.path + "/") && target != url.deletingLastPathComponent() {
+      let item = NSMenuItem(title: target == root ? "Без папки" : relativePath(target), action: #selector(contextMove(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = ["path": relativePath(url), "destination": relativePath(target)]
+      submenu.addItem(item)
+    }
+  }
+
+  @objc func toggleActiveFavoriteFromMenu() {
+    guard let url = menuDocumentURL(), (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true else { return }
+    let item = NSMenuItem()
+    item.representedObject = ["path": relativePath(url)]
+    contextFavorite(item)
+  }
+
+  @objc func openPDFExportSettings() { showPDFSettings() }
+
+  @objc func showDayPlanFromMenu() { showDayPlan(day: nil) }
+  @objc func showNoteBoardFromMenu() { floatingWorkspace?.showFreeCanvas() }
+  @objc func exportNoteBoardFromMenu() { floatingWorkspace?.exportFreeCanvasNote() }
 
   func installActionKeyMonitor() {
     if let monitor = actionKeyMonitor { NSEvent.removeMonitor(monitor) }
@@ -131,7 +238,7 @@ extension NotesApp {
         if board.handleClipboardShortcut(event) { return nil }
         if character == "z", flags == [.command] || flags == [.command, .shift] { return event }
       }
-      if self.floatingWorkspace?.isStandardPlanningVisible != true, self.mode.selectedSegment == 1, character == "z",
+      if self.floatingWorkspace?.isPlanningInputFocused != true, self.mode.selectedSegment == 1, character == "z",
         flags == [.command] || flags == [.command, .shift]
       {
         if flags.contains(.shift) {
@@ -160,7 +267,8 @@ extension NotesApp {
           return nil
         }
       }
-      if character == "\r", flags == [.command], saved["save"] == nil {
+      if character == "\r", flags == [.command], saved["save"] == nil,
+        self.floatingWorkspace?.isPlanningInputFocused != true {
         self.saveNote()
         return nil
       }
@@ -172,11 +280,8 @@ extension NotesApp {
     updateReadingFocusButton()
     if let action = noteActions.first(where: { $0.id == "normalWindow" }) {
       let suffix = actionBinding(action).0.isEmpty ? "" : "  " + bindingLabel(action)
-      expandButton.title = "Основное окно" + suffix
-      if quickMore.numberOfItems > 1 {
-        quickMore.item(at: 1)?.title = "Открыть основное окно" + suffix
-      }
-      expandButton.toolTip = "Продолжить эту же запись в полном окне"
+      expandButton.title = "Развернуть"
+      expandButton.toolTip = "Продолжить эту же запись в полном окне" + suffix
     }
     if let action = noteActions.first(where: { $0.id == "save" }) {
       let label = actionBinding(action).0.isEmpty ? "" : "  " + bindingLabel(action)
@@ -269,7 +374,8 @@ extension NotesApp {
     }
     func reserved(_ menu: NSMenu?) -> String? {
       for item in menu?.items ?? [] {
-        if item.action != #selector(performNoteAction(_:)), item.keyEquivalent == key,
+        if !shortcutMenuItems.values.contains(where: { $0 === item }),
+          item.action != #selector(performNoteAction(_:)), item.keyEquivalent == key,
           item.keyEquivalentModifierMask == modifiers
         {
           return item.title
@@ -296,14 +402,13 @@ extension NotesApp {
       "noteFindNext", "noteFindPrevious", "dates", "theme", "refresh"].contains(id) {
       leaveReadingFocus()
     }
-    if let workspace = floatingWorkspace, workspace.isStandardPlanningVisible {
+    if let workspace = floatingWorkspace, workspace.isPlanningInputFocused {
       if ["editor", "preview", "readingFocus", "noteFind"].contains(id) {
-        workspace.recordActiveNote()
+        window.makeFirstResponder(editor)
       } else if action.formatTag != nil || ["zoomIn", "zoomOut", "zoomReset", "rename",
         "duplicate", "trash", "reminder", "cancelReminder", "noteFindNext", "noteFindPrevious",
         "save", "noteToDateBoard", "actions", "folder"].contains(id) {
-        // Planning currently owns the visible content and the input focus.
-        // Never mutate/operate on a hidden note through its keyboard commands.
+        // A focused planning input must never mutate the adjacent document.
         return
       }
     }
@@ -326,7 +431,7 @@ extension NotesApp {
     }
     switch id {
     case "readingFocus": toggleReadingFocus()
-    case "normalWindow": expandQuickNote()
+    case "normalWindow": expandQuickNoteImmediately()
     case "new":
       if quickMode { openQuickNote() } else { newNote() }
     case "save": saveNote()

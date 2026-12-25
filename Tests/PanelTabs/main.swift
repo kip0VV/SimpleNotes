@@ -59,13 +59,12 @@ check(ws.groupedPanels.count == 2 && ws.activePanel == "sidebar","Hold to group"
 ws.selectPanel("editor");spin()
 check(!ws.main.isHidden && ws.sidebar.isHidden,"Switch tab")
 // A group sharing the editor must not shrink or cover the actual drawing area.
-let canvasMenu = NSApp.mainMenu!.item(withTitle: "Вид")!.submenu!
-let openCanvasItem = canvasMenu.item(withTitle: "Свободное полотно")!
-let openMarkdownItem = canvasMenu.item(withTitle: "Обычная заметка")!
+let canvasMenu = NSApp.mainMenu!.item(withTitle: "Вставка")!.submenu!
+let openCanvasItem = canvasMenu.items.first { $0.action == #selector(NotesApp.showNoteBoardFromMenu) }!
 defaults.set("light", forKey: "freeCanvas.background")
 defaults.set("none", forKey: "freeCanvas.grid")
 check(NSApp.sendAction(openCanvasItem.action!, to: openCanvasItem.target, from: openCanvasItem),
-      "Open grouped canvas using the real View menu")
+      "Open grouped canvas using the real Insert menu")
 spin()
 func findView(_ view: NSView, id: String) -> NSView? {
   if view.identifier?.rawValue == id { return view }
@@ -126,8 +125,9 @@ check(ws.activePanel == "editor" && !ws.main.isHidden &&
       notes.window.firstResponder === ws.canvasBoard?.subviews.first,
       "The note tab restores the canvas and its keyboard focus")
 checkCanvasRailLayout("Returning from library")
-check(NSApp.sendAction(openMarkdownItem.action!, to: openMarkdownItem.target, from: openMarkdownItem),
-      "Return to grouped Markdown via the View menu")
+let returnMarkdown = findView(ws.canvasBoard!, id: "canvasReturnToNote") as! NSButton
+check(returnMarkdown.isEnabled, "Return to grouped Markdown is available in the board")
+returnMarkdown.performClick(nil)
 spin()
 check(ws.canvasBoard == nil && ws.main.bodyLeading.constant == 40 &&
       findView(ws.main, id: "canvasDockedPanelTabs") == nil,

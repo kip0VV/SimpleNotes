@@ -107,6 +107,8 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   let pdfNotes = ModernPopUpButton(frame: .zero, pullsDown: false)
   let pdfExport = ModernButton(title: "Экспортировать PDF…", target: nil, action: nil)
   let pdfStatus = NSTextField(wrappingLabelWithString: "")
+  private let pdfProgress = NSProgressIndicator()
+  private var pdfOutcome: (library: URL, note: URL?, message: String, isError: Bool)?
   let pdfExporter = NotePDFExporter()
   var pdfSelection = PDFNoteSelection(notes: [], preferred: nil)
   var exportingPDF = false
@@ -116,6 +118,9 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     let toggle = NSSwitch()
     toggle.tag = preferences.firstIndex(of: option)!
     toggle.setAccessibilityLabel(option.title)
+    let ids = ["noteDate", "notifications", "favoriteFirst"]
+    toggle.setAccessibilityIdentifier("settings.preference." + ids[toggle.tag])
+    toggle.focusRingType = .default
     toggle.controlSize = .small
     toggle.target = self
     toggle.action = #selector(changePreference(_:))
@@ -310,6 +315,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     widgetEnabled.target = self
     widgetEnabled.action = #selector(toggleWidget)
     widgetEnabled.setAccessibilityIdentifier("settings.widgets.enabled")
+    widgetEnabled.focusRingType = .default
     widget.addArrangedSubview(widgetEnabled)
     refreshWidgets.target = self
     refreshWidgets.action = #selector(requestWidgetRefresh)
@@ -365,8 +371,22 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     pdfExport.action = #selector(exportPDF)
     export.addArrangedSubview(pdfExport)
     pdfStatus.textColor = .secondaryLabelColor
-    export.addArrangedSubview(pdfStatus)
-    pdfStatus.widthAnchor.constraint(equalTo: export.widthAnchor).isActive = true
+    pdfStatus.setAccessibilityIdentifier("settings.pdf.status")
+    pdfStatus.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    pdfStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    pdfProgress.style = .spinning
+    pdfProgress.controlSize = .small
+    pdfProgress.isIndeterminate = true
+    pdfProgress.isDisplayedWhenStopped = false
+    pdfProgress.isHidden = true
+    pdfProgress.setAccessibilityLabel("Создаётся PDF")
+    pdfProgress.widthAnchor.constraint(equalToConstant: 16).isActive = true
+    pdfProgress.heightAnchor.constraint(equalToConstant: 16).isActive = true
+    let pdfFeedback = NSStackView(views: [pdfProgress, pdfStatus])
+    pdfFeedback.alignment = .centerY
+    pdfFeedback.spacing = 8
+    export.addArrangedSubview(pdfFeedback)
+    pdfFeedback.widthAnchor.constraint(equalTo: export.widthAnchor).isActive = true
     section("Быстрая заметка", in: keyboard)
     let globalRow = NSStackView(views: [
       NSTextField(labelWithString: "Из любого приложения"), NSView(),
@@ -720,21 +740,51 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       pdfNotes.selectItem(at: pdfSelection.selectedIndex)
       pdfNotes.isEnabled = !exportingPDF && !notes.isEmpty
       pdfExport.isEnabled = !exportingPDF && pdfSelection.selectedURL != nil
-      if !exportingPDF { pdfStatus.stringValue = notes.isEmpty ? "Сначала сохрани хотя бы одну заметку." : "" }
+      refreshPDFStatus()
     } catch {
       pdfSelection = PDFNoteSelection(notes: [], preferred: nil)
       pdfNotes.removeAllItems()
       pdfNotes.isEnabled = false
       pdfExport.isEnabled = false
-      pdfStatus.stringValue = error.localizedDescription
+      if !exportingPDF {
+        pdfOutcome = (app.root, nil, error.localizedDescription, true)
+      }
+      refreshPDFStatus()
+    }
+  }
+  private func refreshPDFStatus() {
+    pdfProgress.isHidden = !exportingPDF
+    if exportingPDF {
+      pdfProgress.startAnimation(nil)
+      pdfStatus.textColor = .secondaryLabelColor
+      pdfStatus.stringValue = "Создаётся PDF…"
+      return
+    }
+    pdfProgress.stopAnimation(nil)
+    if let outcome = pdfOutcome,
+       outcome.library == app.root && outcome.note == pdfSelection.selectedURL {
+      pdfStatus.textColor = outcome.isError ? .systemRed : .secondaryLabelColor
+      pdfStatus.stringValue = outcome.message
+    } else {
+      pdfOutcome = nil
+      pdfStatus.textColor = .secondaryLabelColor
+      pdfStatus.stringValue = pdfSelection.notes.isEmpty ? "Сначала сохрани хотя бы одну заметку." : ""
     }
   }
   @objc func selectPDFNote() {
+    pdfOutcome = nil
     pdfSelection.selectedIndex = pdfNotes.indexOfSelectedItem
     pdfExport.isEnabled = !exportingPDF && pdfSelection.selectedURL != nil
+    refreshPDFStatus()
   }
   @objc func exportPDF() {
-    guard !exportingPDF, !app.saveInProgress else { return }
+    guard !exportingPDF else { return }
+    guard !app.saveInProgress else {
+      pdfOutcome = (app.root, pdfSelection.selectedURL, "Дождись завершения сохранения заметки и повтори экспорт.", true)
+      refreshPDFStatus()
+      return
+    }
+    let sourceLibrary = app.root
     do {
       try pdfSelection.export { url in
         let note: NoteVersion
@@ -749,21 +799,28 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         guard let resources = Bundle.main.resourceURL else { throw CocoaError(.fileReadNoSuchFile) }
         exportingPDF = true
+        pdfOutcome = nil
         pdfExport.isEnabled = false
         pdfNotes.isEnabled = false
-        pdfStatus.stringValue = "Создаётся PDF…"
+        refreshPDFStatus()
         pdfExporter.export(note: note, to: destination, resources: resources) { [weak self] result in
           guard let self = self else { return }
           self.exportingPDF = false
           self.pdfExport.isEnabled = self.pdfSelection.selectedURL != nil
           self.pdfNotes.isEnabled = !self.pdfSelection.notes.isEmpty
           switch result {
-          case .success(let url): self.pdfStatus.stringValue = "✓ Сохранено: " + url.path
-          case .failure(let error): self.pdfStatus.stringValue = "Ошибка экспорта: " + error.localizedDescription
+          case .success(let destination):
+            self.pdfOutcome = (sourceLibrary, url, "PDF сохранён: " + destination.path, false)
+          case .failure(let error):
+            self.pdfOutcome = (sourceLibrary, url, "Ошибка экспорта: " + error.localizedDescription, true)
           }
+          self.refreshPDFStatus()
         }
       }
-    } catch { pdfStatus.stringValue = "Ошибка экспорта: " + error.localizedDescription }
+    } catch {
+      pdfOutcome = (sourceLibrary, pdfSelection.selectedURL, "Ошибка экспорта: " + error.localizedDescription, true)
+      refreshPDFStatus()
+    }
   }
 
   @objc func chooseFont() { app.chooseEditorFont() }

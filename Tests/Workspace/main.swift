@@ -5,6 +5,219 @@ let domain = "io.github.kip0vv.SimpleNotes.workspace-tests"
 precondition(Bundle.main.bundleIdentifier == domain)
 let defaults = UserDefaults.standard
 let manager = FileManager.default
+if CommandLine.arguments.contains("--v3-recording") {
+  // Capture real AppKit content views of this synthetic application only.
+  // No desktop/other-window capture, system pointer events, or screen recording permission.
+  guard let framePath = ProcessInfo.processInfo.environment["SIMPLENOTES_QA_VIDEO_FRAMES"] else { fatalError("Missing frame output") }
+  let frameDirectory = URL(fileURLWithPath: framePath, isDirectory: true)
+  try manager.createDirectory(at: frameDirectory, withIntermediateDirectories: true)
+  let demo = manager.temporaryDirectory.appendingPathComponent("V3Video-" + UUID().uuidString)
+  try manager.createDirectory(at: demo, withIntermediateDirectories: true)
+  defaults.removePersistentDomain(forName: domain)
+  defer { defaults.removePersistentDomain(forName: domain); try? manager.removeItem(at: demo) }
+  let bodies = [("Идеи", "Сделать заметки проще и удобнее.\n\n## Что попробовать\n\n- [ ] Оставить больше места для текста\n- [ ] Сохранить свободное расположение панелей\n\nБиблиотеку можно скрыть, когда хочется сосредоточиться."),
+    ("Python", "Заметки по изучению, ссылки и идеи."), ("Обзор редизайна", "Что улучшилось, что ещё доработать."),
+    ("План на выходные", "Поездка, дела, покупки.")]
+  for (name, body) in bodies { try body.write(to: demo.appendingPathComponent(name + ".md"), atomically: true, encoding: .utf8) }
+  defaults.set(demo.path, forKey: "notesDirectory"); defaults.set("dark", forKey: "appearance")
+  defaults.set(false, forKey: "notificationsEnabled")
+  let recording = NotesApp(); recording.pendingRegularWindow = true
+  recording.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+  RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+  let model = recording.floatingWorkspace!, editor = recording.editor
+  model.setPanelTransitionAccessibilityOverride(reduceMotion: false, reduceTransparency: false)
+  recording.window.setContentSize(NSSize(width: 1200, height: 800))
+  recording.openNote(demo.appendingPathComponent("Идеи.md"))
+  let day = DateBoardCard.day(Date())
+  _ = try DateDayPlanStore(defaults: defaults).save([
+    DayPlanTask(day: day, text: "Проверить мини-заметку"), DayPlanTask(day: day, text: "Обновить руководство")], library: demo)
+  var frameIndex = 0
+  let width = 1280, height = 850, fps = 12.0
+  func captureWindow(_ window: NSWindow) throws {
+    guard let view = window.contentView, view.bounds.width > 0, view.bounds.height > 0 else { fatalError("Invalid real window content") }
+    view.displayIfNeeded()
+    let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+    view.cacheDisplay(in: view.bounds, to: rep)
+    let cg = rep.cgImage!
+    let surface = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    surface.setFillColor(NSColor(srgbRed: 0.10, green: 0.10, blue: 0.12, alpha: 1).cgColor)
+    surface.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    let points = view.bounds.size
+    let scale = min(1, CGFloat(width - 24) / points.width, CGFloat(height - 24) / points.height)
+    let targetSize = CGSize(width: points.width * scale, height: points.height * scale)
+    let area = CGRect(x: (CGFloat(width) - targetSize.width) / 2, y: (CGFloat(height) - targetSize.height) / 2,
+                      width: targetSize.width, height: targetSize.height)
+    window.effectiveAppearance.performAsCurrentDrawingAppearance { surface.setFillColor((window.backgroundColor ?? .windowBackgroundColor).cgColor) }
+    surface.fill(area); surface.interpolationQuality = .high; surface.draw(cg, in: area)
+    let frame = NSBitmapImageRep(cgImage: surface.makeImage()!)
+    let url = frameDirectory.appendingPathComponent(String(format: "frame-%05d.jpg", frameIndex))
+    try frame.representation(using: .jpeg, properties: [.compressionFactor: 0.78])!.write(to: url)
+    frameIndex += 1
+  }
+  func record(_ seconds: Double, window: NSWindow? = nil) throws {
+    // Run the real event loop between frame samples so animations/notifications
+    // advance normally. The frame sequence is encoded only after native execution.
+    let origin = Date()
+    for i in 0..<max(1, Int((seconds * fps).rounded())) {
+      let target = origin.addingTimeInterval(Double(i) / fps)
+      if target > Date() { RunLoop.current.run(until: target) }
+      try captureWindow(window ?? recording.window)
+    }
+  }
+  func videoButtons(_ view: NSView) -> [NSButton] {
+    (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(videoButtons)
+  }
+  func videoViewCommand(_ id: String) {
+    let item = model.viewMenu.items.first { $0.representedObject as? String == id }!
+    precondition(NSApp.sendAction(item.action!, to: item.target, from: item))
+  }
+  func videoTab(_ id: String) {
+    videoButtons(model.host).first { $0.identifier?.rawValue == id && !$0.isHidden }!.performClick(nil)
+  }
+  func videoMenuChoice(_ label: String) {
+    // Only the test process's own transient AppKit menu is inspected.
+    let choices = NSApp.windows.filter(\.isVisible).compactMap(\.contentView).flatMap(videoButtons)
+      .filter { $0.accessibilityLabel() == label && String(describing: type(of: $0)) == "DropdownRow" }
+    precondition(choices.count == 1); choices[0].performClick(nil)
+  }
+  try record(0.8)
+  recording.openQuickNote()
+  precondition(recording.window.firstResponder === editor)
+  try record(0.7)
+  editor.insertText("Позвонить в сервис ", replacementRange: editor.selectedRange()); try record(0.4)
+  editor.insertText("завтра.", replacementRange: editor.selectedRange()); try record(0.8)
+  let expansion = videoButtons(recording.window.contentView!).first { $0.identifier?.rawValue == "quickNoteExpand" }!
+  expansion.performClick(nil); try record(1.0)
+  precondition(!recording.quickMode && recording.window.firstResponder === editor)
+  editor.insertText("\nЗаписать время звонка.", replacementRange: editor.selectedRange())
+  try record(0.7); recording.saveNote(); try record(0.8)
+  let saveEnd = Date().addingTimeInterval(3)
+  while recording.saveInProgress && Date() < saveEnd { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+  precondition(!recording.dirty)
+  recording.openNote(demo.appendingPathComponent("Идеи.md")); try record(0.8)
+  model.setSidebarVisible(false); try record(0.7)
+  model.setSidebarVisible(true); try record(0.7)
+  recording.window.setContentSize(NSSize(width: 1440, height: 850)); try record(0.35)
+  videoViewCommand("today"); try record(0.8)
+  videoViewCommand("info"); try record(0.7)
+  videoTab("today"); try record(0.7)
+  let bottom = model.host.convert(NSPoint(x: model.host.bounds.midX, y: 10), to: nil)
+  model.updateDockPreview(atWindowPoint: bottom); try record(0.5)
+  model.finishDockPreview(apply: true); try record(0.7)
+  let right = model.host.convert(NSPoint(x: model.host.bounds.maxX-12, y: model.host.bounds.midY), to: nil)
+  model.updateDockPreview(atWindowPoint: right); try record(0.5)
+  model.finishDockPreview(apply: true); try record(0.7)
+  let placement = videoButtons(model.host).first { $0.accessibilityLabel() == "Размещение панели" && !$0.isHidden }!
+  placement.performClick(nil); RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+  videoMenuChoice("Отделить в окно")
+  let detached = recording.dateBoardController!.sharedDayPlanController().window!
+  RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+  precondition(detached.isVisible)
+  try record(0.8, window: detached)
+  (detached.titlebarAccessoryViewControllers.first { $0.view.identifier?.rawValue == "redockWorkspacePanel" }!.view as! NSButton).performClick(nil)
+  try record(0.8)
+  model.saveLayout(named: "Демонстрационная раскладка")
+  model.restoreStandardWorkspace(); try record(0.6)
+  model.applyLayout(named: "Демонстрационная раскладка"); try record(1.0)
+  precondition(model.dockedPanelIDs.contains("today") && !model.main.isHidden)
+  recording.window.orderOut(nil)
+  print("PASS V3 native content recording: \(frameIndex) frames at \(fps) fps, \(Double(frameIndex)/fps)s, no desktop capture")
+  defaults.removePersistentDomain(forName: domain); try? manager.removeItem(at: demo)
+  exit(0)
+}
+if CommandLine.arguments.contains("--v2-reference") || CommandLine.arguments.contains("--v2-empty") {
+  // Screenshot fixture exactly matches the V1 four-note baseline, not user data.
+  let referenceFixture = manager.temporaryDirectory.appendingPathComponent("V2Reference-" + UUID().uuidString)
+  try manager.createDirectory(at: referenceFixture, withIntermediateDirectories: true)
+  defaults.removePersistentDomain(forName: domain)
+  defer { defaults.removePersistentDomain(forName: domain); try? manager.removeItem(at: referenceFixture) }
+  let empty = CommandLine.arguments.contains("--v2-empty")
+  let sample = [
+    ("Идеи", "Сделать заметки проще и удобнее.\n\n## Что попробовать\n\n- [ ] Оставить больше места для текста\n- [ ] Сохранить свободное расположение панелей\n\nБиблиотеку можно скрыть, когда хочется сосредоточиться."),
+    ("Python", "Заметки по изучению, ссылки и идеи."),
+    ("Обзор редизайна", "Что улучшилось, что ещё доработать."),
+    ("План на выходные", "Поездка, дела, покупки.")]
+  if !empty {
+    for (name, body) in sample { try body.write(to: referenceFixture.appendingPathComponent(name + ".md"), atomically: true, encoding: .utf8) }
+  }
+  defaults.set(referenceFixture.path, forKey: "notesDirectory")
+  defaults.set("dark", forKey: "appearance")
+  defaults.set(false, forKey: "notificationsEnabled")
+  let reference = NotesApp(); reference.pendingRegularWindow = true
+  reference.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+  func waitUI(_ duration: Double = 0.2) { RunLoop.current.run(until: Date().addingTimeInterval(duration)) }
+  let selected = referenceFixture.appendingPathComponent("Идеи.md")
+  if !empty { reference.openNote(selected) }
+  waitUI(0.5)
+  let workspace = reference.floatingWorkspace!
+  precondition(workspace.standardLayout)
+  func captureRef(_ view: NSView, _ name: String) throws {
+    guard let output = ProcessInfo.processInfo.environment["WORKSPACE_SNAPSHOTS"] else { return }
+    view.layoutSubtreeIfNeeded(); view.displayIfNeeded()
+    let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+    view.cacheDisplay(in: view.bounds, to: rep)
+    try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: output).appendingPathComponent(name))
+  }
+  if empty {
+    reference.window.setContentSize(NSSize(width: 1200, height: 800)); waitUI()
+    precondition(reference.tree.isEmpty && reference.currentURL == nil)
+    try captureRef(workspace.host, "v2-empty-library.png")
+  } else {
+    for theme in ["dark", "light", "system"] {
+      defaults.set(theme, forKey: "appearance"); reference.applyTheme(); waitUI()
+      if theme == "system" { precondition(NSApp.appearance == nil, "System appearance follows macOS without changing it") }
+      for size in [NSSize(width: 1440, height: 900), NSSize(width: 1200, height: 800), NSSize(width: 900, height: 650)] {
+        reference.window.setContentSize(size); waitUI()
+        precondition(reference.currentURL == selected && reference.editor.string == sample[0].1)
+        print("V2 reference \(theme) \(size.width): usable=\(workspace.host.bounds.width), library=\(workspace.sidebar.frame.width), editor=\(workspace.main.frame.width)")
+        try captureRef(workspace.host, "v2-reference-\(theme)-\(Int(size.width)).png")
+      }
+      reference.window.setContentSize(NSSize(width: 1200, height: 800)); waitUI()
+      workspace.setSidebarVisible(false); waitUI()
+      try captureRef(workspace.host, "v2-reference-\(theme)-hidden.png")
+      workspace.setSidebarVisible(true); waitUI()
+    }
+    defaults.set("light", forKey: "appearance"); reference.applyTheme(); waitUI()
+    let today = DateBoardCard.day(Date())
+    _ = try DateDayPlanStore(defaults: defaults).save([
+      DayPlanTask(day: today, text: "Проверить мини-заметку"),
+      DayPlanTask(day: today, text: "Обновить руководство")], library: referenceFixture)
+    reference.window.setContentSize(NSSize(width: 1440, height: 900)); waitUI()
+    workspace.setVisible("today", true); workspace.setVisible("info", true)
+    workspace.setVisible("today", true); waitUI()
+    precondition(Set(workspace.dockedPanelIDs) == Set(["today", "info"]) && !workspace.main.isHidden)
+    try captureRef(workspace.host, "v2-reference-custom.png")
+  }
+  reference.window.orderOut(nil)
+  print("PASS matched V2 synthetic reference fixture")
+  // Explicit cleanup before exit bypasses the outer top-level suite.
+  defaults.removePersistentDomain(forName: domain); try? manager.removeItem(at: referenceFixture)
+  exit(0)
+}
+if CommandLine.arguments.contains("--v2-restore-layout") {
+  guard let path = ProcessInfo.processInfo.environment["SIMPLENOTES_QA_RESTART_FIXTURE"],
+    let width = ProcessInfo.processInfo.environment["SIMPLENOTES_QA_RESTART_WIDTH"].flatMap(Double.init),
+    defaults.string(forKey: "notesDirectory") == path,
+    URL(fileURLWithPath: path).pathComponents.contains(where: { $0.hasPrefix("Workspace-") }) else {
+    fatalError("Refuse to start restart test without isolated fixture")
+  }
+  let relaunched = NotesApp()
+  relaunched.pendingRegularWindow = true
+  relaunched.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+  RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+  guard let reopened = relaunched.floatingWorkspace else { fatalError("No native workspace after restart") }
+  relaunched.window.setContentSize(NSSize(width: 1440, height: 900))
+  reopened.applyLayout(named: "QA План и оглавление")
+  RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+  precondition(reopened.standardLayout && Set(reopened.dockedPanelIDs) == Set(["today", "info"]) &&
+    reopened.activeDockedPanelID == "today" && reopened.dockedPanelEdge == "right" &&
+    abs(Double(reopened.dockedLibraryWidth) - width) < 1 && !reopened.main.isHidden,
+    "A fresh process restores named layout members, active tab, edge, geometry and editor")
+  relaunched.window.orderOut(nil)
+  print("PASS restart: named dock layout persisted across native process restart")
+  exit(0)
+}
 let temporary = manager.temporaryDirectory.appendingPathComponent("Workspace-" + UUID().uuidString)
 let fixture = temporary.appendingPathComponent("Мои заметки")
 try manager.createDirectory(at: fixture, withIntermediateDirectories: true)
@@ -129,7 +342,8 @@ ws.activatePanel(containing: notes.sidebarView)
 check(notes.window.contentView?.subviews.last === ws.sidebar, "Clicking library raises it over editor")
 ws.activatePanel(containing: ws.toolsTabs)
 check(notes.window.contentView?.subviews.last === ws.toolsPanel, "Clicking tool content raises its panel")
-check(ws.refreshWheel?.superview === ws.sidebar.body, "Refresh wheel lives in the library panel")
+check(notes.sidebarView.subviews.contains { $0.identifier?.rawValue == "libraryListActions" } &&
+      (ws.refreshWheel == nil || ws.refreshWheel!.isHidden), "Library actions replace the permanent refresh wheel in V2")
 let emptyPoint = NSPoint(x: ws.toolsPanel.bounds.midX, y: 30)
 check(ws.toolsPanel.hitTest(ws.toolsPanel.convert(emptyPoint, to: ws.toolsPanel.superview)) != nil, "Empty inspector surface blocks clicks to editor underneath")
 let outside = NSPoint(x: -2, y: ws.toolsPanel.bounds.midY)
@@ -276,7 +490,9 @@ notes.showPDFSettings()
 check(notes.settingsController?.workspaceTabs?.selectedTabViewItem?.identifier as? String == "Экспорт PDF", "PDF action opens export tab directly")
 check(notes.settingsController?.pdfSelection.selectedURL == notes.currentURL, "PDF export selects the current note")
 notes.settingsController?.close()
-check(notes.refreshButton.isHidden && ws.libraryActionsMenu?.items.contains(where: { $0.title == "Обновить список" }) == false, "No duplicate refresh button or menu command")
+check((notes.refreshButton.isHidden || notes.refreshButton.superview == nil) &&
+      notes.sidebarView.subviews.filter { $0.identifier?.rawValue == "libraryListActions" }.count == 1,
+      "One compact library actions menu replaces the old refresh button")
 let wordRange = (notes.editor.string as NSString).range(of: "мысль")
 notes.editor.setSelectedRange(wordRange)
 let bold = ModernButton(); bold.tag = 1; notes.formatText(bold)
@@ -331,7 +547,7 @@ ws.setStandardLayout(true); spin()
 ws.restoreStandardWorkspace(); spin()
 check(ws.standardLayout && ws.frames == detachedFrames, "Standard workspace does not overwrite detached layout frames")
 let nav = notes.nativeLibraryNavigation!
-check(nav.isEnabledInWorkspace && !nav.isHidden, "Standard mode exposes navigation separately from the note list")
+check(nav.isEnabledInWorkspace && nav.isHidden && !ws.sidebar.isHidden, "Standard mode opens a combined library; no permanent second navigation column")
 notes.dirty = false
 notes.loadNote(try String(contentsOf: note, encoding: .utf8), url: note)
 notes.synchronizeLibrarySelection()
@@ -349,7 +565,41 @@ func control(_ id: String, in view: NSView) -> NSView? {
   if view.identifier?.rawValue == id { return view }
   return view.subviews.lazy.compactMap { control(id, in: $0) }.first
 }
-check(control("standardLibraryNavigation", in: ws.host) === nav, "Stable navigation is present in the real window")
+check(control("librarySearchField", in: ws.sidebar) != nil &&
+      control("libraryNewNote", in: ws.sidebar) != nil && control("libraryScopePicker", in: ws.sidebar) != nil &&
+      control("libraryFoldersMenu", in: ws.sidebar) != nil && control("libraryListActions", in: ws.sidebar) != nil,
+      "Unified library has visible search/new/scope/folder/actions controls")
+check(!ws.isVisible("today") && !ws.isVisible("info") && !ws.isVisible("board"),
+      "Fresh default has no auxiliary planning, outline or board panels")
+func buttons(in view: NSView) -> [NSButton] {
+  (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { buttons(in: $0) }
+}
+func clickMenuChoice(_ label: String) {
+  spin()
+  let choices = openDropdownBodies().flatMap { buttons(in: $0) }.filter { $0.accessibilityLabel() == label }
+  check(choices.count == 1 && choices[0].isEnabled, "Reachable enabled dropdown choice: " + label)
+  choices[0].performClick(nil); spin()
+}
+func clickLibraryControl(_ id: String) {
+  guard let button = control(id, in: ws.sidebar) as? NSButton else { fatalError("No library command " + id) }
+  check(button.isEnabled && !button.isHidden && !(button.accessibilityLabel() ?? "").isEmpty,
+        "Accessible library command: " + id)
+  button.performClick(nil)
+}
+clickLibraryControl("libraryScopePicker"); clickMenuChoice("Избранное")
+check(nav.scope == .favorites && (control("libraryScopePicker", in: ws.sidebar) as? NSButton)?.title == "Избранное",
+      "Current scope is visible after choosing it in native menu")
+clickLibraryControl("libraryScopePicker"); clickMenuChoice("Все заметки")
+check(nav.scope == .all && notes.currentURL == note, "All Notes menu keeps active editor context")
+clickLibraryControl("libraryListActions"); clickMenuChoice("Обновить список")
+let refreshDeadline = Date().addingTimeInterval(4)
+while notes.manualRefreshStarted != nil && Date() < refreshDeadline { spin(0.05) }
+check(notes.manualRefreshStarted == nil && notes.refreshButton.title == "✓ Обновлено" &&
+      notes.currentURL == note, "Compact refresh command performs indexed refresh and real completion feedback")
+clickLibraryControl("libraryFoldersMenu"); clickMenuChoice("Открыть дерево папок")
+check(ws.isVisible("folders"), "Folder hierarchy is discoverable without a second permanent navigation column")
+ws.setVisible("folders", false); spin()
+check(!ws.isVisible("folders") && nav.isHidden && notes.currentURL == note, "Closing folder tree keeps current note")
 for theme in ["dark", "light"] {
   // Re-theme a fully visible, already-instantiated row in place: rebuilding a
   // view by resizing after a theme change would hide stale attributed colors.
@@ -372,7 +622,7 @@ for theme in ["dark", "light"] {
     field.effectiveAppearance.performAsCurrentDrawingAppearance {
       guard field.attributedStringValue.length > 0 else { return }
       let foreground = field.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
-      let background = ModernPalette.sidebar
+      let background = notes.outline.backgroundColor
       guard let a = luminance(foreground ?? field.textColor), let b = luminance(background) else { return }
       result = (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
@@ -383,12 +633,19 @@ for theme in ["dark", "light"] {
   check(!contrast.isEmpty && contrast.allSatisfy { $0 >= 4.5 },
     "Visible library titles update contrast immediately when changing theme")
   check(selectedNoteURL() == note, "Theme switch preserves library selection")
-  for size in [NSSize(width: 1440, height: 900), NSSize(width: 1100, height: 750)] {
+  for size in [NSSize(width: 1440, height: 900), NSSize(width: 1200, height: 800), NSSize(width: 900, height: 650)] {
     notes.window.setContentSize(size); spin()
-    let frames = [nav.frame, ws.sidebar.frame, ws.main.frame]
-    check(!nav.isHidden && !ws.sidebar.isHidden && !ws.main.isHidden, "Three columns visible at \(Int(size.width)) points")
-    check(frames[0].maxX <= frames[1].minX + 1 && frames[1].maxX <= frames[2].minX + 1 &&
-          frames.allSatisfy { ws.host.bounds.insetBy(dx: -1, dy: -1).contains($0) }, "Visible standard columns are non-overlapping and within bounds")
+    let frames = [ws.sidebar.frame, ws.main.frame]
+    check(nav.isHidden && !ws.sidebar.isHidden && !ws.main.isHidden,
+          "Only library and editor remain visible at \(Int(size.width)) points")
+    check(frames[0].maxX <= frames[1].minX + 1 &&
+          frames.allSatisfy { ws.host.bounds.insetBy(dx: -1, dy: -1).contains($0) },
+          "Visible columns do not overlap and fill the workspace")
+    print("V2 \(theme) \(size.width): usable=\(ws.host.bounds.width), library=\(ws.sidebar.frame.width), editor=\(ws.main.frame.width)")
+    if size.width == 1200 {
+      check((230...280).contains(ws.sidebar.frame.width) && ws.main.frame.width >= ws.host.bounds.width * 0.75,
+            "At 1200pt library is compact and editor gets at least three quarters")
+    }
     check(ws.main.frame.width > 500, "Editor remains readable")
     try snapshot(ws.host, "redesign-\(theme)-\(Int(size.width)).png")
   }
@@ -405,7 +662,17 @@ for theme in ["dark", "light"] {
         "Closing the list at minimum width does not rebuild or clear text")
   notes.window.setContentSize(NSSize(width: 1440, height: 900)); spin()
   ws.restoreStandardWorkspace(); spin()
-  check(!nav.isHidden && !ws.sidebar.isHidden, "Restore standard layout makes both columns accessible")
+  check(nav.isHidden && !ws.sidebar.isHidden && !ws.main.isHidden, "Restore standard layout displays the single combined library and editor")
+  let libraryWidth = ws.sidebar.frame.width
+  let selectedURL = notes.currentURL
+  let selection = sourceEditor.selectedRange()
+  ws.setSidebarVisible(false); spin()
+  check(ws.sidebar.isHidden && ws.main.frame.width >= ws.host.bounds.width - 1 && notes.currentURL == selectedURL &&
+        sourceEditor.selectedRange() == selection, "Hiding library expands the same note without moving selection")
+  try snapshot(ws.host, "v2-\(theme)-hidden-library.png")
+  ws.setSidebarVisible(true); spin()
+  check(abs(ws.sidebar.frame.width - libraryWidth) < 1 && notes.currentURL == selectedURL &&
+        sourceEditor.selectedRange() == selection, "Reappearing library restores width and note context")
 }
 notes.window.makeFirstResponder(sourceEditor)
 check(notes.window.firstResponder === sourceEditor, "Editor can regain keyboard focus")
@@ -468,16 +735,367 @@ try DateBoardStore(defaults: defaults).save([
   DateBoardCard(day: demoDay, text: "Подготовить черновик", notePath: notes.relativePath(note), x: 80, y: 70, priority: 1),
   DateBoardCard(day: nextDay, text: "Обсудить идеи", x: 340, y: 220, priority: 2),
 ], library: fixture)
-nav.selectSection(.today); spin()
-check(ws.standardPlanning?.isActive == true && ws.standardPlanning?.section == .today && ws.main.isHidden,
-      "Today opens the native shared day plan and hides the editor without destroying it")
-try snapshot(ws.host, "redesign-today.png")
-nav.selectSection(.planning); spin()
-check(ws.standardPlanning?.section == .board && notes.dateBoardController != nil, "Planning routes to the existing date board")
-try snapshot(ws.host, "redesign-planning.png")
+func toggleViewPanel(_ id: String) {
+  guard let item = ws.viewMenu.items.first(where: { $0.representedObject as? String == id }) else {
+    fatalError("No View menu command for " + id)
+  }
+  check(NSApp.sendAction(item.action!, to: item.target, from: item), "View menu routes panel " + id)
+  spin()
+}
+notes.window.setContentSize(NSSize(width: 1440, height: 900)); spin()
+toggleViewPanel("today")
+check(ws.standardPlanning?.isActive == true && ws.standardPlanning?.section == .today && !ws.main.isHidden &&
+      ws.activeDockedPanelID == "today", "Plan is an auxiliary docked panel; editor remains visible")
+let todayController = notes.dateBoardController?.sharedDayPlanController()
+try snapshot(ws.host, "v2-today.png")
+toggleViewPanel("info")
+check(Set(ws.dockedPanelIDs) == Set(["today", "info"]) && ws.activeDockedPanelID == "info" &&
+      !ws.main.isHidden, "Plan and outline share tabs alongside the same editor")
+func chooseDockTab(_ id: String) {
+  let candidates = buttons(in: ws.host).filter { $0.identifier?.rawValue == id && !$0.isHidden && $0.window === notes.window }
+  check(candidates.count == 1, "One native tab button: " + id)
+  candidates[0].performClick(nil); spin()
+  check(ws.activeDockedPanelID == id, "Select tab: " + id)
+}
+chooseDockTab("today")
+check(notes.dateBoardController?.sharedDayPlanController() === todayController && !ws.main.isHidden,
+      "Tab switching does not recreate day plan or hide note")
+try snapshot(ws.host, "v2-custom-plan-outline.png")
+func dockMenuChoice(_ label: String) {
+  guard let menu = buttons(in: ws.host).first(where: { $0.accessibilityLabel() == "Размещение панели" && !$0.isHidden }) else {
+    fatalError("Missing dock placement menu")
+  }
+  menu.performClick(nil); clickMenuChoice(label)
+}
+dockMenuChoice("Закрепить снизу"); check(ws.dockedPanelEdge == "bottom", "Dock placement menu changes edge")
+dockMenuChoice("Закрепить слева"); check(ws.dockedPanelEdge == "left", "Auxiliary group can dock left")
+dockMenuChoice("Закрепить справа"); check(ws.dockedPanelEdge == "right", "Auxiliary group returns right")
+// Drag the real divider, not a model setter; the enclosing window must stay put.
+let dividers = ws.host.subviews.filter { String(describing: type(of: $0)) == "DockResizeStrip" && !$0.isHidden }
+let libraryDivider = dividers.min { $0.frame.midX < $1.frame.midX }!
+let beforeDockWidth = ws.dockedLibraryWidth, beforeDockWindow = notes.window.frame
+let dividerPoint = libraryDivider.convert(NSPoint(x: libraryDivider.bounds.midX, y: libraryDivider.bounds.midY), to: nil)
+libraryDivider.mouseDown(with: mouse(.leftMouseDown, dividerPoint))
+libraryDivider.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: dividerPoint.x + 24, y: dividerPoint.y)))
+libraryDivider.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: dividerPoint.x + 24, y: dividerPoint.y)))
+spin()
+check(abs(ws.dockedLibraryWidth - beforeDockWidth - 24) < 1 && notes.window.frame == beforeDockWindow,
+      "A real divider drag resizes the library without resizing the whole window")
+let customWidth = ws.dockedLibraryWidth
+ws.saveLayout(named: "QA План и оглавление")
+var persistedLayout = defaults.data(forKey: "namedWorkspaceLayouts")
+let persistedDock = defaults.data(forKey: "dockedWorkspaceLayoutV2")
+var tiny = notes.window.frame; tiny.size = notes.window.minSize
+notes.window.setFrame(tiny, display: true); spin()
+check(!ws.main.isHidden && notes.editor === sourceEditor && notes.editor.string == prePlanningSource,
+      "Narrow adaptation keeps editor alive")
+notes.window.setContentSize(NSSize(width: 1440, height: 900)); spin()
+check(ws.dockedPanelIDs.count == 2 && ws.activeDockedPanelID == "today" &&
+      abs(ws.dockedLibraryWidth - customWidth) < 1 && defaults.data(forKey: "dockedWorkspaceLayoutV2") == persistedDock,
+      "Narrow adaptation does not overwrite the saved custom layout")
+// Open the actual placement popover, detach the live shared day plan, then click its titlebar Return.
+dockMenuChoice("Отделить в окно")
+let detached = todayController?.window
+check(detached?.isVisible == true && detached !== notes.window && !ws.dockedPanelIDs.contains("today"),
+      "Day plan detaches into its own live native window")
+if let external = detached, let content = external.contentView,
+  let directory = ProcessInfo.processInfo.environment["WORKSPACE_SNAPSHOTS"] {
+  // SwiftUI's transparent NSHostingView cache excludes the real native window
+  // backdrop. Composite only this isolated AppKit-rendered bitmap over the
+  // actual NSWindow.backgroundColor, rather than inventing a black background.
+  content.layoutSubtreeIfNeeded(); content.displayIfNeeded()
+  let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds)!
+  content.cacheDisplay(in: content.bounds, to: rep)
+  let image = rep.cgImage!
+  let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+    bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+  external.effectiveAppearance.performAsCurrentDrawingAppearance { context.setFillColor(external.backgroundColor.cgColor) }
+  let pixels = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+  context.fill(pixels); context.draw(image, in: pixels)
+  let composed = NSBitmapImageRep(cgImage: context.makeImage()!)
+  try composed.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: directory).appendingPathComponent("v2-detached-plan.png"))
+  print("Detached plan capture composited over actual native window background \(String(describing: external.backgroundColor))")
+}
+check(ws.detachedDockedPanelIDs.contains("today"), "Actual detached panel tracked by layout")
+if let external = detached, let screen = external.screen ?? NSScreen.main {
+  let frame = NSRect(x: screen.visibleFrame.minX + 64, y: screen.visibleFrame.minY + 64,
+                     width: max(540, external.minSize.width), height: max(440, external.minSize.height))
+  external.setFrame(frame, display: true); spin()
+  let savedExternal = external.frame
+  ws.saveLayout(named: "QA Отделённый план")
+  persistedLayout = defaults.data(forKey: "namedWorkspaceLayouts")
+  ws.restoreStandardWorkspace(); spin()
+  check(external.isVisible == false && ws.detachedDockedPanelIDs.isEmpty,
+        "Default reset closes detached auxiliary panel without deleting data")
+  ws.applyLayout(named: "QA Отделённый план"); spin()
+  check(external.isVisible && ws.detachedDockedPanelIDs.contains("today") && !ws.dockedPanelIDs.contains("today") &&
+        abs(external.frame.minX - savedExternal.minX) < 1 && abs(external.frame.minY - savedExternal.minY) < 1 &&
+        abs(external.frame.width - savedExternal.width) < 1 && abs(external.frame.height - savedExternal.height) < 1,
+        "Named layout restores the same detached native window and geometry without duplicating tab")
+}
+let returnButton = detached?.titlebarAccessoryViewControllers.compactMap { $0.view as? NSButton }
+  .first { $0.identifier?.rawValue == "redockWorkspacePanel" }
+check(returnButton != nil && returnButton?.accessibilityLabel() == "Вернуть в основное окно", "Detached panel exposes accessible return command")
+returnButton!.performClick(nil); spin()
+check(detached?.isVisible == false && ws.dockedPanelIDs.contains("today") &&
+      notes.dateBoardController?.sharedDayPlanController() === todayController,
+      "Returning panel reuses same controller and closes detached window")
+try snapshot(ws.host, "v2-returned-plan.png")
+ws.restoreStandardWorkspace(); spin()
+check(ws.dockedPanelIDs.isEmpty && !ws.sidebar.isHidden && !ws.main.isHidden && defaults.data(forKey: "namedWorkspaceLayouts") == persistedLayout,
+      "Reset default hides auxiliary panels but preserves named custom layout")
+ws.applyLayout(named: "QA План и оглавление"); spin()
+check(Set(ws.dockedPanelIDs) == Set(["today", "info"]) && ws.activeDockedPanelID == "today" &&
+      abs(ws.dockedLibraryWidth - customWidth) < 1 && ws.dockedPanelEdge == "right",
+      "Named layout restores exact width, members, edge, active tab")
+check(notes.editor === sourceEditor && notes.editor.string == prePlanningSource &&
+      notes.editor.selectedRange() == prePlanningSelection, "Docking and layout restoration preserve text, selection and editor identity")
+ws.restoreStandardWorkspace(); spin()
+toggleViewPanel("board")
+check(ws.activeDockedPanelID == "board" && notes.dateBoardController != nil && !ws.main.isHidden,
+      "Date board is reachable from View without replacing the editor")
+try snapshot(ws.host, "v2-date-board.png")
+// Every auxiliary type uses the actual placement menu and visible native
+// return accessory. Capture only synthetic controller state and window identity.
+for id in ["board", "reminders", "info", "folders"] {
+  if ws.activeDockedPanelID != id { toggleViewPanel(id) }
+  check(ws.activeDockedPanelID == id && ws.dockedPanelIDs.contains(id), "Auxiliary dock is active: " + id)
+  let originalController: AnyObject? = id == "board" ? notes.dateBoardController : (id == "reminders" ? notes.remindersController : nil)
+  let existing = Set(NSApp.windows.filter { $0.isVisible }.map { ObjectIdentifier($0) })
+  dockMenuChoice("Отделить в окно")
+  let windows = NSApp.windows.filter { window in
+    window.isVisible && window !== notes.window && !existing.contains(ObjectIdentifier(window)) &&
+      window.titlebarAccessoryViewControllers.contains { $0.view.identifier?.rawValue == "redockWorkspacePanel" }
+  }
+  check(windows.count == 1 && ws.detachedDockedPanelIDs.contains(id) && !ws.dockedPanelIDs.contains(id),
+        "Exactly one live detached auxiliary and no duplicate dock tab: " + id)
+  let external = windows[0]
+  let returnAction = external.titlebarAccessoryViewControllers.compactMap { $0.view as? NSButton }
+    .first { $0.identifier?.rawValue == "redockWorkspacePanel" }
+  check(returnAction != nil, "Actual return accessory: " + id)
+  returnAction!.performClick(nil); spin()
+  check(!external.isVisible && !ws.detachedDockedPanelIDs.contains(id) && ws.dockedPanelIDs.contains(id) &&
+        ws.activeDockedPanelID == id && !ws.main.isHidden, "Detached auxiliary returned to same workspace: " + id)
+  if id == "board" { check(notes.dateBoardController === originalController, "Date board controller identity retained") }
+  if id == "reminders" { check(notes.remindersController === originalController, "Reminders controller identity retained") }
+  check(notes.editor === sourceEditor && notes.editor.string == prePlanningSource,
+        "Auxiliary reparent preserves the live note: " + id)
+  ws.restoreStandardWorkspace(); spin()
+}
+// V3 feedback decorates the already committed layout, never delays editing.
+ws.setPanelTransitionAccessibilityOverride(reduceMotion: false, reduceTransparency: false)
+notes.window.setContentSize(NSSize(width: 1440, height: 900)); spin()
+ws.setLibraryBoundaryContrastOverride(false)
+check(!ws.libraryBoundaryShowsRestingLine && !ws.sidebar.isHidden, "Normal library seam has no permanent border rail")
+let boundaryFrames = (ws.sidebar.frame, ws.main.frame)
+ws.setLibraryBoundaryContrastOverride(true)
+check(ws.libraryBoundaryShowsRestingLine && boundaryFrames.0 == ws.sidebar.frame && boundaryFrames.1 == ws.main.frame,
+      "Increase Contrast shows one divider without changing layout or hit targets")
+try snapshot(ws.host, "v3-increase-contrast.png")
+ws.setLibraryBoundaryContrastOverride(nil)
+// Library/heading planes share the attached palette, but text remains distinct.
+let expectedSurface = ModernPalette.surface.usingColorSpace(.sRGB)!
+let actualSurface = notes.outline.backgroundColor.usingColorSpace(.sRGB)!
+check(abs(actualSurface.redComponent - expectedSurface.redComponent) < 0.01 &&
+      abs(actualSurface.greenComponent - expectedSurface.greenComponent) < 0.01 &&
+      abs(actualSurface.blueComponent - expectedSurface.blueComponent) < 0.01,
+      "Attached library uses actual semantic header surface, with no resting divider")
+// Actual native insertion guide is reused and updates synchronously.
+let snapOutline = notes.outline
+snapOutline.showGuide(at: 20, indent: 8)
+let guideView = snapOutline.guide, firstGuideFrame = guideView.frame
+snapOutline.showGuide(at: 40, indent: 8)
+check(snapOutline.guide === guideView && guideView.frame.minY == firstGuideFrame.minY + 20 &&
+      (guideView.layer?.animationKeys()?.isEmpty ?? true), "Library drop guide tracks exact target without tween or rebuilding rows")
+guideView.isHidden = true
+notes.window.makeFirstResponder(sourceEditor)
+let transitionURL = notes.currentURL, transitionSource = sourceEditor.string
+let transitionSelection = sourceEditor.selectedRange(), transitionWidth = ws.dockedLibraryWidth
+let transitionScroll = sourceEditor.enclosingScrollView!.contentView.bounds.origin
+for visible in [false, true, false, true, false, true] {
+  ws.setSidebarVisible(visible)
+  check(ws.sidebar.isHidden == !visible && notes.editor === sourceEditor &&
+        notes.window.firstResponder === sourceEditor && sourceEditor.selectedRange() == transitionSelection &&
+        sourceEditor.string == transitionSource && notes.currentURL == transitionURL,
+        "Repeated panel command commits final geometry immediately without stealing editing focus")
+  check(ws.panelTransitionDecorationCount <= 1, "At most one interruptible transition decoration")
+}
+check(ws.panelTransitionIsAnimating && abs(ws.dockedLibraryWidth - transitionWidth) < 1,
+      "Normal mode has brief feedback, without changing persisted width")
+spin(0.35)
+check(!ws.panelTransitionIsAnimating && ws.panelTransitionDecorationCount == 0,
+      "Last transition completion removes all transient decorations")
+ws.setVisible("today", true); ws.setVisible("info", true)
+notes.window.makeFirstResponder(sourceEditor)
+let planTab = buttons(in: ws.host).first { $0.identifier?.rawValue == "today" }!
+let outlineTab = buttons(in: ws.host).first { $0.identifier?.rawValue == "info" }!
+for _ in 0..<4 { planTab.performClick(nil); outlineTab.performClick(nil) }
+check(ws.activeDockedPanelID == "info" && notes.editor === sourceEditor &&
+      buttons(in: ws.host).first { $0.identifier?.rawValue == "today" } === planTab &&
+      buttons(in: ws.host).first { $0.identifier?.rawValue == "info" } === outlineTab &&
+      ws.panelTransitionDecorationCount <= 1 && sourceEditor.string == transitionSource,
+      "Rapid tab changes use original tab views and last active tab, no view-tree recreation")
+notes.window.makeFirstResponder(sourceEditor)
+sourceEditor.setSelectedRange(NSRange(location: (sourceEditor.string as NSString).length, length: 0))
+let beforeTransitionEdit = sourceEditor.string
+ws.setSidebarVisible(false)
+sourceEditor.insertText("\nПроверка ввода во время перехода", replacementRange: sourceEditor.selectedRange())
+sourceEditor.breakUndoCoalescing()
+check(sourceEditor.string.hasSuffix("Проверка ввода во время перехода") && sourceEditor.undoManager?.canUndo == true,
+      "Actual NSTextView accepts new typing during panel feedback")
+sourceEditor.undoManager?.undo()
+check(sourceEditor.string == beforeTransitionEdit, "Undo during panel transition restores source")
+notes.dirty = false
+sourceEditor.setSelectedRange(transitionSelection)
+sourceEditor.enclosingScrollView?.contentView.scroll(to: transitionScroll)
+ws.setSidebarVisible(true); spin(0.25)
+let previewRight = ws.host.convert(NSPoint(x: ws.host.bounds.maxX - 20, y: ws.host.bounds.midY), to: nil)
+let previewCenter = ws.host.convert(NSPoint(x: ws.host.bounds.midX, y: ws.host.bounds.midY), to: nil)
+let savedDockBeforePreview = defaults.data(forKey: "dockedWorkspaceLayoutV2")
+ws.updateDockPreview(atWindowPoint: previewRight)
+check(ws.dockPreviewCount == 1 && ws.dockPreviewIsAnimating, "Valid drop zone shows exactly one animated native preview")
+for _ in 0..<6 { ws.updateDockPreview(atWindowPoint: previewRight) }
+check(ws.dockPreviewCount == 1 && ws.dockedPanelEdge == "right" && defaults.data(forKey: "dockedWorkspaceLayoutV2") == savedDockBeforePreview,
+      "Repeated drag hover reuses one preview and never persists temporary geometry")
+ws.updateDockPreview(atWindowPoint: previewCenter)
+check(ws.dockPreviewCount == 0, "Leaving valid drop zone clears preview immediately")
+ws.updateDockPreview(atWindowPoint: previewRight); ws.finishDockPreview(apply: false)
+check(ws.dockPreviewCount == 0 && defaults.data(forKey: "dockedWorkspaceLayoutV2") == savedDockBeforePreview,
+      "Cancelled drop leaves saved layout unchanged")
+ws.setPanelTransitionAccessibilityOverride(reduceMotion: true, reduceTransparency: false)
+ws.setSidebarVisible(false); ws.setSidebarVisible(true)
+check(!ws.panelTransitionIsAnimating && ws.panelTransitionDecorationCount == 0 && !ws.sidebar.isHidden,
+      "Reduce Motion suppresses optional transition while commands remain immediate")
+ws.updateDockPreview(atWindowPoint: previewRight)
+check(ws.dockPreviewCount == 1 && !ws.dockPreviewIsAnimating, "Reduce Motion retains static drop target without movement")
+ws.finishDockPreview(apply: false)
+ws.setPanelTransitionAccessibilityOverride(reduceMotion: false, reduceTransparency: true)
+ws.setSidebarVisible(false); ws.setSidebarVisible(true)
+check(!ws.panelTransitionIsAnimating && ws.panelTransitionDecorationCount <= 1 && !ws.sidebar.isHidden,
+      "Reduce Transparency uses opaque/static feedback without dimming live content")
+ws.updateDockPreview(atWindowPoint: previewRight)
+check(ws.dockPreviewCount == 1 && !ws.dockPreviewIsAnimating, "Reduce Transparency drop preview remains static")
+ws.finishDockPreview(apply: false); spin(0.25)
+ws.setPanelTransitionAccessibilityOverride(reduceMotion: nil, reduceTransparency: nil)
+ws.restoreStandardWorkspace(); spin()
+// Search state reflects actual pending index/queued debounce, not fake zero results.
 nav.selectScope(.all); spin()
-check(!ws.main.isHidden && notes.editor === sourceEditor && notes.editor.string == prePlanningSource &&
-      notes.editor.selectedRange() == prePlanningSelection, "Returning from Today/Planning preserves text, selection, and editor identity")
+notes.searchField.stringValue = "Несуществующий V3 запрос"; notes.applySearch(); spin()
+let feedback = control("libraryFeedback", in: ws.sidebar) as! NSTextField
+check(notes.tree.isEmpty && feedback.stringValue.contains("Ничего не найдено"), "Settled miss shows truthful empty state")
+let scanGate = DispatchSemaphore(value: 0)
+notes.indexQueue.addOperation { scanGate.wait() }
+notes.refreshLibrary()
+check(feedback.stringValue.contains("Обновление") && !feedback.stringValue.contains("Ничего не найдено"),
+      "Actual in-flight index refresh never masquerades as no matches")
+scanGate.signal()
+let scanDeadline = Date().addingTimeInterval(4)
+while notes.manualRefreshStarted != nil && Date() < scanDeadline { spin(0.05) }
+notes.searchField.stringValue = "вложенная"
+notes.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: notes.searchField))
+notes.searchField.stringValue = "уникальный фрагмент"
+notes.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: notes.searchField))
+spin(0.35)
+check(notes.searchWork == nil && notes.tree.map(\.url) == [standardOther], "Rapid search debounce applies only the final query")
+notes.searchField.stringValue = ""; notes.applySearch(); spin()
+check(notes.currentURL == transitionURL && notes.editor === sourceEditor,
+      "Index/search side effects never replace active editor")
+// The text-area width changes only presentation, never the source/disk bytes.
+let noteBeforeWidth = notes.currentURL, sourceBeforeWidth = sourceEditor.string
+notes.window.setContentSize(NSSize(width: 1440, height: 900)); spin()
+ws.setSidebarVisible(false); spin()
+let originalWidthPreference = notes.readableNoteWidth
+if !originalWidthPreference { notes.toggleReadableNoteWidth(); spin() }
+let readableInset = sourceEditor.textContainerInset.width
+func titleBodyOffset() -> CGFloat {
+  let bodyX = sourceEditor.convert(NSPoint(x: sourceEditor.textContainerOrigin.x + (sourceEditor.textContainer?.lineFragmentPadding ?? 0), y: 0), to: ws.main.body).x
+  let titleX = notes.titleField.convert(notes.titleField.bounds.origin, to: ws.main.body).x
+  return abs(titleX - bodyX)
+}
+print("Title/body origin delta readable: \(titleBodyOffset())pt")
+check(titleBodyOffset() <= 5, "Readable-width title and body share the same left alignment")
+notes.toggleReadableNoteWidth(); spin()
+print("Title/body origin delta full width: \(titleBodyOffset())pt")
+check(titleBodyOffset() <= 5, "Full-width title and body remain aligned")
+check(sourceEditor.textContainerInset.width < readableInset && notes.currentURL == noteBeforeWidth &&
+      sourceEditor.string == sourceBeforeWidth, "Readable/full-width toggle changes text insets, not note identity or content")
+if originalWidthPreference { notes.toggleReadableNoteWidth(); spin() }
+ws.setSidebarVisible(true); spin()
+// Quick capture uses the actual NSTextView edit path, a real undo registration,
+// and an accessible Expand button. No second editor or file may be created.
+let regularWindowFrame = notes.window.frame
+notes.dirty = false
+notes.openQuickNote(); spin()
+check(notes.quickMode && notes.window.firstResponder === sourceEditor && notes.editor === sourceEditor &&
+      notes.quickStatus.stringValue == "Черновик", "Quick capture starts with immediate editor focus and draft status")
+sourceEditor.insertText("Позвонить в сервис завтра.", replacementRange: NSRange(location: 0, length: 0))
+sourceEditor.breakUndoCoalescing()
+sourceEditor.setSelectedRange(NSRange(location: 9, length: 6))
+let quickSelection = sourceEditor.selectedRange(), quickBody = sourceEditor.string
+check(sourceEditor.undoManager?.canUndo == true, "Real quick typing registers native undo")
+notes.flushQuickSave(); spin(0.5)
+let quickDeadline = Date().addingTimeInterval(4)
+while notes.currentURL == nil && Date() < quickDeadline { spin(0.05) }
+let v2QuickURL = notes.currentURL
+check(v2QuickURL != nil && manager.fileExists(atPath: v2QuickURL!.path), "Quick capture saves one real note")
+try snapshot(notes.window.contentView!, "v2-quick-note.png")
+let expand = control("quickNoteExpand", in: notes.window.contentView!) as? NSButton
+check(expand != nil && !expand!.isHidden && expand!.isEnabled, "Quick capture has accessible Expand control")
+expand!.performClick(nil); spin()
+check(!notes.quickMode && notes.window.frame == regularWindowFrame && notes.currentURL == v2QuickURL &&
+      notes.editor === sourceEditor && sourceEditor.string == quickBody &&
+      sourceEditor.selectedRange() == quickSelection && notes.window.firstResponder === sourceEditor &&
+      sourceEditor.undoManager?.canUndo == true, "Expand restores regular geometry, same note/source/selection/focus/undo")
+let sameNamedFiles = (try manager.contentsOfDirectory(at: fixture, includingPropertiesForKeys: nil))
+  .filter { $0.lastPathComponent == v2QuickURL!.lastPathComponent }
+check(sameNamedFiles.count == 1, "Quick expansion does not create a duplicate file")
+try snapshot(ws.host, "v2-quick-expanded.png")
+// V3 user-facing Expand is asynchronous: deliberately hold the actual save
+// queue while pressing the button, then type more into the same editor.
+notes.dirty = false
+notes.openQuickNote(); spin()
+check(notes.window.firstResponder === sourceEditor && notes.quickStatus.stringValue == "Черновик", "A second capture is immediately ready")
+let saveGate = DispatchSemaphore(value: 0)
+notes.saveQueue.async { saveGate.wait() }
+let pendingQuick = "Вымышленная запись с отложенной записью"
+sourceEditor.insertText(pendingQuick, replacementRange: NSRange(location: 0, length: 0))
+sourceEditor.breakUndoCoalescing()
+check(notes.quickStatus.stringValue == "Изменено · не сохранено" && !notes.saveInProgress,
+      "Debounced edit is not labeled as an active write")
+sourceEditor.setSelectedRange(NSRange(location: (pendingQuick as NSString).length, length: 0))
+let asyncExpand = control("quickNoteExpand", in: notes.window.contentView!) as! NSButton
+asyncExpand.performClick(nil)
+check(!notes.quickMode && notes.saveInProgress && notes.editor === sourceEditor &&
+      notes.window.firstResponder === sourceEditor && sourceEditor.string == pendingQuick && sourceEditor.undoManager?.canUndo == true,
+      "Actual Expand action returns regular editor immediately even when disk write is blocked")
+sourceEditor.insertText(" — ещё текст", replacementRange: sourceEditor.selectedRange())
+let later = sourceEditor.string
+saveGate.signal()
+let pendingDeadline = Date().addingTimeInterval(5)
+while notes.saveInProgress && Date() < pendingDeadline { spin(0.05) }
+check(!notes.saveInProgress && notes.currentURL != nil && notes.dirty && sourceEditor.string == later &&
+      notes.status.stringValue.contains("не сохранено"), "Older save completion keeps newer edit dirty and status truthful")
+let pendingURL = notes.currentURL!
+let firstWrite = try String(contentsOf: pendingURL, encoding: .utf8)
+check(firstWrite.contains(pendingQuick) && !firstWrite.contains(" — ещё текст"),
+      "First queued write saves its actual captured revision only")
+check(notes.saveCurrent(preservingExistingFile: true) && notes.currentURL == pendingURL &&
+      (try! String(contentsOf: pendingURL, encoding: .utf8)).contains(later) && !notes.dirty,
+      "Explicit save writes newer content to the same file without duplicate")
+// Verify the named layout survives a genuine second process with the sandboxed
+// test domain and fixture. The child does not clear or touch production defaults.
+let restart = Process()
+restart.executableURL = Bundle.main.executableURL!
+restart.arguments = ["--v2-restore-layout"]
+var restartEnv = ProcessInfo.processInfo.environment
+restartEnv["SIMPLENOTES_QA_RESTART_FIXTURE"] = fixture.path
+restartEnv["SIMPLENOTES_QA_RESTART_WIDTH"] = String(Double(customWidth))
+restart.environment = restartEnv
+notes.window.orderOut(nil); defaults.synchronize()
+try restart.run(); restart.waitUntilExit()
+check(restart.terminationStatus == 0, "Named layout restores in a new native process")
+notes.window.makeKeyAndOrderFront(nil)
 func settingsGeometry(_ label: String) {
   let w = settings.window!, content = w.contentView!, tabs = settings.workspaceTabs!
   let scroll = tabs.selectedTabViewItem?.view as? NSScrollView

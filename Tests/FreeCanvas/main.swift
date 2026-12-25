@@ -41,10 +41,13 @@ do {
   chrome.refresh(forceRead: true)
   let afterRefreshID = try FreeCanvasStore.id(for: boardNote)
   precondition(afterRefreshID == nil, "Rendering Add Board is read-only")
-  let add = findControl("nativeAddNoteBoard", chrome) as! NSButton
   let modes = findControl("nativeNoteBoardModes", chrome) as! NSSegmentedControl
-  precondition(!add.isHidden && modes.isHidden && add.accessibilityLabel() == "Добавить доску")
-  add.performClick(nil)
+  precondition(findControl("nativeAddNoteBoard", chrome) == nil && modes.isHidden &&
+               chrome.boardCommandTitle == "Добавить доску", "Absent board does not occupy permanent toolbar space")
+  let insertMenu = NSApp.mainMenu?.item(withTitle: "Вставка")?.submenu
+  let add = insertMenu?.items.first { $0.action == #selector(NotesApp.showNoteBoardFromMenu) }
+  precondition(add != nil, "An empty note exposes Add Board in the actual Insert menu")
+  precondition(NSApp.sendAction(add!.action!, to: add!.target, from: add!))
   guard let board = workspace.canvasBoard, let id = try FreeCanvasStore.id(for: boardNote) else {
     fatalError("Add Board did not allocate a board on explicit interaction")
   }
@@ -87,7 +90,9 @@ do {
 notes.openNote(file)
 do {
   let mode = NSApp.mainMenu?.item(withTitle: "Вид")?.submenu
-  let canvasItem = mode?.item(withTitle: "Свободное полотно")
+  let canvasItem = NSApp.mainMenu?.item(withTitle: "Вставка")?.submenu?.items.first {
+    $0.action == #selector(NotesApp.showNoteBoardFromMenu)
+  }
   precondition(canvasItem != nil)
   let workspace = notes.floatingWorkspace!
   let originalURL = notes.currentURL
@@ -95,7 +100,7 @@ do {
     $0.identifier?.rawValue == "editorOpenFreeCanvas"
   }!
   precondition(openCanvas.image != nil && openCanvas.toolTip == nil && openCanvas.accessibilityLabel() == "Открыть полотно")
-  let sidebarItem = mode!.item(withTitle: "Библиотека в основном окне")!
+  let sidebarItem = mode!.items.first { $0.representedObject as? String == "sidebar" }!
   let outer = notes.window.contentView!
   let edge = NSPoint(x: 8, y: outer.bounds.midY)
   workspace.setVisible("sidebar", false)
@@ -165,9 +170,20 @@ do {
                "Note names expand with the floating library")
   let clip = libraryScroll.contentView
   let row = notes.outline.view(atColumn: 0, row: 0, makeIfNecessary: true)!
-  let star = row.subviews.compactMap { $0 as? NSButton }.last!
-  precondition(clip.convert(star.bounds, from: star).maxX <= clip.bounds.maxX - 12,
-               "The trailing favorite control stays outside the scrollbar hit area")
+  let firstNote = notes.outline.item(atRow: 0) as! NoteNode
+  precondition(row.subviews.compactMap { $0 as? NSButton }.isEmpty, "V2 unstarred notes reserve no empty favorite control")
+  let favorite = NSMenuItem(); favorite.representedObject = ["path": notes.relativePath(firstNote.url)]
+  notes.contextFavorite(favorite)
+  RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+  let favoritedRow = (0..<notes.outline.numberOfRows).first { (notes.outline.item(atRow: $0) as? NoteNode)?.url == firstNote.url }!
+  let renderedFavorite = notes.outline.view(atColumn: 0, row: favoritedRow, makeIfNecessary: true)!
+  renderedFavorite.layoutSubtreeIfNeeded()
+  let star = renderedFavorite.subviews.compactMap { $0 as? NSButton }.last!
+  let starRight = clip.convert(star.bounds, from: star).maxX
+  let scrollHitLeft = clip.convert(thumb.thumbRect.insetBy(dx: -5, dy: -2), from: thumb).minX
+  print("Favorite/scrollbar geometry: starRight=\(starRight), thumbHitLeft=\(scrollHitLeft), clipMaxX=\(clip.bounds.maxX)")
+  precondition(starRight <= scrollHitLeft - 1 && starRight <= clip.bounds.maxX - 12,
+               "The trailing favorite control stays outside the actual scrollbar hit area")
   print("Sidebar runtime: 30+ notes, clip-width layout, expansion, overlay only, and thumb drag passed")
   if let previewPath = ProcessInfo.processInfo.environment["SIMPLENOTES_SIDEBAR_PREVIEW"],
      let bitmap = workspace.sidebar.bitmapImageRepForCachingDisplay(in: workspace.sidebar.bounds) {

@@ -5,7 +5,6 @@ import Cocoa
 /// The workspace remains the only owner of both live surfaces and their saves.
 final class NativeNoteEditorChrome: NSStackView {
   private weak var workspace: FloatingWorkspace?
-  private let addBoard = ModernButton(title: "Добавить доску", target: nil, action: nil)
   private let modes = NSSegmentedControl(labels: ["Текст", "Доска"], trackingMode: .selectOne,
                                          target: nil, action: nil)
   private enum BoardAvailability: Equatable { case absent, present, unreadable }
@@ -24,18 +23,6 @@ final class NativeNoteEditorChrome: NSStackView {
     identifier = NSUserInterfaceItemIdentifier("nativeNoteSurfaceSwitch")
     setContentHuggingPriority(.required, for: .horizontal)
     setContentCompressionResistancePriority(.required, for: .horizontal)
-
-    addBoard.role = .plain
-    addBoard.font = .systemFont(ofSize: 12, weight: .medium)
-    addBoard.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
-    addBoard.imagePosition = .imageLeading
-    addBoard.target = self
-    addBoard.action = #selector(openBoard)
-    addBoard.identifier = NSUserInterfaceItemIdentifier("nativeAddNoteBoard")
-    addBoard.setAccessibilityLabel("Добавить доску")
-    addBoard.focusRingType = .default
-    addBoard.heightAnchor.constraint(equalToConstant: 28).isActive = true
-    addArrangedSubview(addBoard)
 
     modes.target = self
     modes.action = #selector(selectMode(_:))
@@ -70,25 +57,15 @@ final class NativeNoteEditorChrome: NSStackView {
       }
     }
     let hasBoard = availability == .present
-    addBoard.isHidden = hasBoard
     modes.isHidden = !hasBoard
-    // A corrupt/inaccessible ID is not equivalent to a new board. Let the
-    // existing workspace error path tell the user why it cannot be opened.
-    let title = availability == .unreadable ? "Открыть доску" : "Добавить доску"
-    if addBoard.title != title {
-      addBoard.title = title
-      addBoard.setAccessibilityLabel(title)
-      addBoard.image = NSImage(systemSymbolName: availability == .unreadable ? "pencil.and.outline" : "plus",
-                               accessibilityDescription: nil)
-      addBoard.invalidateIntrinsicContentSize()
-    }
+    // The menu owns the add/open action. Do not reserve header width until
+    // the note actually has a board. The workspace owns wrapper visibility.
     modes.selectedSegment = workspace.canvasBoard == nil ? 0 : 1
     modes.selectedSegmentBezelColor = ModernPalette.selection
   }
 
-  @objc private func openBoard() {
-    workspace?.showFreeCanvas()
-    refresh(forceRead: true)
+  var boardCommandTitle: String {
+    availability == .absent ? "Добавить доску" : "Открыть доску"
   }
 
   @objc private func selectMode(_ sender: NSSegmentedControl) {

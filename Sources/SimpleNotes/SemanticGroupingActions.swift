@@ -32,6 +32,8 @@ extension NotesApp {
       job.cancel()
       groupingButton.title = "Отмена…"
       groupingButton.isEnabled = false
+      groupingStatus.stringValue = "Отмена…"
+      nativeLibraryNavigation?.refreshLibraryChrome()
       return
     }
     guard !saveInProgress, canLeaveNote() else { return }
@@ -44,6 +46,7 @@ extension NotesApp {
     groupingButton.title = "Отменить анализ"
     groupingButton.toolTip = "Анализ выполняется на Mac. Нажми, чтобы отменить."
     groupingStatus.stringValue = "Чтение заметок…"
+    nativeLibraryNavigation?.refreshLibraryChrome()
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let result = Result { () throws -> SemanticGroupingPlan in
         let snapshot = try SemanticLibrarySnapshot.read(root: library, exclusions: exclusions, cancelled: { job.cancelled })
@@ -58,6 +61,7 @@ extension NotesApp {
             DispatchQueue.main.async { [weak self] in
               guard let self = self, self.groupingJob === job, self.root == library, !job.cancelled else { return }
               self.groupingStatus.stringValue = "Анализ заметок: \(done) из \(total)"
+              self.nativeLibraryNavigation?.refreshLibraryChrome()
             }
           })
       }
@@ -68,6 +72,7 @@ extension NotesApp {
         self.groupingButton.isEnabled = true
         self.groupingButton.toolTip = "Разложить заметки без папки по смыслу. Заметки с флагом «Не группировать» остаются на месте."
         self.groupingStatus.stringValue = ""
+        self.nativeLibraryNavigation?.refreshLibraryChrome()
         guard self.root == library, !job.cancelled else { return }
         switch result {
         case .success(let plan): self.previewSemanticGrouping(plan)
@@ -93,6 +98,7 @@ extension NotesApp {
     do {
       try applySemanticGrouping(plan)
       groupingStatus.stringValue = "Разложено заметок: \(plan.moves.count)"
+      nativeLibraryNavigation?.refreshLibraryChrome()
     } catch { showError(error.localizedDescription) }
   }
 

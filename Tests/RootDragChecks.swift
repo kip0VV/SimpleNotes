@@ -137,7 +137,20 @@ func runRootDragChecks(notes parentNotes: NotesApp, fixture: URL) throws {
   RunLoop.current.run(until: Date().addingTimeInterval(0.1))
   precondition(notes.tree.first?.url == moved && FileManager.default.fileExists(atPath: moved.path),
     "Asynchronous refresh preserves reordered rows without moving files")
-  print("Standard drag checks passed — folder transfer, board identity, collision rejection, sibling ordering")
+  let rootItem = (0..<navigation.numberOfRows).compactMap { row -> Any? in
+    guard let view = navigation.view(atColumn: 0, row: row, makeIfNecessary: true),
+      view.toolTip == "" || (view as? NSTableCellView)?.textField?.stringValue == "Без папки" else { return nil }
+    return navigation.item(atRow: row)
+  }.first!
+  let returnToRoot = RootNoteDrag(notes: notes, source: first)
+  precondition(nav.outlineView(navigation, validateDrop: returnToRoot, proposedItem: rootItem,
+    proposedChildIndex: NSOutlineViewDropOnItemIndex) == .move &&
+    nav.outlineView(navigation, acceptDrop: returnToRoot, item: rootItem,
+      childIndex: NSOutlineViewDropOnItemIndex), "The explicit root row permits returning a note to no folder")
+  let rooted = library.appendingPathComponent(first.lastPathComponent)
+  precondition(!FileManager.default.fileExists(atPath: first.path) &&
+    (try! String(contentsOf: rooted, encoding: .utf8)) == "First note", "Returning to root preserves note data")
+  print("Standard drag checks passed — folder transfer, board identity, collision rejection, sibling ordering, and root return")
   // A malformed history archive must not leave the note renamed after a failed
   // transfer. Use the actual history-remap path on a synthetic note.
   let original = library.appendingPathComponent("Исходный заголовок.md")

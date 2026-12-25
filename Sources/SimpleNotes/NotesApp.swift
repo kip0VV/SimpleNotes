@@ -174,6 +174,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   let searchField = NSSearchField()
   let searchStatus = NSTextField(labelWithString: "")
   var searchWork: DispatchWorkItem?
+  private var searchDebounceGeneration = 0
   var searchQuery: String {
     searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
   }
@@ -207,10 +208,15 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       window?.isDocumentEdited = dirty
       if dirty {
         saveFeedbackWork?.cancel()
-        status.stringValue = "Изменено · не сохранено"
+        // A subsequent edit is not evidence that a failed write was fixed.
+        if status.stringValue != "Не сохранено · ошибка записи" {
+          status.stringValue = "Изменено · не сохранено"
+        }
         floatingWorkspace?.canvasBoard?.showSaveStatus(status.stringValue)
-      } else if status.stringValue == "Изменено · не сохранено" {
+      } else if ["Изменено · не сохранено", "Не сохранено · ошибка записи"].contains(status.stringValue) {
         status.stringValue = ""
+        status.toolTip = nil
+        status.textColor = ModernPalette.muted
         floatingWorkspace?.canvasBoard?.showSaveStatus("")
       }
     }
@@ -507,7 +513,11 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     startExternalNoteUpdates()
     startupComplete = true
     publishDateWidgets()
+    if let menu = NSApp.mainMenu, let initialView = menu.items.first(where: { $0.submenu?.title == "Вид" }) {
+      menu.removeItem(initialView)
+    }
     floatingWorkspace = FloatingWorkspace.install(app: self)
+    if let workspace = floatingWorkspace { appendViewActionShortcuts(to: workspace.viewMenu) }
     floatingWorkspace?.showSavedCanvasMode(for: currentURL)
     floatingWorkspace?.layout()
     refreshCalendarControls()
@@ -599,7 +609,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     quickSaveTimer = nil
     quickAutomaticTitle = quickMode
     quickTopicChanged = false
-    quickStatus.stringValue = "Сохраняется автоматически"
+    updateQuickSaveFeedback(.draft)
     currentURL = nil
     loadedContent = nil
     noteDate = ""
@@ -663,12 +673,17 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       main.layoutSubtreeIfNeeded()
     }
   }
+  func applyWorkspaceTitleStyle(scale: CGFloat? = nil) {
+    let configured = scale ?? CGFloat(defaults.object(forKey: "headerScale") as? Double ?? 1)
+    let standard = floatingWorkspace?.standardLayout ?? (defaults.object(forKey: "standardWorkspaceLayout") as? Bool ?? true)
+    titleField.font = .systemFont(ofSize: (standard ? 24 : 28) * configured, weight: .semibold)
+  }
   func applyHeaderScale(_ requested: CGFloat) {
     let widthLimit = max(
       0.9, (window.contentView!.bounds.width - (menuVisible ? savedSidebarWidth : 0)) / 520)
     let scale = min(max(0.9, requested), min(1.55, widthLimit))
     headingLabel.font = .systemFont(ofSize: 24 * scale, weight: .bold)
-    titleField.font = .systemFont(ofSize: 28 * scale, weight: .semibold)
+    applyWorkspaceTitleStyle(scale: scale)
     headerLabels.forEach { $0.font = .systemFont(ofSize: 13 * scale) }
     scaledConstraints.forEach { $0.0.constant = $0.1 * scale }
     titleHeight.constant = 44 * scale
@@ -797,6 +812,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     applyEditorStyle()
     updateReadingFocusButton()
     applyModernChrome()
+    if status.stringValue == "Не сохранено · ошибка записи" { status.textColor = .systemRed }
+    if quickStatus.stringValue == "Не сохранено · ошибка записи" { updateQuickSaveFeedback(.failed) }
+    remindersController?.applyStyle()
     floatingWorkspace?.applyStyle()
     // Row attributed colors are resolved on creation; never leave old-theme
     // text visible while an indexed refresh is still running.
@@ -909,9 +927,17 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       return
     }
     if notification.object as? NSSearchField === searchField {
-      searchWork?.cancel()
-      let work = DispatchWorkItem { [weak self] in self?.applySearch() }
+      searchWork?.cancel(); searchWork = nil
+      searchDebounceGeneration += 1
+      if searchQuery.isEmpty { applySearch(); return }
+      let generation = searchDebounceGeneration
+      let work = DispatchWorkItem { [weak self] in
+        guard let self, self.searchDebounceGeneration == generation else { return }
+        self.searchWork = nil
+        self.applySearch()
+      }
       searchWork = work
+      nativeLibraryNavigation?.refreshLibraryChrome()
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
       return
     }
@@ -1028,6 +1054,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       floatingWorkspace?.canvasBoard?.showSaveStatus(status.stringValue)
       return
     }
+    status.toolTip = nil
+    status.textColor = ModernPalette.muted
     let message = "Сохранено: " + note.deletingPathExtension().lastPathComponent
     status.stringValue = message
     floatingWorkspace?.canvasBoard?.showSaveStatus(message)
@@ -1141,7 +1169,10 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       guard self.root == directory, self.currentURL == oldURL else { return false }
       switch result {
       case .failure(let error):
-        status.stringValue = dirty ? "Изменено · не сохранено" : ""
+        status.stringValue = "Не сохранено · ошибка записи"
+        status.toolTip = error.localizedDescription
+        status.textColor = .systemRed
+        if quickMode { updateQuickSaveFeedback(.failed, detail: error.localizedDescription) }
         floatingWorkspace?.canvasBoard?.showSaveStatus(status.stringValue)
         self.showError(error.localizedDescription)
         return false
@@ -1155,7 +1186,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         if titleField.stringValue == originalTitle { titleField.stringValue = title }
         dirty = !unchanged
         if quickMode {
-          quickStatus.stringValue = dirty ? "Сохранение…" : "✓ Сохранено: " + destination.lastPathComponent
+          updateQuickSaveFeedback(dirty ? .modified : .saved)
           if dirty { scheduleQuickSave() } else { quickTopicChanged = false }
         }
         persistDraft()
@@ -1174,6 +1205,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     if asynchronously {
       saveInProgress = true
       status.stringValue = "Сохранение…"
+      status.toolTip = nil
+      status.textColor = ModernPalette.muted
+      if quickMode { updateQuickSaveFeedback(.saving) }
       saveQueue.async {
         let result = Result { try write() }
         DispatchQueue.main.async { _ = finish(result) }
@@ -1352,6 +1386,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
 
   @objc func refreshTree() {
     refreshReminderList()
+    nativeLibraryNavigation?.setIndexLoading(true)
     if indexedRoot != root {
       indexedRoot = root
       allNotes = []
@@ -1377,6 +1412,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         }
         switch result {
         case .success(let notes):
+          self.nativeLibraryNavigation?.setIndexLoading(false)
           self.indexIssues = issues
           self.allNotes = notes
           self.noteBodyCache = updatedCache
@@ -1401,6 +1437,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
           try? DateDayPlanStore(defaults: self.defaults).publish(self.root)
           self.finishManualRefresh(generation: generation, directory: directory, succeeded: issues.isEmpty)
         case .failure(let error):
+          self.nativeLibraryNavigation?.setIndexLoading(false, error: error.localizedDescription)
           self.loadingTree = false
           self.finishManualRefresh(generation: generation, directory: directory, succeeded: false)
           self.showError(error.localizedDescription)
@@ -1410,6 +1447,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     indexQueue.addOperation(operation)
   }
   func applySearch() {
+    // Any direct search/refresh wins over an older queued keyboard query.
+    searchWork?.cancel(); searchWork = nil
+    searchDebounceGeneration += 1
     let selectedURLs = outline.selectedRowIndexes.compactMap {
       (outline.item(atRow: $0) as? NoteNode)?.url
     }
@@ -1497,7 +1537,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       default: searchStatus.stringValue = "Пока нет заметок"
       }
     }
-    searchField.placeholderString = nativeLibraryRowsActive ? "Поиск заметок" : "Поиск по всем заметкам"
+    searchField.placeholderString = nativeLibraryRowsActive && nativeLibraryNavigation?.scope != .all ? "Поиск в списке" : "Поиск заметок"
     if !indexIssues.isEmpty {
       searchStatus.stringValue += " · Не прочитано: \(indexIssues.count)"
       searchStatus.toolTip = indexIssues.joined(separator: "\n")
@@ -1521,6 +1561,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       })
     outline.selectRowIndexes(selection, byExtendingSelection: false)
     loadingTree = false
+    nativeLibraryNavigation?.refreshLibraryChrome()
     publishFavoriteNotes()
   }
   func outlineViewItemDidExpand(_ notification: Notification) {
@@ -1936,7 +1977,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   }
   func menuDidClose(_ menu: NSMenu) { menuTracking = false }
   func menuNeedsUpdate(_ menu: NSMenu) {
-    if menu === notesActionsMenu { return }
+    if menu === notesActionsMenu { updateNoteActionMenu(menu); return }
     if menu === recentButton.menu {
       rebuildRecentMenu()
       return

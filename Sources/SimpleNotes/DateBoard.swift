@@ -1334,11 +1334,25 @@ final class DayPlanModel: ObservableObject {
     return persist(next)
   }
 
-  func toggle(_ task: DayPlanTask) {
-    guard let index = tasks.firstIndex(where: { $0.id == task.id }) else { return }
+  /// Native checkbox supplies its intended value. Only a successful store
+  /// write changes the published task state, so a failed write leaves the
+  /// checkmark in its last confirmed position and reports the error.
+  @discardableResult
+  func setCompleted(_ completed: Bool, id: UUID) -> Bool {
+    guard let index = tasks.firstIndex(where: { $0.id == id }) else {
+      error = "Это дело больше не открыто в текущей библиотеке."
+      return false
+    }
+    guard ready else { return false }
+    if tasks[index].completed == completed { return true }
     var next = tasks
-    next[index].completed = !task.completed
-    persist(next, appCompletion: task.id)
+    next[index].completed = completed
+    return persist(next, appCompletion: id)
+  }
+
+  func toggle(_ task: DayPlanTask) {
+    guard let actual = tasks.first(where: { $0.id == task.id }) else { return }
+    setCompleted(!actual.completed, id: actual.id)
   }
 
   func remove(_ task: DayPlanTask) {
@@ -1400,12 +1414,13 @@ private struct DayPlanDateBar: View {
   @Binding var date: Date
   let taskDays: Set<String>
   let accent: Color
+  var compact = false
   @State private var choosing = false
   @State private var month = Date()
 
   var body: some View {
     let today = DayPlanCalendar.calendar.isDateInToday(date)
-    HStack(spacing: 8) {
+    HStack(spacing: compact ? 4 : 8) {
       HStack(spacing: 0) {
         arrow("chevron.left", "Предыдущий день") { step(-1) }
           .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
@@ -1415,11 +1430,11 @@ private struct DayPlanDateBar: View {
           choosing.toggle()
         } label: {
           HStack(spacing: 7) {
-            Image(systemName: "calendar").foregroundStyle(accent)
-            Text(DayPlanCalendar.label(date, template: "EEE d MMM")).lineLimit(1)
+            if !compact { Image(systemName: "calendar").foregroundStyle(accent) }
+            Text(compact && today ? "Сегодня" : DayPlanCalendar.label(date, template: compact ? "d MMM" : "EEE d MMM")).lineLimit(1)
             Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(.secondary)
           }
-          .padding(.horizontal, 10).frame(height: 30)
+          .padding(.horizontal, compact ? 5 : 10).frame(height: 30)
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1431,11 +1446,13 @@ private struct DayPlanDateBar: View {
           .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
       }
       .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-      Button("Сегодня") { select(Date()) }
-        .buttonStyle(.borderless)
-        .disabled(today)
-        .foregroundStyle(today ? Color.secondary : accent)
-        .fixedSize()
+      if !compact || !today {
+        Button("Сегодня") { select(Date()) }
+          .buttonStyle(.borderless)
+          .disabled(today)
+          .foregroundStyle(today ? Color.secondary : accent)
+          .fixedSize()
+      }
     }
     .font(.system(size: 12, weight: .medium))
   }
@@ -1450,7 +1467,7 @@ private struct DayPlanDateBar: View {
   private func arrow(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Image(systemName: icon).font(.system(size: 10, weight: .semibold))
-        .frame(width: 30, height: 30).contentShape(Rectangle())
+        .frame(width: compact ? 24 : 30, height: 30).contentShape(Rectangle())
     }
     .buttonStyle(.plain).accessibilityLabel(label).help(label)
   }
@@ -1518,9 +1535,9 @@ private final class DayPlanWorkspacePresentation: ObservableObject {
 private struct DayPlanView: View {
   @ObservedObject var model: DayPlanModel
   @ObservedObject var presentation: DayPlanWorkspacePresentation
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @FocusState private var entryFocused: Bool
   @State private var draft = ""
+  @State private var showsQuickEntry = false
   @State private var editing: DayPlanTask?
   @State private var dragScope = UUID()
   private let completionRefresh = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
@@ -1529,20 +1546,47 @@ private struct DayPlanView: View {
   var body: some View {
     let tasks = model.dayTasks
     let done = tasks.filter(\.completed).count
-    VStack(alignment: .leading, spacing: 12) {
-      VStack(alignment: .leading, spacing: 8) {
-        Text(presentation.embedded ? "Сегодня" : "План на день").font(.system(size: 24, weight: .semibold))
-          .accessibilityAddTraits(.isHeader)
-        DayPlanDateBar(date: $model.date, taskDays: Set(model.tasks.map(\.day)), accent: accent)
+    VStack(alignment: .leading, spacing: presentation.embedded ? 8 : 12) {
+      if presentation.embedded {
+        HStack(spacing: 4) {
+          DayPlanDateBar(date: $model.date, taskDays: Set(model.tasks.map(\.day)), accent: accent, compact: true)
+          Spacer(minLength: 0)
+          Button {
+            if showsQuickEntry && draft.isEmpty {
+              showsQuickEntry = false
+              entryFocused = false
+            } else {
+              showsQuickEntry = true
+              DispatchQueue.main.async { entryFocused = true }
+            }
+          } label: {
+            Image(systemName: "plus").font(.system(size: 14, weight: .medium))
+              .frame(width: 28, height: 30).contentShape(Rectangle())
+          }
+          .buttonStyle(.borderless)
+          .accessibilityLabel(showsQuickEntry && draft.isEmpty ? "Скрыть ввод дела" : "Новое дело")
+        }
+      } else {
+        VStack(alignment: .leading, spacing: 8) {
+          Text("План на день").font(.system(size: 24, weight: .semibold))
+            .accessibilityAddTraits(.isHeader)
+          DayPlanDateBar(date: $model.date, taskDays: Set(model.tasks.map(\.day)), accent: accent)
+        }
       }
-      HStack(spacing: 10) {
-        TextField("Новое дело", text: $draft)
-          .textFieldStyle(.roundedBorder)
-          .focused($entryFocused).onSubmit(addDraft)
-          .accessibilityLabel("Новое дело")
-        Button(action: addDraft) { Label("Добавить", systemImage: "plus") }
+      if !presentation.embedded || showsQuickEntry || !draft.isEmpty {
+        HStack(spacing: presentation.embedded ? 6 : 10) {
+          TextField("Новое дело", text: $draft)
+            .textFieldStyle(.roundedBorder)
+            .focused($entryFocused).onSubmit(addDraft)
+            .accessibilityLabel("Новое дело")
+          Button(action: addDraft) {
+            if presentation.embedded { Image(systemName: "checkmark") }
+            else { Label("Добавить", systemImage: "plus") }
+          }
           .buttonStyle(.borderedProminent).tint(accent)
+          .accessibilityLabel("Добавить дело")
           .disabled(!model.ready || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
       }
       if !tasks.isEmpty {
         HStack(spacing: 12) {
@@ -1591,17 +1635,13 @@ private struct DayPlanView: View {
               }
             }
           }
-          if presentation.embedded {
-            Divider().padding(.top, 12)
+          if presentation.embedded && !presentation.reminders.isEmpty {
+            Divider().padding(.top, 8)
             Text("Ближайшие напоминания")
               .font(.system(size: 14, weight: .semibold))
               .accessibilityAddTraits(.isHeader)
               .padding(.vertical, 4)
-            if presentation.reminders.isEmpty {
-              Text("Нет ближайших напоминаний")
-                .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 4)
-            } else {
-              ForEach(presentation.reminders) { reminder in
+            ForEach(presentation.reminders) { reminder in
                 Button { presentation.openReminder?(reminder.path) } label: {
                   HStack(spacing: 8) {
                     Image(systemName: "bell").foregroundStyle(.secondary)
@@ -1619,59 +1659,66 @@ private struct DayPlanView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Открыть заметку: \(URL(fileURLWithPath: reminder.path).deletingPathExtension().lastPathComponent)")
                 .accessibilityValue(DayPlanCalendar.label(reminder.date, template: "d MMM HH:mm"))
-              }
             }
           }
         }
       }
-      if let error = model.error { Text(error).font(.caption).foregroundStyle(.red) }
+      if let error = model.error {
+        Label(error, systemImage: "exclamationmark.circle")
+          .font(.caption).foregroundStyle(.red)
+          .accessibilityLabel("Ошибка плана: " + error)
+          .fixedSize(horizontal: false, vertical: true)
+      }
       if model.removed?.day == model.day {
         HStack { Spacer(); Button("Вернуть удалённое") { model.undoRemove() }.buttonStyle(.link) }
       }
     }
-    .padding(20)
+    .padding(presentation.embedded ? 10 : 20)
     .frame(minWidth: presentation.embedded ? 0 : 420, minHeight: presentation.embedded ? 0 : 360)
     .sheet(item: $editing) { task in
-      DayPlanEditSheet(task: task) { model.update($0) }
+      DayPlanEditSheet(task: task, failureMessage: { model.error }) { model.update($0) }
     }
-    .onAppear { entryFocused = true }
+    .onAppear { if !presentation.embedded { entryFocused = true } }
     .onReceive(completionRefresh) { _ in if model.windowVisible { model.refreshCompletions() } }
   }
 
   private func taskRow(_ task: DayPlanTask, reorderable: Bool = false) -> some View {
     let lineHeight = DayPlanTaskLabel.firstLineHeight(for: task.fontSize)
     return HStack(alignment: .top, spacing: 8) {
-      Button {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { model.toggle(task) }
-      } label: {
-        Image(systemName: task.completed ? "checkmark.circle.fill" : "circle")
-          .font(.system(size: 19))
-          .foregroundStyle(task.completed ? accent : Color.secondary)
-          .frame(width: 28, height: lineHeight)
-          .contentShape(Rectangle())
-      }.buttonStyle(.borderless)
-        .accessibilityLabel(task.completed ? "Вернуть в работу" : "Отметить выполненным")
+      Toggle(isOn: Binding(
+        get: { model.tasks.first(where: { $0.id == task.id })?.completed ?? task.completed },
+        set: { _ = model.setCompleted($0, id: task.id) }
+      )) {
+        Text(task.text)
+      }
+      .toggleStyle(.checkbox)
+      .labelsHidden()
+      .tint(accent)
+      .frame(width: 28, height: lineHeight)
+      .disabled(!model.ready)
+      .accessibilityLabel(task.time.isEmpty ? task.text : "\(task.time): \(task.text)")
       Button { editing = task } label: {
-        DayPlanTaskLabel(task: task)
+        DayPlanTaskLabel(task: task, compact: presentation.embedded)
           .contentShape(Rectangle())
       }.buttonStyle(.plain)
-        .accessibilityLabel(task.text)
+        .disabled(!model.ready)
+        .accessibilityLabel("Изменить дело: " + task.text)
         .accessibilityValue(task.time.isEmpty ? "Без времени" : task.time)
         .accessibilityHint("Изменить текст, время или шрифт")
       if reorderable {
         Image(systemName: "line.3.horizontal").font(.system(size: 13, weight: .medium))
-          .foregroundStyle(.secondary).frame(width: 24, height: lineHeight)
+          .foregroundStyle(.secondary).frame(width: presentation.embedded ? 20 : 24, height: lineHeight)
           .contentShape(Rectangle()).help("Перетащи, чтобы изменить порядок")
           .accessibilityLabel("Ручка перетаскивания")
           .onDrag {
             NSItemProvider(object: ("simplenotes-day-plan:\(dragScope.uuidString):\(task.id.uuidString)") as NSString)
           }
-      } else {
+      } else if !presentation.embedded {
         Color.clear.frame(width: 24, height: lineHeight).accessibilityHidden(true)
       }
     }
-    .padding(.horizontal, 8).padding(.vertical, 5)
-    .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 6))
+    .padding(.horizontal, presentation.embedded ? 0 : 8).padding(.vertical, presentation.embedded ? 3 : 5)
+    .background(Color.primary.opacity(presentation.embedded ? 0 : 0.025), in: RoundedRectangle(cornerRadius: 6))
   }
 
   private func addDraft() {
@@ -1682,6 +1729,7 @@ private struct DayPlanView: View {
 
 struct DayPlanTaskLabel: View {
   let task: DayPlanTask
+  var compact = false
   @Environment(\.colorScheme) private var colorScheme
 
   private static func textHeight(_ size: CGFloat) -> CGFloat {
@@ -1697,17 +1745,19 @@ struct DayPlanTaskLabel: View {
     let height = Self.firstLineHeight(for: task.fontSize)
     let inset = (height - Self.textHeight(task.fontSize)) / 2
     return HStack(alignment: .top, spacing: 9) {
-      Group {
-        if task.time.isEmpty {
-          Image(systemName: "minus").font(.system(size: 11, weight: .medium))
-        } else {
-          Text(task.time).font(.system(size: 12, weight: .regular, design: .monospaced))
-            .fixedSize()
+      if !compact || !task.time.isEmpty {
+        Group {
+          if task.time.isEmpty {
+            Image(systemName: "minus").font(.system(size: 11, weight: .medium))
+          } else {
+            Text(task.time).font(.system(size: 12, weight: .regular, design: .monospaced))
+              .fixedSize()
+          }
         }
+        .frame(width: 45, height: height, alignment: .center)
+        .foregroundStyle(.secondary)
+        .accessibilityHidden(true)
       }
-      .frame(width: 45, height: height, alignment: .center)
-      .foregroundStyle(.secondary)
-      .accessibilityHidden(true)
 
       Text(task.text).font(.system(size: task.fontSize))
         .strikethrough(task.completed)
@@ -1719,9 +1769,11 @@ struct DayPlanTaskLabel: View {
         .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
         .layoutPriority(1)
 
-      Image(systemName: "pencil").font(.system(size: 11)).foregroundStyle(.secondary)
-        .frame(width: 24, height: height, alignment: .center)
-        .accessibilityHidden(true)
+      if !compact {
+        Image(systemName: "pencil").font(.system(size: 11)).foregroundStyle(.secondary)
+          .frame(width: 24, height: height, alignment: .center)
+          .accessibilityHidden(true)
+      }
     }
   }
 }
@@ -1755,14 +1807,16 @@ private struct DayPlanEditSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var task: DayPlanTask
   @State private var time: String
-  @State private var failed = false
+  @State private var failure: String?
   @Environment(\.colorScheme) private var colorScheme
+  private let failureMessage: () -> String?
   private let save: (DayPlanTask) -> Bool
   private var accent: Color { Color(nsColor: ModernPalette.accent) }
 
-  init(task: DayPlanTask, save: @escaping (DayPlanTask) -> Bool) {
+  init(task: DayPlanTask, failureMessage: @escaping () -> String?, save: @escaping (DayPlanTask) -> Bool) {
     _task = State(initialValue: task)
     _time = State(initialValue: task.time)
+    self.failureMessage = failureMessage
     self.save = save
   }
 
@@ -1798,9 +1852,14 @@ private struct DayPlanEditSheet: View {
           }.labelsHidden().frame(width: 132)
         }
       }
-      if invalidTime || failed {
-        Text(invalidTime ? "Введи время от 00:00 до 23:59 или оставь поле пустым." : "Не удалось сохранить дело.")
+      if invalidTime {
+        Text("Введи время от 00:00 до 23:59 или оставь поле пустым.")
           .font(.caption).foregroundStyle(.red)
+      }
+      if let failure {
+        Label(failure, systemImage: "exclamationmark.circle")
+          .font(.caption).foregroundStyle(.red)
+          .fixedSize(horizontal: false, vertical: true)
       }
       HStack {
         Spacer()
@@ -1809,7 +1868,8 @@ private struct DayPlanEditSheet: View {
           guard let formatted = DayPlanTask.normalizedTime(time) else { return }
           task.text = task.text.trimmingCharacters(in: .whitespacesAndNewlines)
           task.time = formatted
-          if save(task) { dismiss() } else { failed = true }
+          if save(task) { dismiss() }
+          else { failure = failureMessage() ?? "Не удалось сохранить дело. Повтори попытку." }
         }
         .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(accent)
         .disabled(invalidTime || task.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -1854,6 +1914,7 @@ final class DayPlanWindowController: NSWindowController, NSWindowDelegate {
     guard let window else { return false }
     if contentHost === target && hosting.superview === target { return true }
     guard window.attachedSheet == nil, hosting.window?.attachedSheet == nil else { return false }
+    presentation.embedded = true
     window.orderOut(nil)
     if window.contentView === hosting { window.contentView = NSView() }
     NSLayoutConstraint.deactivate(hostedPins)
@@ -1866,7 +1927,6 @@ final class DayPlanWindowController: NSWindowController, NSWindowDelegate {
       hosting.bottomAnchor.constraint(equalTo: target.bottomAnchor)]
     NSLayoutConstraint.activate(hostedPins)
     contentHost = target
-    presentation.embedded = true
     return true
   }
 

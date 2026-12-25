@@ -1,8 +1,8 @@
 import Cocoa
 
-/// Native standard-workspace planning chrome. The date board and reminders
-/// controller are owned by FloatingWorkspace; it positions their existing live
-/// panel in contentHost. Today borrows the same DayPlanWindowController host.
+/// Live day-plan panel, with the original hosting contract retained for
+/// independent date-board/reminder routes. Placement and tabs are owned by
+/// FloatingWorkspace; this view does not introduce another navigation layer.
 final class NativePlanningWorkspace: NSView {
   enum Section: String {
     case today, board, reminders
@@ -11,10 +11,6 @@ final class NativePlanningWorkspace: NSView {
   unowned let app: NotesApp
   let contentHost = NSView()
   private let todayHost = NSView()
-  private let header = NSStackView()
-  private let divider = NSView()
-  private let boardButton = ModernButton(title: "Полотно дат", target: nil, action: nil)
-  private let remindersButton = ModernButton(title: "Напоминания", target: nil, action: nil)
   private let retryButton = ModernButton(title: "Открыть план", target: nil, action: nil)
   private let retryMessage = NSTextField(labelWithString: "Заверши редактирование дела и открой план снова.")
   private var unavailable: NSStackView!
@@ -24,8 +20,6 @@ final class NativePlanningWorkspace: NSView {
   private var externalPanelID: String?
   private weak var externalWindow: NSWindow?
   private var externalCloseObserver: NSObjectProtocol?
-  private var headerHeight: NSLayoutConstraint!
-  private var separatorHeight: NSLayoutConstraint!
   private weak var todayController: DayPlanWindowController?
   private var refreshTimer: Timer?
   private(set) var section: Section = .today
@@ -46,30 +40,6 @@ final class NativePlanningWorkspace: NSView {
     super.init(frame: .zero)
     identifier = NSUserInterfaceItemIdentifier("nativePlanningWorkspace")
     wantsLayer = true
-
-    for (button, id, action) in [
-      (boardButton, "nativePlanningBoard", #selector(openBoard)),
-      (remindersButton, "nativePlanningReminders", #selector(openReminders)),
-    ] {
-      button.target = self
-      button.action = action
-      button.controlSize = .small
-      button.font = .systemFont(ofSize: 13, weight: .medium)
-      button.role = .plain
-      button.showsSelection = true
-      button.focusRingType = .default
-      button.identifier = NSUserInterfaceItemIdentifier(id)
-      button.setAccessibilityLabel(button.title)
-      button.setContentHuggingPriority(.required, for: .horizontal)
-    }
-
-    header.orientation = .horizontal
-    header.alignment = .centerY
-    header.spacing = 4
-    header.edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 12)
-    header.addArrangedSubview(boardButton)
-    header.addArrangedSubview(remindersButton)
-    header.addArrangedSubview(NSView())
 
     retryMessage.font = .systemFont(ofSize: 13)
     retryMessage.alignment = .center
@@ -101,27 +71,16 @@ final class NativePlanningWorkspace: NSView {
     externalNotice.spacing = 12
     externalNotice.identifier = NSUserInterfaceItemIdentifier("nativePlanningExternalNotice")
 
-    for view in [header, divider, contentHost] {
-      view.translatesAutoresizingMaskIntoConstraints = false
-      addSubview(view)
-    }
+    contentHost.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(contentHost)
     for view in [todayHost, unavailable!, externalNotice!] {
       view.translatesAutoresizingMaskIntoConstraints = false
       contentHost.addSubview(view)
     }
-    divider.wantsLayer = true
-    headerHeight = header.heightAnchor.constraint(equalToConstant: 0)
-    separatorHeight = divider.heightAnchor.constraint(equalToConstant: 0)
     NSLayoutConstraint.activate([
-      header.leadingAnchor.constraint(equalTo: leadingAnchor),
-      header.trailingAnchor.constraint(equalTo: trailingAnchor),
-      header.topAnchor.constraint(equalTo: topAnchor), headerHeight,
-      divider.leadingAnchor.constraint(equalTo: leadingAnchor),
-      divider.trailingAnchor.constraint(equalTo: trailingAnchor),
-      divider.topAnchor.constraint(equalTo: header.bottomAnchor), separatorHeight,
       contentHost.leadingAnchor.constraint(equalTo: leadingAnchor),
       contentHost.trailingAnchor.constraint(equalTo: trailingAnchor),
-      contentHost.topAnchor.constraint(equalTo: divider.bottomAnchor),
+      contentHost.topAnchor.constraint(equalTo: topAnchor),
       contentHost.bottomAnchor.constraint(equalTo: bottomAnchor),
       todayHost.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor),
       todayHost.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor),
@@ -138,7 +97,6 @@ final class NativePlanningWorkspace: NSView {
     ])
     unavailable.isHidden = true
     externalNotice.isHidden = true
-    header.isHidden = true
     isHidden = true
     applyStyle()
   }
@@ -151,9 +109,6 @@ final class NativePlanningWorkspace: NSView {
 
   func applyStyle() {
     layer?.backgroundColor = ModernPalette.canvas.cgColor
-    divider.layer?.backgroundColor = ModernPalette.line.cgColor
-    boardButton.needsDisplay = true
-    remindersButton.needsDisplay = true
     externalButton.needsDisplay = true
   }
 
@@ -207,12 +162,6 @@ final class NativePlanningWorkspace: NSView {
     self.section = section
     if changed { setExternalPanel(nil) }
     let today = section == .today
-    header.isHidden = today
-    divider.isHidden = today
-    headerHeight.constant = today ? 0 : 44
-    separatorHeight.constant = today ? 0 : 1
-    boardButton.state = section == .board ? .on : .off
-    remindersButton.state = section == .reminders ? .on : .off
     todayHost.isHidden = !today
     unavailable.isHidden = true
     if today {
@@ -291,6 +240,4 @@ final class NativePlanningWorkspace: NSView {
   }
 
   @objc private func retryToday() { mountToday(day: nil, reload: true) }
-  @objc private func openBoard() { show(.board) }
-  @objc private func openReminders() { show(.reminders) }
 }

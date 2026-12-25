@@ -1,9 +1,34 @@
 import Cocoa
 
+enum QuickSaveFeedback: Equatable {
+  case draft, modified, saving, saved, failed
+}
+
 extension NotesApp {
+  /// One status field; only an actual write can claim saving, and only its
+  /// successful completion can claim saved. No timer changes an error to success.
+  func updateQuickSaveFeedback(_ state: QuickSaveFeedback, detail: String? = nil) {
+    switch state {
+    case .draft: quickStatus.stringValue = "Черновик"
+    case .modified: quickStatus.stringValue = "Изменено · не сохранено"
+    case .saving: quickStatus.stringValue = "Сохранение…"
+    case .saved: quickStatus.stringValue = "Сохранено"
+    case .failed: quickStatus.stringValue = "Не сохранено · ошибка записи"
+    }
+    quickStatus.textColor = state == .failed ? .systemRed : .secondaryLabelColor
+    quickStatus.toolTip = state == .failed ? (detail ?? quickStatus.toolTip ?? "Не удалось сохранить заметку") : nil
+  }
+
   func configureQuickChrome(in view: NSView) {
     expandButton.target = self
-    expandButton.action = #selector(expandQuickNote)
+    expandButton.action = #selector(expandQuickNoteImmediately)
+    expandButton.title = "Развернуть"
+    expandButton.image = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: nil)
+    expandButton.imagePosition = .imageLeading
+    expandButton.setAccessibilityLabel("Развернуть заметку")
+    expandButton.identifier = NSUserInterfaceItemIdentifier("quickNoteExpand")
+    expandButton.role = .plain
+    expandButton.focusRingType = .default
     expandButton.bezelStyle = .inline
     expandButton.controlSize = .small
     expandButton.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -14,10 +39,8 @@ extension NotesApp {
     quickTopics.action = #selector(selectQuickTopic)
     quickTopics.setAccessibilityLabel("Папка быстрой записи")
     quickTopics.bezelStyle = .inline
+    quickTopics.focusRingType = .default
     quickMore.addItem(withTitle: "⋯")
-    quickMore.addItem(withTitle: "Открыть обычное окно")
-    quickMore.lastItem?.target = self
-    quickMore.lastItem?.action = #selector(expandQuickNote)
     quickMore.addItem(withTitle: "Новая быстрая запись")
     quickMore.lastItem?.target = self
     quickMore.lastItem?.action = #selector(startNextQuickNote)
@@ -31,6 +54,7 @@ extension NotesApp {
     quickMore.lastItem?.target = self
     quickMore.lastItem?.action = #selector(showDateBoard)
     quickMore.bezelStyle = .inline
+    quickMore.focusRingType = .default
     quickMore.setAccessibilityLabel("Действия быстрой записи")
     let formatting = NSMenu(title: "Форматирование")
     for (title, tag) in [("Жирный", 1), ("Курсив", 2), ("Список", 3),
@@ -46,6 +70,8 @@ extension NotesApp {
     configureCalendarButton(quickCalendarButton)
     quickCalendarButton.controlSize = .small
     quickStatus.font = .systemFont(ofSize: 11)
+    quickStatus.setAccessibilityLabel("Состояние записи")
+    quickStatus.identifier = NSUserInterfaceItemIdentifier("quickNoteSaveStatus")
     quickStatus.textColor = .secondaryLabelColor
     quickStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     quickStatus.lineBreakMode = .byTruncatingTail
@@ -81,17 +107,25 @@ extension NotesApp {
     quickTopicChanged = true
     persistDraft()
     scheduleQuickSave()
+    if quickMode { window.makeFirstResponder(editor) }
   }
 
   func scheduleQuickSave() {
     guard quickMode else { return }
     quickSaveTimer?.invalidate()
     quickSaveTimer = nil
-    guard dirty, !editor.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || currentURL != nil else {
-      quickStatus.stringValue = currentURL == nil ? "Сохраняется автоматически" : "✓ Сохранено"
+    if saveInProgress {
+      // The completed write will check whether another save is needed.
+      updateQuickSaveFeedback(.saving)
       return
     }
-    quickStatus.stringValue = "Сохранение…"
+    guard dirty, !editor.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || currentURL != nil else {
+      updateQuickSaveFeedback(currentURL == nil ? .draft : .saved)
+      return
+    }
+    // A debounce is not a write. Retain the previous failure until a
+    // real retry has started; ordinary edits are merely unsaved.
+    if quickStatus.stringValue != "Не сохранено · ошибка записи" { updateQuickSaveFeedback(.modified) }
     quickSaveTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: false) { [weak self] _ in
       self?.flushQuickSave(asynchronously: true)
     }
@@ -101,22 +135,29 @@ extension NotesApp {
     quickSaveTimer?.invalidate()
     quickSaveTimer = nil
     guard quickMode else { return }
+    if saveInProgress {
+      // The completion of the existing save schedules another pass if needed.
+      // Never attempt a second write while the first is in flight.
+      updateQuickSaveFeedback(.saving)
+      return
+    }
     guard dirty else {
-      quickStatus.stringValue = currentURL == nil ? "Сохраняется автоматически" : "✓ Сохранено"
+      updateQuickSaveFeedback(currentURL == nil ? .draft : .saved)
       return
     }
     guard !editor.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || currentURL != nil else {
-      quickStatus.stringValue = "Сохраняется автоматически"
+      updateQuickSaveFeedback(.draft)
       return
     }
     let selection = editor.selectedRange()
+    updateQuickSaveFeedback(.saving)
     if saveCurrent(preservingExistingFile: !quickTopicChanged, asynchronously: asynchronously) {
       if !asynchronously {
         quickTopicChanged = false
-        quickStatus.stringValue = "✓ Сохранено"
+        updateQuickSaveFeedback(.saved)
       }
     } else {
-      quickStatus.stringValue = "Не сохранено · ⌘↩"
+      updateQuickSaveFeedback(.failed)
     }
     editor.setSelectedRange(selection)
     editor.needsDisplay = true
@@ -134,7 +175,7 @@ extension NotesApp {
     quickAutomaticTitle = true
     quickTopicChanged = false
     syncQuickTopics()
-    quickStatus.stringValue = "Сохраняется автоматически"
+    updateQuickSaveFeedback(.draft)
     editor.quickPlaceholder = true
     guard !quickMode, let main = editorScroll.superview else {
       showWindow()
@@ -163,14 +204,25 @@ extension NotesApp {
     window.title = "Быстрая запись"
     window.setContentSize(NSSize(width: 470, height: 340))
     main.layoutSubtreeIfNeeded()
+    floatingWorkspace?.layout()
+    // Focus the visible live editor, never a placeholder waiting for a transition.
     showWindow()
     window.makeFirstResponder(editor)
-    floatingWorkspace?.layout()
   }
 
-  @objc func expandQuickNote() {
+  /// Explicit window expansion need not wait for disk I/O. Programmatic
+  /// callers (e.g. open a board) keep the existing synchronous contract.
+  @objc func expandQuickNoteImmediately() { expandQuickNote(flushAsynchronously: true) }
+
+  @objc func expandQuickNote() { expandQuickNote(flushAsynchronously: false) }
+
+  private func expandQuickNote(flushAsynchronously: Bool) {
     guard quickMode else { return }
-    flushQuickSave()
+    let selection = editor.selectedRange()
+    let scrollOrigin = editorScroll.contentView.bounds.origin
+    // An in-flight save owns the same document. Its completion may safely
+    // finish after expansion; the editor and loaded URL aren't replaced.
+    flushQuickSave(asynchronously: flushAsynchronously)
     quickAutomaticTitle = false
     quickMode = false
     editor.quickPlaceholder = false
@@ -191,5 +243,8 @@ extension NotesApp {
     changeMode()
     refreshCalendarControls()
     window.makeFirstResponder(editor)
+    editor.setSelectedRange(selection)
+    editorScroll.contentView.scroll(to: scrollOrigin)
+    editorScroll.reflectScrolledClipView(editorScroll.contentView)
   }
 }

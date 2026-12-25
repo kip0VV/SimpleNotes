@@ -17,7 +17,7 @@ extension NotesApp {
 
   func updateReadingFocusButton() {
     let active = readingFocus.isActive
-    let title = active ? "Вернуться к заметке" : "Рендер на всё окно"
+    let title = active ? "Вернуться к заметке" : "Чтение на всё окно"
     readingFocusButton.image = NSImage(systemSymbolName:
       active ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
       accessibilityDescription: title)

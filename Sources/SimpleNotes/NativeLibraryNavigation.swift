@@ -9,7 +9,7 @@ enum NativeLibraryScope: Equatable {
     case .all: return "Все заметки"
     case .recent: return "Недавние"
     case .favorites: return "Избранное"
-    case .folder(let path): return (path as NSString).lastPathComponent
+    case .folder(let path): return path.isEmpty ? "Без папки" : (path as NSString).lastPathComponent
     }
   }
 
@@ -29,7 +29,7 @@ enum NativeLibraryScope: Equatable {
     case let value? where value.hasPrefix("folder:"):
       let path = String(value.dropFirst(7))
       let parts = path.split(separator: "/")
-      if !parts.isEmpty, !path.hasPrefix("/"), !parts.contains(where: { $0 == "." || $0 == ".." || $0.hasPrefix(".") }) {
+      if !path.hasPrefix("/"), !parts.contains(where: { $0 == "." || $0 == ".." || $0.hasPrefix(".") }) {
         self = .folder(path)
       } else { self = .all }
     default: self = .all
@@ -64,9 +64,6 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
   unowned let app: NotesApp
   let navigationOutline = SnapOutline()
   private let scroll = SidebarNotesScrollView()
-  private let settings = ModernButton()
-  private lazy var trash = WorkspaceLibraryTrash(app: app)
-  private let divider = NSView()
   private var items: [Item] = []
   private var folderSignature: [String] = []
   private var libraryURL: URL?
@@ -76,6 +73,16 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
   var isEnabledInWorkspace = false { didSet { updateSearchPlaceholder() } }
   var onSectionChange: ((NativeLibrarySection) -> Void)?
   var onScopeChange: ((NativeLibraryScope) -> Void)?
+  var onShowFolders: (() -> Void)?
+  private weak var unifiedLibrary: NSView?
+  private let scopePicker = ModernButton()
+  private let feedback = NSTextField(labelWithString: "")
+  private var feedbackHeight: NSLayoutConstraint?
+  // Set by the current-generation index completion, rather than operationCount
+  // alone (the worker can finish before its result reaches the main thread).
+  private var indexLoading = false
+  private var indexFailure: String?
+  private lazy var libraryTrash = WorkspaceLibraryTrash(app: app)
   var scopeTitle: String { scope.title }
   var creationFolder: String? {
     guard isEnabledInWorkspace, section == .notes, case .folder(let path) = scope else { return nil }
@@ -85,6 +92,7 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
   init(app: NotesApp) {
     self.app = app
     super.init(frame: .zero)
+    indexLoading = app.indexQueue.operationCount > 0
     translatesAutoresizingMaskIntoConstraints = false
     wantsLayer = true
     identifier = NSUserInterfaceItemIdentifier("nativeLibraryNavigation")
@@ -107,7 +115,8 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     navigationOutline.delegate = self
     navigationOutline.registerForDraggedTypes([app.noteDragType])
     navigationOutline.draggingDestinationFeedbackStyle = .regular
-    navigationOutline.setAccessibilityLabel("Навигация по библиотеке")
+    navigationOutline.setAccessibilityLabel("Дерево папок")
+    navigationOutline.identifier = NSUserInterfaceItemIdentifier("nativeLibraryFolderTree")
     let context = NSMenu()
     context.delegate = self
     navigationOutline.menu = context
@@ -118,39 +127,13 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     scroll.documentView = navigationOutline
     scroll.installOverlayThumb()
 
-    settings.title = "Настройки"
-    settings.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
-    settings.imagePosition = .imageLeading
-    settings.alignment = .left
-    settings.font = .systemFont(ofSize: 13)
-    settings.target = app
-    settings.action = #selector(NotesApp.showSettings)
-    settings.setAccessibilityLabel("Настройки")
-    settings.role = .plain
-    trash.font = .systemFont(ofSize: 13)
-    trash.setAccessibilityLabel("Корзина")
-    divider.wantsLayer = true
-    for v in [scroll, divider, trash, settings] {
-      v.translatesAutoresizingMaskIntoConstraints = false
-      addSubview(v)
-    }
+    scroll.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(scroll)
     NSLayoutConstraint.activate([
       scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 5),
       scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -5),
-      scroll.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-      scroll.bottomAnchor.constraint(equalTo: divider.topAnchor, constant: -8),
-      divider.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-      divider.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-      divider.heightAnchor.constraint(equalToConstant: 1),
-      trash.topAnchor.constraint(equalTo: divider.bottomAnchor, constant: 6),
-      trash.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-      trash.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-      trash.heightAnchor.constraint(equalToConstant: 30),
-      settings.topAnchor.constraint(equalTo: trash.bottomAnchor, constant: 2),
-      settings.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 5),
-      settings.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -5),
-      settings.heightAnchor.constraint(equalToConstant: 32),
-      settings.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+      scroll.topAnchor.constraint(equalTo: topAnchor, constant: 5),
+      scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5),
     ])
     section = NativeLibrarySection(rawValue: app.defaults.string(forKey: "nativeLibrarySection") ?? "") ?? .notes
     refresh()
@@ -162,14 +145,14 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
   func applyStyle() {
     layer?.backgroundColor = ModernPalette.sidebar.cgColor
     navigationOutline.backgroundColor = ModernPalette.sidebar
-    divider.layer?.backgroundColor = ModernPalette.line.cgColor
-    trash.contentTintColor = ModernPalette.text
+    libraryTrash.contentTintColor = ModernPalette.text
     // Rebuild visible cells to refresh semantic colors without changing selection.
     if navigationOutline.numberOfRows > 0 {
       navigationOutline.reloadData(forRowIndexes: IndexSet(integersIn: 0..<navigationOutline.numberOfRows),
         columnIndexes: IndexSet(integer: 0))
     }
-    settings.needsDisplay = true
+    scopePicker.needsDisplay = true
+    refreshLibraryChrome()
   }
 
   func selectSection(_ section: NativeLibrarySection) {
@@ -186,8 +169,10 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     updateSearchPlaceholder()
     app.defaults.set(scope.persisted, forKey: "nativeLibraryScope")
     if clearSearch {
-      app.searchField.stringValue = ""
       app.searchWork?.cancel()
+      app.searchWork = nil
+      app.searchField.stringValue = ""
+      app.searchField.currentEditor()?.string = ""
     }
     selectSection(.notes)
     syncSelection()
@@ -195,9 +180,252 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     onScopeChange?(scope)
   }
 
+  /// Keep the original search field, indexed outline and actions. Replace only
+  /// their chrome, once for both the default and custom workspace layouts.
+  func installUnifiedLibrary(in body: NSView) {
+    guard unifiedLibrary == nil,
+      let listScroll = app.outline.enclosingScrollView,
+      listScroll.superview === body else { return }
+    unifiedLibrary = body
+    let retained: [NSView] = [app.searchField, listScroll, app.settingsButton]
+    let oldChildren = body.subviews
+    NSLayoutConstraint.deactivate(body.constraints.filter { constraint in
+      oldChildren.contains { $0 === (constraint.firstItem as? NSView) || $0 === (constraint.secondItem as? NSView) }
+    })
+    // Fixed dimensions are installed on the actual controls, not on the
+    // parent. Remove the old search/gear dimensions before attaching ours.
+    for control in [app.searchField, app.settingsButton] as [NSControl] {
+      NSLayoutConstraint.deactivate(control.constraints.filter {
+        ($0.firstItem as? NSView) === control && $0.secondItem == nil &&
+          ($0.firstAttribute == .width || $0.firstAttribute == .height)
+      })
+    }
+    for child in oldChildren where !retained.contains(where: { $0 === child }) {
+      child.isHidden = true
+      child.removeFromSuperview()
+    }
+    for child in retained { child.isHidden = false }
+    func icon(_ symbol: String, _ label: String, _ id: String, target: AnyObject, action: Selector) -> ModernButton {
+      let button = ModernButton()
+      button.role = .plain
+      button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      button.imagePosition = .imageOnly
+      button.target = target; button.action = action
+      button.identifier = NSUserInterfaceItemIdentifier(id)
+      button.setAccessibilityLabel(label); button.toolTip = label
+      return button
+    }
+    let plus = icon("plus", "Новая заметка", "libraryNewNote", target: app, action: #selector(NotesApp.newNote))
+    let folders = icon("folder", "Папки", "libraryFoldersMenu", target: self, action: #selector(showFoldersMenu(_:)))
+    let commands = icon("arrow.up.arrow.down", "Сортировка и действия библиотеки", "libraryListActions", target: self, action: #selector(showListActions(_:)))
+    scopePicker.role = .plain
+    scopePicker.alignment = .left
+    scopePicker.font = .systemFont(ofSize: 13, weight: .medium)
+    scopePicker.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
+    scopePicker.imagePosition = .imageLeading
+    scopePicker.target = self; scopePicker.action = #selector(showScopeMenu(_:))
+    scopePicker.identifier = NSUserInterfaceItemIdentifier("libraryScopePicker")
+    scopePicker.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    app.searchField.identifier = NSUserInterfaceItemIdentifier("librarySearchField")
+    app.settingsButton.identifier = NSUserInterfaceItemIdentifier("librarySettings")
+    app.settingsButton.role = .plain
+    libraryTrash.identifier = NSUserInterfaceItemIdentifier("libraryTrash")
+    // Footer has no surrounding card/border; the two actions are secondary.
+    libraryTrash.font = .systemFont(ofSize: 12)
+    libraryTrash.setAccessibilityLabel("Корзина")
+    feedback.identifier = NSUserInterfaceItemIdentifier("libraryFeedback")
+    feedback.font = .systemFont(ofSize: 11)
+    feedback.textColor = NativeLibraryRowText.muted
+    feedback.lineBreakMode = .byTruncatingTail
+    feedback.maximumNumberOfLines = 1
+    let footerLine = NSBox()
+    footerLine.boxType = .separator
+    for view in [plus, folders, commands, scopePicker, libraryTrash, feedback, footerLine] {
+      view.translatesAutoresizingMaskIntoConstraints = false
+      body.addSubview(view)
+    }
+    feedbackHeight = feedback.heightAnchor.constraint(equalToConstant: 0)
+    NSLayoutConstraint.activate([
+      app.searchField.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 10),
+      app.searchField.topAnchor.constraint(equalTo: body.topAnchor, constant: 9),
+      app.searchField.heightAnchor.constraint(equalToConstant: 28),
+      app.searchField.trailingAnchor.constraint(equalTo: plus.leadingAnchor, constant: -4),
+      plus.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -8),
+      plus.centerYAnchor.constraint(equalTo: app.searchField.centerYAnchor),
+      plus.widthAnchor.constraint(equalToConstant: 30), plus.heightAnchor.constraint(equalToConstant: 28),
+      scopePicker.leadingAnchor.constraint(equalTo: app.searchField.leadingAnchor, constant: -4),
+      scopePicker.topAnchor.constraint(equalTo: app.searchField.bottomAnchor, constant: 3),
+      scopePicker.heightAnchor.constraint(equalToConstant: 30),
+      scopePicker.trailingAnchor.constraint(equalTo: folders.leadingAnchor, constant: -2),
+      folders.centerYAnchor.constraint(equalTo: scopePicker.centerYAnchor),
+      folders.widthAnchor.constraint(equalToConstant: 28), folders.heightAnchor.constraint(equalToConstant: 28),
+      folders.trailingAnchor.constraint(equalTo: commands.leadingAnchor, constant: -2),
+      commands.trailingAnchor.constraint(equalTo: plus.trailingAnchor),
+      commands.centerYAnchor.constraint(equalTo: scopePicker.centerYAnchor),
+      commands.widthAnchor.constraint(equalToConstant: 28), commands.heightAnchor.constraint(equalToConstant: 28),
+      feedback.topAnchor.constraint(equalTo: scopePicker.bottomAnchor),
+      feedback.leadingAnchor.constraint(equalTo: app.searchField.leadingAnchor),
+      feedback.trailingAnchor.constraint(equalTo: plus.trailingAnchor), feedbackHeight!,
+      listScroll.leadingAnchor.constraint(equalTo: body.leadingAnchor),
+      listScroll.trailingAnchor.constraint(equalTo: body.trailingAnchor),
+      listScroll.topAnchor.constraint(equalTo: feedback.bottomAnchor, constant: 3),
+      listScroll.bottomAnchor.constraint(equalTo: footerLine.topAnchor, constant: -4),
+      footerLine.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 10),
+      footerLine.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -10),
+      footerLine.heightAnchor.constraint(equalToConstant: 1),
+      footerLine.bottomAnchor.constraint(equalTo: libraryTrash.topAnchor, constant: -4),
+      libraryTrash.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 11),
+      libraryTrash.widthAnchor.constraint(equalToConstant: 92),
+      libraryTrash.heightAnchor.constraint(equalToConstant: 28),
+      libraryTrash.bottomAnchor.constraint(equalTo: body.bottomAnchor, constant: -5),
+      app.settingsButton.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -8),
+      app.settingsButton.widthAnchor.constraint(equalToConstant: 30),
+      app.settingsButton.heightAnchor.constraint(equalToConstant: 28),
+      app.settingsButton.centerYAnchor.constraint(equalTo: libraryTrash.centerYAnchor),
+    ])
+    refreshLibraryChrome()
+  }
+
+  func refreshLibraryChrome() {
+    guard unifiedLibrary != nil else { return }
+    let fullTitle = { if case .folder(let path) = scope, !path.isEmpty { return path }; return scope.title }()
+    let title = scope.title
+    let font = scopePicker.font ?? NSFont.systemFont(ofSize: 13, weight: .medium)
+    let width = max(40, (scopePicker.bounds.width > 0 ? scopePicker.bounds.width : 158) - 42)
+    let attributes: [NSAttributedString.Key: Any] = [.font: font]
+    var visibleTitle = title
+    if (title as NSString).size(withAttributes: attributes).width > width {
+      var shortened = title.prefix(80)
+      while !shortened.isEmpty && ((String(shortened) + "…") as NSString).size(withAttributes: attributes).width > width {
+        shortened = shortened.dropLast()
+      }
+      visibleTitle = String(shortened) + "…"
+    }
+    if scopePicker.title != visibleTitle { scopePicker.title = visibleTitle }
+    scopePicker.setAccessibilityLabel("Область: " + fullTitle)
+    scopePicker.toolTip = fullTitle
+    var notices: [String] = []
+    let scanning = indexLoading || app.indexQueue.operationCount > 0
+    let pendingSearch = app.searchWork.map { !$0.isCancelled } ?? false
+    let refreshFailed = app.refreshButton.title == "Повторить обновление"
+    let errors = [indexFailure].compactMap { $0 } + app.indexIssues
+    let hasError = refreshFailed || !errors.isEmpty
+    // Keep errors available while a retry is running; do not claim that
+    // a still-pending query or index scan has returned zero results.
+    if hasError {
+      if indexFailure != nil || refreshFailed { notices.append("Не удалось обновить список") }
+      if !app.indexIssues.isEmpty { notices.append("Не прочитано: \(app.indexIssues.count)") }
+    }
+    if app.manualRefreshStarted != nil { notices.append("Обновление…") }
+    else if scanning && (app.tree.isEmpty || !app.searchQuery.isEmpty) { notices.append("Чтение заметок…") }
+    // Debounce is intentionally short. Do not bounce the whole list down and
+    // up for every keystroke when there are already visible indexed results.
+    else if pendingSearch && app.tree.isEmpty && !app.searchQuery.isEmpty { notices.append("Поиск…") }
+    else if app.searchStatus.stringValue.hasPrefix("Обновлено") { notices.append(app.searchStatus.stringValue) }
+    if !app.groupingStatus.stringValue.isEmpty { notices.append(app.groupingStatus.stringValue) }
+    if app.tree.isEmpty && !scanning && !pendingSearch && app.manualRefreshStarted == nil && !hasError {
+      notices.append(app.searchQuery.isEmpty ? (scope == .favorites ? "Нет избранных заметок" : scope == .recent ? "Нет недавних заметок" : "Пока нет заметок") : "Ничего не найдено")
+    }
+    let message = notices.joined(separator: " · ")
+    if feedback.stringValue != message {
+      feedback.stringValue = message
+      feedback.setAccessibilityLabel(message)
+    }
+    feedback.toolTip = (notices + errors).joined(separator: "\n")
+    if feedback.isHidden != message.isEmpty { feedback.isHidden = message.isEmpty }
+    let height: CGFloat = message.isEmpty ? 0 : 17
+    if feedbackHeight?.constant != height { feedbackHeight?.constant = height }
+    feedback.textColor = hasError ? .systemOrange : NativeLibraryRowText.muted
+  }
+
+  func setIndexLoading(_ loading: Bool, error: String? = nil) {
+    indexLoading = loading
+    if !loading { indexFailure = error }
+    refreshLibraryChrome()
+  }
+
+  private func command(_ title: String, action: Selector, target: AnyObject, image: String? = nil) -> NSMenuItem {
+    let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+    item.target = target
+    if let image { item.image = NSImage(systemSymbolName: image, accessibilityDescription: nil) }
+    return item
+  }
+  private func scopeItem(_ value: NativeLibraryScope, title: String? = nil) -> NSMenuItem {
+    let item = command(title ?? value.title, action: #selector(chooseScope(_:)), target: self)
+    item.representedObject = value.persisted
+    item.state = value == scope ? .on : .off
+    return item
+  }
+  private func folderMenu() -> NSMenu {
+    let menu = NSMenu(title: "Папки")
+    menu.addItem(scopeItem(.folder("")))
+    func addFolders(_ nodes: [NoteNode], to menu: NSMenu) {
+      for node in nodes where node.isFolder {
+        let value = NativeLibraryScope.folder(app.relativePath(node.url))
+        let folders = node.children.filter(\.isFolder)
+        if folders.isEmpty { menu.addItem(scopeItem(value)) }
+        else {
+          let branch = NSMenuItem(title: value.title, action: nil, keyEquivalent: "")
+          branch.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+          let children = NSMenu(title: value.title)
+          children.addItem(scopeItem(value, title: "Открыть папку"))
+          children.addItem(.separator()); addFolders(folders, to: children)
+          branch.submenu = children; menu.addItem(branch)
+        }
+      }
+    }
+    addFolders(app.allNotes, to: menu)
+    menu.addItem(.separator())
+    menu.addItem(command("Новая папка…", action: #selector(NotesApp.addTopic), target: app, image: "folder.badge.plus"))
+    if case .folder(let path) = scope, !path.isEmpty {
+      let sub = command("Новая подпапка…", action: #selector(NotesApp.contextNewFolder(_:)), target: app)
+      sub.representedObject = ["path": path]; menu.addItem(sub)
+    }
+    menu.addItem(command("Открыть дерево папок", action: #selector(showFolderTree), target: self, image: "list.bullet.indent"))
+    return menu
+  }
+  @objc private func createRootNote() { selectScope(.folder("")); app.newNote() }
+  @objc private func chooseScope(_ item: NSMenuItem) { selectScope(NativeLibraryScope(persisted: item.representedObject as? String)) }
+  @objc private func showFolderTree() { onShowFolders?() }
+  @objc private func chooseSort(_ item: NSMenuItem) {
+    if let order = LibrarySortOrder(rawValue: item.tag) { app.setLibrarySortOrder(order) }
+  }
+  @objc private func showScopeMenu(_ sender: NSButton) {
+    let menu = NSMenu(title: "Область библиотеки")
+    for value in [NativeLibraryScope.all, .recent, .favorites] { menu.addItem(scopeItem(value)) }
+    menu.addItem(.separator())
+    let folders = NSMenuItem(title: "Папки", action: nil, keyEquivalent: "")
+    folders.submenu = folderMenu(); menu.addItem(folders)
+    ModernDropdown.present(menu: menu, anchor: sender)
+  }
+  @objc private func showFoldersMenu(_ sender: NSButton) { ModernDropdown.present(menu: folderMenu(), anchor: sender) }
+  @objc private func showListActions(_ sender: NSButton) {
+    let menu = NSMenu(title: "Сортировка и действия библиотеки")
+    menu.autoenablesItems = false
+    for order in LibrarySortOrder.allCases {
+      let item = command(order.titleText, action: #selector(chooseSort(_:)), target: self)
+      item.tag = order.rawValue; item.state = order == app.librarySortOrder ? .on : .off
+      item.isEnabled = scope != .recent; menu.addItem(item)
+    }
+    menu.addItem(.separator())
+    let refresh = command(app.manualRefreshStarted != nil ? "Обновление…" : app.refreshButton.title == "Повторить обновление" ? "Повторить обновление" : "Обновить список",
+      action: #selector(NotesApp.refreshLibrary), target: app, image: "arrow.clockwise")
+    refresh.isEnabled = app.refreshButton.isEnabled; menu.addItem(refresh)
+    let grouping = command(app.groupingButton.title, action: #selector(NotesApp.groupNotesByMeaning), target: app)
+    grouping.isEnabled = app.groupingButton.isEnabled; menu.addItem(grouping)
+    if indexFailure != nil || !app.indexIssues.isEmpty {
+      menu.addItem(command("Ошибки индексации…", action: #selector(showIndexIssues), target: self))
+    }
+    ModernDropdown.present(menu: menu, anchor: sender)
+  }
+  @objc private func showIndexIssues() {
+    app.showError(([indexFailure].compactMap { $0 } + app.indexIssues).joined(separator: "\n"))
+  }
+
   private func restoreScopeForLibraryIfNeeded() {
     guard libraryURL != app.root else { return }
     libraryURL = app.root
+    indexFailure = nil  // a previous library's scan failure is not this one's
     scope = NativeLibraryScope(persisted: app.defaults.string(forKey: "nativeLibraryScope"))
     updateSearchPlaceholder()
     folderSignature = []
@@ -206,7 +434,8 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
 
   private func updateSearchPlaceholder() {
     app.searchField.placeholderString = isEnabledInWorkspace && scope != .all
-      ? "Поиск в списке" : "Поиск по всем заметкам"
+      ? "Поиск в списке" : "Поиск заметок"
+    refreshLibraryChrome()
   }
 
   func refresh() {
@@ -233,12 +462,10 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
       }
     }
     let folderItems = folders(app.allNotes)
+    refreshLibraryChrome()
     guard items.isEmpty || signature != folderSignature else { return }
     folderSignature = signature
-    items = [
-      Item(.section(.today)), Item(.section(.planning)), Item(.heading("Заметки")),
-      Item(.scope(.all)), Item(.scope(.recent)), Item(.scope(.favorites)),
-    ] + (folderItems.isEmpty ? [] : [Item(.heading("Папки"))] + folderItems)
+    items = [Item(.scope(.folder("")))] + folderItems
     refreshing = true
     navigationOutline.reloadData()
     let collapsed = Set(app.defaults.stringArray(forKey: "nativeLibraryCollapsedFolders") ?? [])
@@ -439,8 +666,10 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     guard let path = (item as? Item)?.folderPath else { return nil }
     let url = app.root.appendingPathComponent(path, isDirectory: true).standardizedFileURL
     let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+    let resolved = url.resolvingSymlinksInPath().path
+    let root = app.root.resolvingSymlinksInPath().path
     guard values?.isDirectory == true, values?.isSymbolicLink != true,
-      url.resolvingSymlinksInPath().path.hasPrefix(app.root.resolvingSymlinksInPath().path + "/") else { return nil }
+      resolved == root || resolved.hasPrefix(root + "/") else { return nil }
     return url
   }
 
@@ -484,6 +713,13 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     let row = navigationOutline.clickedRow >= 0 ? navigationOutline.clickedRow : navigationOutline.selectedRow
     guard row >= 0, let item = navigationOutline.item(atRow: row) as? Item,
       let path = item.folderPath else { return }
+    if path.isEmpty {
+      let note = NSMenuItem(title: "Новая заметка без папки", action: #selector(createRootNote), keyEquivalent: "")
+      note.target = self; menu.addItem(note)
+      let folder = NSMenuItem(title: "Новая папка…", action: #selector(NotesApp.addTopic), keyEquivalent: "")
+      folder.target = app; menu.addItem(folder)
+      return
+    }
     let url = app.root.appendingPathComponent(path, isDirectory: true)
     func add(_ title: String, _ action: Selector, symbol: String) {
       let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -577,7 +813,7 @@ private enum NativeLibraryRowText {
 extension NotesApp {
   var nativeLibraryRowsActive: Bool { nativeLibraryNavigation?.isEnabledInWorkspace == true }
 
-  func nativeLibraryNoteRowHeight(_ node: NoteNode) -> CGFloat { 56 }
+  func nativeLibraryNoteRowHeight(_ node: NoteNode) -> CGFloat { 46 }
 
   /// Display-only row. Title, preview and location/date use cached NoteIndex
   /// metadata; no note file is read during layout or searching.
@@ -587,7 +823,15 @@ extension NotesApp {
     let path = relativePath(node.url.deletingLastPathComponent())
     let preview = node.snippet.isEmpty ? NativeLibraryRowText.preview(body: node.searchBody, title: title) : node.snippet
     let parent = path.isEmpty ? "Без папки" : path
-    let date = showDates ? node.modifiedAt.map { NativeLibraryRowText.date.string(from: $0) } : nil
+    // Dates aid scanning in a chronological list; otherwise give the preview
+    // the whole row. Recent history stores paths, not last-open timestamps,
+    // so display the actual modification date there (never a guessed visit date).
+    let recent = nativeLibraryNavigation?.scope == .recent
+    let usesCreationDate = librarySortOrder == .added && !recent
+    let dateValue = usesCreationDate ? node.createdAt : node.modifiedAt
+    let dateText = showDates ? dateValue.map { NativeLibraryRowText.date.string(from: $0) } : nil
+    let date = recent || librarySortOrder == .added || librarySortOrder == .modified ? dateText : nil
+    let dateMetadata = dateText.map { (usesCreationDate ? "Добавлено: " : "Изменено: ") + $0 }
     let noteColor = colorPalette.first { $0.1 == itemColors[relativePath(node.url)] }?.2
     let isPinned = pinnedNotePaths.contains(relativePath(node.url))
     func rowLabel(_ value: String, font: NSFont, tint: NSColor) -> NSTextField {
@@ -609,45 +853,55 @@ extension NotesApp {
     let heading = rowLabel(title, font: .systemFont(ofSize: 13.5, weight: .semibold),
       tint: noteColor ?? NativeLibraryRowText.text)
     let excerpt = rowLabel(preview, font: .systemFont(ofSize: 12), tint: NativeLibraryRowText.muted)
-    let metadata = NSTextField(labelWithString: [parent, date].compactMap { $0 }.joined(separator: " · "))
+    let metadata = NSTextField(labelWithString: date ?? "")
     metadata.font = .systemFont(ofSize: 10.5)
     metadata.textColor = NativeLibraryRowText.muted
     let icon = NSImageView()
     let excluded = groupingExclusions.contains(relativePath(node.url))
     icon.image = NSImage(systemSymbolName: isPinned ? "pin" : excluded ? "hand.raised" : "doc.text", accessibilityDescription: nil)
     icon.contentTintColor = noteColor ?? NativeLibraryRowText.muted
-    let star = favoriteButton(for: node.url)
-    cell.toolTip = title + " — " + parent
-    cell.setAccessibilityLabel(title + ", " + metadata.stringValue + (preview.isEmpty ? "" : ", " + preview))
+    let star = isFavorite(node.url) ? favoriteButton(for: node.url) : nil
+    cell.toolTip = [title, parent, dateMetadata].compactMap { $0 }.joined(separator: " — ")
+    cell.setAccessibilityLabel([title, parent, dateMetadata, star == nil ? nil : "Избранное", preview.isEmpty ? nil : preview].compactMap { $0 }.joined(separator: ", "))
     for label in [heading, excerpt, metadata] {
       label.lineBreakMode = .byTruncatingTail
       label.maximumNumberOfLines = 1
       label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
-    for child in [heading, excerpt, metadata, icon, star] {
+    var children: [NSView] = [heading, excerpt, icon]
+    if date != nil { children.append(metadata) }
+    if let star { children.append(star) }
+    for child in children {
       child.translatesAutoresizingMaskIntoConstraints = false
       cell.addSubview(child)
     }
     cell.textField = heading
     NSLayoutConstraint.activate([
-      icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 8),
-      icon.widthAnchor.constraint(equalToConstant: 16), icon.heightAnchor.constraint(equalToConstant: 16),
+      icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 9),
+      icon.widthAnchor.constraint(equalToConstant: 14), icon.heightAnchor.constraint(equalToConstant: 14),
       icon.centerYAnchor.constraint(equalTo: heading.centerYAnchor),
-      heading.topAnchor.constraint(equalTo: cell.topAnchor, constant: 5),
+      heading.topAnchor.constraint(equalTo: cell.topAnchor, constant: 6),
       heading.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 7),
-      heading.trailingAnchor.constraint(equalTo: star.leadingAnchor, constant: -3),
-      star.widthAnchor.constraint(equalToConstant: 24),
-      star.heightAnchor.constraint(equalToConstant: 24),
-      star.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
-      star.centerYAnchor.constraint(equalTo: heading.centerYAnchor),
       excerpt.leadingAnchor.constraint(equalTo: heading.leadingAnchor),
-      excerpt.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
       excerpt.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 2),
-      metadata.leadingAnchor.constraint(equalTo: heading.leadingAnchor),
-      metadata.trailingAnchor.constraint(equalTo: excerpt.trailingAnchor),
-      metadata.topAnchor.constraint(equalTo: excerpt.bottomAnchor, constant: 1),
-      metadata.bottomAnchor.constraint(lessThanOrEqualTo: cell.bottomAnchor, constant: -4),
+      excerpt.bottomAnchor.constraint(lessThanOrEqualTo: cell.bottomAnchor, constant: -4),
     ])
+    if let star {
+      NSLayoutConstraint.activate([
+        heading.trailingAnchor.constraint(equalTo: star.leadingAnchor, constant: -2),
+        star.widthAnchor.constraint(equalToConstant: 22), star.heightAnchor.constraint(equalToConstant: 22),
+        star.centerYAnchor.constraint(equalTo: heading.centerYAnchor),
+        star.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16),
+      ])
+    } else { heading.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16).isActive = true }
+    if date != nil {
+      metadata.setContentCompressionResistancePriority(.required, for: .horizontal)
+      NSLayoutConstraint.activate([
+        metadata.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16),
+        metadata.centerYAnchor.constraint(equalTo: excerpt.centerYAnchor),
+        excerpt.trailingAnchor.constraint(equalTo: metadata.leadingAnchor, constant: -5),
+      ])
+    } else { excerpt.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16).isActive = true }
     return cell
   }
 

@@ -443,6 +443,9 @@ extension FloatingWorkspace {
   @objc func showFreeCanvas() {
     if app.quickMode { app.expandQuickNote() }
     guard !app.quickMode else { return }
+    // A quick-note write can still be publishing/renaming the same file
+    // after explicit expansion. Do not bind a board xattr to its old URL.
+    guard !app.saveInProgress else { app.status.stringValue = "Дождись завершения сохранения…"; return }
     app.leaveReadingFocus()
     if app.currentURL == nil {
       if app.titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -461,6 +464,7 @@ extension FloatingWorkspace {
   }
 
   @objc func exportFreeCanvasNote() {
+    guard !app.saveInProgress else { app.status.stringValue = "Дождись завершения сохранения…"; return }
     guard !app.quickMode, let note = app.currentURL, let id = try? FreeCanvasStore.id(for: note) else {
       app.showError("Сначала открой заметку со свободным полотном.")
       return

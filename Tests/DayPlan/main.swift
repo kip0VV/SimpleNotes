@@ -254,6 +254,28 @@ try check(afterRace == localBatch && authoritativeCarry.first?.taskIDs.isEmpty =
 
 
 
+// The user-facing checkbox reflects the last confirmed write, not an
+// optimistic animation or a stale task instance.
+let checkboxRoot = temporary.appendingPathComponent("Checkbox")
+let checkboxTask = DayPlanTask(day: today, text: "Подтверждённое состояние")
+_ = try store.save([checkboxTask], library: checkboxRoot)
+let checkboxModel = DayPlanModel(store: store, library: checkboxRoot, currentLibrary: { checkboxRoot })
+try check(checkboxModel.setCompleted(true, id: checkboxTask.id) && checkboxModel.dayTasks.first?.completed == true,
+          "Actual desired checkbox true commits")
+try check(checkboxModel.setCompleted(true, id: checkboxTask.id) && checkboxModel.dayTasks.first?.completed == true,
+          "Repeated checkbox event is idempotent and never toggles twice")
+try check(checkboxModel.setCompleted(false, id: checkboxTask.id) && checkboxModel.dayTasks.first?.completed == false,
+          "Desired unchecked state commits")
+let planKey = "simpleNotesDayPlans", checkboxKey = DateBoardStore(defaults: defaults).key(checkboxRoot)
+let originalPlans = defaults.dictionary(forKey: planKey)!
+var corruptPlans = originalPlans
+let corruptCheckbox = Data("invalid plan bytes".utf8)
+corruptPlans[checkboxKey] = corruptCheckbox; defaults.set(corruptPlans, forKey: planKey)
+try check(!checkboxModel.setCompleted(true, id: checkboxTask.id) && checkboxModel.error != nil &&
+          checkboxModel.dayTasks.first?.completed == false &&
+          defaults.dictionary(forKey: planKey)?[checkboxKey] as? Data == corruptCheckbox,
+          "Failed checkbox write preserves last confirmed model state and corrupt stored bytes")
+defaults.set(originalPlans, forKey: planKey)
 let app = NotesApp()
 app.root = root
 app.showDayPlan()

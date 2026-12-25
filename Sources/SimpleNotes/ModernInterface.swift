@@ -14,7 +14,17 @@ enum ModernPalette {
   // All supported accent fills are bright enough for a dark foreground in either theme.
   static var accentForeground: NSColor { color("#141414") }
   static var selection: NSColor { accent.withAlphaComponent(dark ? 0.19 : 0.12) }
-  static var hover: NSColor { dark ? NSColor.white.withAlphaComponent(0.055) : NSColor.black.withAlphaComponent(0.04) }
+  static var hover: NSColor { dark ? NSColor.white.withAlphaComponent(0.07) : NSColor.black.withAlphaComponent(0.06) }
+  static var pressed: NSColor { dark ? NSColor.white.withAlphaComponent(0.13) : NSColor.black.withAlphaComponent(0.11) }
+  static var inactiveSelection: NSColor {
+    color(dark ? (UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#41372D" : "#39393D") : "#DFE2E8")
+  }
+  static var reduceTransparency: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
+  /// Resolve a tint against its known opaque backdrop instead of exposing layers behind a panel.
+  static func opaqueTint(_ tint: NSColor, over background: NSColor) -> NSColor {
+    guard tint.alphaComponent > 0 else { return background }
+    return background.blended(withFraction: tint.alphaComponent, of: tint.withAlphaComponent(1)) ?? background
+  }
   static var canvasHex: String { dark ? (UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#211C18" : "#1C1C1F") : "#FFFFFF" }
   static var textHex: String { dark ? "#EEEEF0" : "#242630" }
   static func color(_ hex: String) -> NSColor { EditorStyle.color(hex)! }
@@ -25,6 +35,7 @@ final class ModernButton: NSButton {
   var role = Role.plain { didSet { needsDisplay = true } }
   var showsSelection = false { didSet { needsDisplay = true } }
   private var hovering = false
+  private var pointerPressing = false
 
   // The button draws its own chrome, so supply AppKit with the matching focus
   // silhouette. AppKit controls when a keyboard focus ring is shown.
@@ -46,18 +57,30 @@ final class ModernButton: NSButton {
     return button
   }
 
-  var hasTransientHighlight: Bool {
-    guard role != .menu, isEnabled, let window = window, window.isKeyWindow, NSApp.isActive else { return false }
-    let pointer = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-    return (hovering || isHighlighted) && visibleRect.contains(pointer)
+  private var isActiveWindow: Bool { window?.isKeyWindow == true && NSApp.isActive }
+  private var containsPointer: Bool {
+    guard let window = window else { return false }
+    return visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
   }
+  private var isHovering: Bool { isEnabled && isActiveWindow && hovering && containsPointer }
+  private var isPressing: Bool {
+    guard isEnabled, isActiveWindow else { return false }
+    // Menu anchors ignore stale native NSButton state while tracking their popup.
+    // The real pointer gesture may still display a momentary down state.
+    if role == .menu { return pointerPressing && containsPointer }
+    if pointerPressing { return isHighlighted && containsPointer }
+    return isHighlighted // AppKit can highlight keyboard/key-equivalent activation too.
+  }
+  var hasTransientHighlight: Bool { isHovering || isPressing }
   func resetTransientHighlight() {
     hovering = false
+    pointerPressing = false
     highlight(false)
     needsDisplay = true
   }
   override func viewWillMove(toWindow newWindow: NSWindow?) {
     NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
     super.viewWillMove(toWindow: newWindow)
     resetTransientHighlight()
   }
@@ -66,11 +89,20 @@ final class ModernButton: NSButton {
     if let window = window {
       NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey(_:)),
         name: NSWindow.didResignKeyNotification, object: window)
+      NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey(_:)),
+        name: NSWindow.didBecomeKeyNotification, object: window)
     }
   }
   @objc private func windowResignedKey(_ notification: Notification) { resetTransientHighlight() }
+  @objc private func windowBecameKey(_ notification: Notification) { needsDisplay = true }
+  override func highlight(_ flag: Bool) {
+    super.highlight(flag)
+    needsDisplay = true
+  }
   override func mouseDown(with event: NSEvent) {
-    defer { highlight(false); needsDisplay = true }
+    pointerPressing = true
+    needsDisplay = true
+    defer { pointerPressing = false; highlight(false); needsDisplay = true }
     super.mouseDown(with: event)
   }
   private var displayTitle: String { imagePosition == .imageOnly || (image != nil && title == "Button") ? "" : title }
@@ -87,10 +119,39 @@ final class ModernButton: NSButton {
   override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
   override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
   override func draw(_ dirtyRect: NSRect) {
+    let selected = role != .menu && showsSelection && state == .on
+    let hover = isHovering, pressed = isPressing
+    var background: NSColor = .clear
+    if role == .primary && isEnabled && isActiveWindow {
+      // Brighten rather than darken the fill: the dark label keeps its AA contrast.
+      background = ModernPalette.accent.blended(withFraction: pressed ? 0.18 : hover ? 0.09 : 0,
+        of: .white) ?? ModernPalette.accent
+    } else if selected || role == .primary {
+      background = isEnabled && isActiveWindow ? ModernPalette.selection : ModernPalette.inactiveSelection
+      if isEnabled && (hover || pressed) {
+        background = ModernPalette.accent.withAlphaComponent(pressed ? 0.27 : 0.22)
+      }
+    } else if isEnabled && pressed {
+      background = ModernPalette.pressed
+    } else if isEnabled && hover {
+      background = ModernPalette.hover
+    } else if role == .secondary {
+      background = ModernPalette.hover
+    }
+    if background.alphaComponent > 0 {
+      if ModernPalette.reduceTransparency {
+        background = ModernPalette.opaqueTint(background, over: ModernPalette.surface)
+      }
+      background.setFill()
+      NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 7, yRadius: 7).fill()
+    }
+    let color: NSColor = !isEnabled ? ModernPalette.muted.withAlphaComponent(0.5)
+      : role == .primary && isActiveWindow ? ModernPalette.accentForeground : role == .danger ? .systemRed
+      : role == .muted && !hasTransientHighlight && !selected ? ModernPalette.muted : ModernPalette.text
     if role == .menu {
-      // Draw the icon at its natural size; SF Symbol scaling can flatten the dots.
-      // Commands have no selected/pressed background, even while AppKit tracks a menu.
-      (isEnabled ? ModernPalette.text : ModernPalette.muted.withAlphaComponent(0.5)).setFill()
+      // Draw the dots at natural size. Only a genuine hover/down can tint the
+      // backdrop; stale selected or highlighted native state never latches it.
+      color.setFill()
       let diameter: CGFloat = 3
       for offset in [-5.0, 0.0, 5.0] {
         let x = bounds.midX + CGFloat(offset) - diameter / 2
@@ -99,16 +160,6 @@ final class ModernButton: NSButton {
       }
       return
     }
-    let background: NSColor
-    if role == .primary { background = ModernPalette.accent.withAlphaComponent(isEnabled ? 1 : 0.4) }
-    else if showsSelection && state == .on { background = ModernPalette.selection }
-    else if hasTransientHighlight { background = ModernPalette.hover }
-    else { background = role == .secondary ? ModernPalette.hover : .clear }
-    background.setFill()
-    NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 7, yRadius: 7).fill()
-    let color: NSColor = !isEnabled ? ModernPalette.muted.withAlphaComponent(0.5)
-      : role == .primary ? ModernPalette.accentForeground : role == .danger ? .systemRed
-      : role == .muted && !hasTransientHighlight ? ModernPalette.muted : ModernPalette.text
     let attributes: [NSAttributedString.Key: Any] = [.font: font ?? NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: color]
     let textSize = (displayTitle as NSString).size(withAttributes: attributes)
     let iconWidth: CGFloat = image == nil ? 0 : 16
@@ -135,16 +186,46 @@ final class ModernButton: NSButton {
 }
 
 final class ModernRowView: NSTableRowView {
+  var isLibrarySelection = false
   override func drawSelection(in dirtyRect: NSRect) {
     guard selectionHighlightStyle != .none else { return }
-    ModernPalette.selection.setFill()
-    NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 3), xRadius: 7, yRadius: 7).fill()
-    ModernPalette.accent.setFill()
-    NSBezierPath(roundedRect: NSRect(x: 5, y: 8, width: 3, height: max(4, bounds.height - 16)), xRadius: 1.5, yRadius: 1.5).fill()
+    let activeWindow = window?.isKeyWindow == true && NSApp.isActive
+    let fill = activeWindow ? ModernPalette.selection : ModernPalette.inactiveSelection
+    var selectionRect = bounds.insetBy(dx: isLibrarySelection ? 8 : 5, dy: 3)
+    if isLibrarySelection, visibleRect.width > 16 {
+      // A scrolled row can be wider than its viewport. Keep a real inset
+      // from both *visible* edges; never clip the rounded selection at the seam.
+      let minX = max(selectionRect.minX, visibleRect.minX + 8)
+      let maxX = min(selectionRect.maxX, visibleRect.maxX - 8)
+      selectionRect.origin.x = minX
+      selectionRect.size.width = max(0, maxX - minX)
+    }
+    guard selectionRect.width > 0 else { return }
+    let shape = NSBezierPath(roundedRect: selectionRect, xRadius: 7, yRadius: 7)
+    let actualBackdrop = (enclosingScrollView?.documentView as? NSTableView)?.backgroundColor ?? ModernPalette.sidebar
+    (ModernPalette.reduceTransparency ? ModernPalette.opaqueTint(fill, over: actualBackdrop) : fill).setFill()
+    shape.fill()
+    // Selection belongs to the note; the contour denotes keyboard emphasis
+    // in the actual table, rather than a permanently saturated leading stripe.
+    if activeWindow && isEmphasized {
+      ModernPalette.accent.setStroke()
+      shape.lineWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 2 : 1
+      shape.stroke()
+    }
   }
 }
 
 extension NotesApp {
+  /// The attached library meets the editor header on the same semantic plane.
+  /// Detached/floating panels keep their former sidebar palette.
+  func applyLibrarySurface(standard: Bool) {
+    let color = standard ? ModernPalette.surface : ModernPalette.sidebar
+    sidebarView?.wantsLayer = true
+    sidebarView?.layer?.backgroundColor = color.cgColor
+    sidebarView?.layer?.borderWidth = 0
+    outline.backgroundColor = color
+    outline.needsDisplay = true
+  }
   func applyModernChrome() {
     guard let window = window else { return }
     window.backgroundColor = ModernPalette.surface
@@ -156,10 +237,7 @@ extension NotesApp {
     let main = editorScroll?.superview
     main?.wantsLayer = true
     main?.layer?.backgroundColor = ModernPalette.canvas.cgColor
-    sidebarView?.wantsLayer = true
-    sidebarView?.layer?.backgroundColor = ModernPalette.sidebar.cgColor
-    sidebarView?.layer?.borderWidth = 0
-    outline.backgroundColor = ModernPalette.sidebar
+    applyLibrarySurface(standard: floatingWorkspace?.standardLayout ?? (defaults.object(forKey: "standardWorkspaceLayout") as? Bool ?? true))
     outline.intercellSpacing = NSSize(width: 0, height: 3)
     outline.rowHeight = 36
     titleField.isBordered = false

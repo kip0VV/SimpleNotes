@@ -84,6 +84,7 @@ extension NotesApp {
         \(colorsCSS)
         .katex-display{overflow-x:auto;overflow-y:hidden;padding:.25em 0}.katex{overflow-wrap:normal}.math-error{color:var(--note-accent);white-space:pre-wrap}
         body.reading-focus{padding-bottom:44px}
+        body[data-note-width="readable"]{max-width:760px;margin-left:auto;margin-right:auto;width:calc(100% - 48px)}
         html{scrollbar-width:none}html::-webkit-scrollbar{display:none}
         #note-scroll-thumb{position:fixed;right:0;top:2px;width:12px;z-index:10;touch-action:none;user-select:none;outline-offset:-1px}
         #note-scroll-thumb[hidden]{display:none}
@@ -227,6 +228,7 @@ extension NotesApp {
         "accent": isCustomTheme ? (isGraphite ? "#9BCBE7" : "#DCA16C") : "#609bff",
         "font": editorStyle?.fontName ?? "-apple-system",
         "size": editorStyle?.fontSize ?? 16,
+        "readableWidth": readableNoteWidth,
         "background": editorBackgroundHex,
         "foreground": editorForegroundHex,
       ]
@@ -241,7 +243,7 @@ extension NotesApp {
       let generation = previewRenderGeneration
       showPreviewLoading(immediately: coverImmediately)
       if !updatingTask || previewRevision.isEmpty { previewRevision = UUID().uuidString }
-      let payload = "var s=\(styleJSON);document.documentElement.style.setProperty('--note-accent',s.accent);document.body.style.fontFamily=s.font;document.body.style.fontSize=s.size+'px';document.documentElement.style.backgroundColor=s.background;document.body.style.backgroundColor=s.background;document.body.style.color=s.foreground;window.renderNote(\(json), '\(theme)', '\(previewRevision)')"
+      let payload = "var s=\(styleJSON);document.documentElement.style.setProperty('--note-accent',s.accent);document.body.style.fontFamily=s.font;document.body.style.fontSize=s.size+'px';document.documentElement.style.backgroundColor=s.background;document.body.style.backgroundColor=s.background;document.body.style.color=s.foreground;document.body.dataset.noteWidth=s.readableWidth?'readable':'full';window.renderNote(\(json), '\(theme)', '\(previewRevision)')"
       let renderingView = preview
       renderingView?.evaluateJavaScript(payload) { [weak self] _, error in
         guard let self = self, generation == self.previewRenderGeneration,
