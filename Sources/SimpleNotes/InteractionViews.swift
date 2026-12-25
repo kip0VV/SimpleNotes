@@ -360,6 +360,9 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
   private var items: [NSMenuItem?] = []
   private var rows: [DropdownRow] = []
   private var focused: Int?
+  // The keyboard candidate is independent from a committed checked item.
+  // Mouse/programmatic opening does not manufacture a focus outline.
+  private var keyboardNavigation = false
   private var search = ""
   private var lastTyped: TimeInterval = 0
   private let body = DropdownBody()
@@ -392,6 +395,7 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
     dropdown.owner = owner
     dropdown.skipsFirst = skipFirst
     dropdown.previousResponder = window.firstResponder
+    dropdown.keyboardNavigation = NSApp.currentEvent?.type == .keyDown
     dropdown.show(menu, at: anchor, appearance: appearance ?? anchor.effectiveAppearance,
                   preferredEdge: preferredEdge ?? (anchor.isFlipped ? .maxY : .minY))
   }
@@ -511,15 +515,16 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
     let checked = items.firstIndex { $0?.state == .on }
     let initial = desired.flatMap { selection in items.firstIndex { $0 === selection } }
       ?? checked ?? rows.firstIndex(where: { $0.isEnabled })
-    setFocus(initial, reveal: true)
+    setFocus(initial, reveal: true, keyboard: keyboardNavigation)
   }
 
-  private func setFocus(_ index: Int?, reveal: Bool) {
+  private func setFocus(_ index: Int?, reveal: Bool, keyboard: Bool = true) {
+    keyboardNavigation = keyboard && reveal
     let candidate = index.flatMap { rows.indices.contains($0) && rows[$0].isEnabled ? $0 : nil }
     if let focused, rows.indices.contains(focused) { rows[focused].hasMenuFocus = false }
     focused = candidate
     if let candidate {
-      rows[candidate].hasMenuFocus = reveal
+      rows[candidate].hasMenuFocus = keyboardNavigation
       if reveal { document.scrollToVisible(rows[candidate].frame) }
     }
   }
@@ -531,7 +536,7 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
     setFocus(indices[(currentIndex + step + indices.count) % indices.count], reveal: true)
   }
 
-  @objc private func rowClicked(_ row: NSButton) { choose(row.tag) }
+  @objc private func rowClicked(_ row: NSButton) { keyboardNavigation = false; choose(row.tag) }
 
   private func back() {
     guard stack.count > 1, let removed = stack.popLast() else { return }
@@ -585,10 +590,12 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
     switch event.keyCode {
     case 53: dismiss(restore: true)
     case 36, 49, 76:
+      keyboardNavigation = true
       if focused == nil { move(1) }
       if let focused { choose(focused) }
-    case 123: back()
+    case 123: keyboardNavigation = true; back()
     case 124:
+      keyboardNavigation = true
       if let focused, items[focused]?.submenu != nil { choose(focused) }
     case 125: move(1)
     case 126: move(-1)
@@ -623,6 +630,9 @@ private struct DropdownLook {
   let text: NSColor
   let muted: NSColor
   let hover: NSColor
+  let pressed: NSColor
+  let selected: NSColor
+  let accent: NSColor
 
   init(_ appearance: NSAppearance) {
     let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -633,13 +643,21 @@ private struct DropdownLook {
       text = ModernPalette.text
       muted = ModernPalette.muted
       hover = ModernPalette.hover
+      pressed = ModernPalette.pressed
     } else {
       surface = ModernPalette.color(dark ? "#262629" : "#FAFAFB")
       line = ModernPalette.color(dark ? "#38383D" : "#E3E5EA")
       text = ModernPalette.color(dark ? "#EEEEF0" : "#242630")
       muted = ModernPalette.color(dark ? "#A0A0AA" : "#727580")
       hover = dark ? .white.withAlphaComponent(0.06) : .black.withAlphaComponent(0.045)
+      pressed = dark ? .white.withAlphaComponent(0.13) : .black.withAlphaComponent(0.11)
     }
+    let baseAccent = dark == ModernPalette.dark ? ModernPalette.accent
+      : ModernPalette.color(dark ? "#9A85E8" : "#497FE0")
+    selected = ModernPalette.opaqueTint(baseAccent.withAlphaComponent(dark ? 0.15 : 0.09), over: surface)
+    // On light surfaces (including a light canvas in a dark app), a slightly
+    // deeper variant of the existing accent keeps the small check/focus legible.
+    accent = dark ? baseAccent : baseAccent.blended(withFraction: 0.22, of: text) ?? baseAccent
   }
 }
 
@@ -687,6 +705,7 @@ private final class DropdownRow: NSButton {
       setAccessibilityRole(.menuItem)
       setAccessibilityLabel(title)
       if chosen || item?.state == .on { setAccessibilityValue("Выбрано") }
+      else if item?.state == .mixed { setAccessibilityValue("Частично выбрано") }
     }
   }
   required init?(coder: NSCoder) { nil }
@@ -714,11 +733,19 @@ private final class DropdownRow: NSButton {
       return
     }
     let selectionShape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 1), xRadius: 6, yRadius: 6)
-    if isEnabled && (hovered || isHighlighted || hasMenuFocus) {
-      (isHighlighted ? ModernPalette.pressed : look.hover).setFill(); selectionShape.fill()
+    let isChecked = chosen || item?.state == .on || item?.state == .mixed
+    // Persistent choice, temporary pointer feedback and keyboard outline are
+    // separate layers. A hover or arrow key never changes the model/checkmark.
+    if isChecked { look.selected.setFill(); selectionShape.fill() }
+    if isEnabled && (hovered || isHighlighted) {
+      let backdrop = isChecked ? look.selected : look.surface
+      ModernPalette.opaqueTint(isHighlighted ? look.pressed : look.hover, over: backdrop).setFill()
+      selectionShape.fill()
     }
-    if hasMenuFocus && isEnabled && !hovered {
-      ModernPalette.accent.setStroke(); selectionShape.lineWidth = 1; selectionShape.stroke()
+    if hasMenuFocus && isEnabled {
+      look.accent.setStroke()
+      selectionShape.lineWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 2 : 1
+      selectionShape.stroke()
     }
     let color = isEnabled ? look.text : look.muted
     func glyph(_ value: String, x: CGFloat, size: CGFloat = 11, color: NSColor) {
@@ -727,8 +754,22 @@ private final class DropdownRow: NSButton {
       string.draw(at: NSPoint(x: x, y: floor((bounds.height - string.size(withAttributes: attrs).height) / 2)), withAttributes: attrs)
     }
     if let image = item?.image {
-      image.draw(in: NSRect(x: 7, y: floor((bounds.height - 15) / 2), width: 15, height: 15),
-        from: .zero, operation: .sourceOver, fraction: isEnabled ? 1 : 0.4,
+      // SF/template art must be recolored for the resolved menu appearance.
+      // Authored bitmap/color swatches are not templates and retain their hue.
+      let sourceSize = image.size
+      let factor = min(15 / max(1, sourceSize.width), 15 / max(1, sourceSize.height))
+      let size = NSSize(width: max(1, sourceSize.width * factor), height: max(1, sourceSize.height * factor))
+      let frame = NSRect(x: 7 + (15 - size.width) / 2, y: floor((bounds.height - size.height) / 2),
+        width: size.width, height: size.height)
+      let display: NSImage
+      if image.isTemplate {
+        display = NSImage(size: size, flipped: false) { rect in
+          image.draw(in: rect)
+          look.muted.setFill(); rect.fill(using: .sourceAtop)
+          return true
+        }
+      } else { display = image }
+      display.draw(in: frame, from: .zero, operation: .sourceOver, fraction: isEnabled ? 1 : 0.5,
         respectFlipped: true, hints: nil)
     }
     let marker = item?.submenu != nil ? "›" : chosen || item?.state == .on ? "✓" : item?.state == .mixed ? "−" : ""
@@ -737,7 +778,7 @@ private final class DropdownRow: NSButton {
       let x = bounds.width - 14, y = bounds.midY
       let arrow = NSBezierPath(); arrow.move(to: NSPoint(x: x - 2, y: y - 3)); arrow.line(to: NSPoint(x: x + 1, y: y)); arrow.line(to: NSPoint(x: x - 2, y: y + 3))
       look.muted.setStroke(); arrow.lineWidth = 1.15; arrow.lineCapStyle = .round; arrow.lineJoinStyle = .round; arrow.stroke()
-    } else if !marker.isEmpty { glyph(marker, x: bounds.width - 17, color: ModernPalette.accent) }
+    } else if !marker.isEmpty { glyph(marker, x: bounds.width - 17, color: isEnabled ? look.accent : look.muted) }
     let hintWidth = hint.isEmpty ? 0 : ceil((hint as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width) + 9
     if !hint.isEmpty { glyph(hint, x: bounds.width - trailing - hintWidth + 4, color: look.muted) }
     let leading: CGFloat = reservesImage ? 29 : 8

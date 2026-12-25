@@ -2,13 +2,14 @@ import Cocoa
 
 /// Navigation only changes the index presentation, never the active editor/draft.
 enum NativeLibraryScope: Equatable {
-  case all, recent, favorites, folder(String)
+  case all, recent, favorites, sketches, folder(String)
 
   var title: String {
     switch self {
     case .all: return "Все заметки"
     case .recent: return "Недавние"
     case .favorites: return "Избранное"
+    case .sketches: return "Наброски"
     case .folder(let path): return path.isEmpty ? "Без папки" : (path as NSString).lastPathComponent
     }
   }
@@ -18,6 +19,7 @@ enum NativeLibraryScope: Equatable {
     case .all: return "all"
     case .recent: return "recent"
     case .favorites: return "favorites"
+    case .sketches: return "sketches"
     case .folder(let path): return "folder:" + path
     }
   }
@@ -26,6 +28,7 @@ enum NativeLibraryScope: Equatable {
     switch persisted {
     case "recent": self = .recent
     case "favorites": self = .favorites
+    case "sketches": self = .sketches
     case let value? where value.hasPrefix("folder:"):
       let path = String(value.dropFirst(7))
       let parts = path.split(separator: "/")
@@ -329,7 +332,7 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     else if app.searchStatus.stringValue.hasPrefix("Обновлено") { notices.append(app.searchStatus.stringValue) }
     if !app.groupingStatus.stringValue.isEmpty { notices.append(app.groupingStatus.stringValue) }
     if app.tree.isEmpty && !scanning && !pendingSearch && app.manualRefreshStarted == nil && !hasError {
-      notices.append(app.searchQuery.isEmpty ? (scope == .favorites ? "Нет избранных заметок" : scope == .recent ? "Нет недавних заметок" : "Пока нет заметок") : "Ничего не найдено")
+      notices.append(app.searchQuery.isEmpty ? (scope == .favorites ? "Нет избранных заметок" : scope == .recent ? "Нет недавних заметок" : scope == .sketches ? "Нет заметок с набросками" : "Пока нет заметок") : "Ничего не найдено")
     }
     let message = notices.joined(separator: " · ")
     if feedback.stringValue != message {
@@ -394,7 +397,7 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
   }
   @objc private func showScopeMenu(_ sender: NSButton) {
     let menu = NSMenu(title: "Область библиотеки")
-    for value in [NativeLibraryScope.all, .recent, .favorites] { menu.addItem(scopeItem(value)) }
+    for value in [NativeLibraryScope.all, .recent, .favorites, .sketches] { menu.addItem(scopeItem(value)) }
     menu.addItem(.separator())
     let folders = NSMenuItem(title: "Выбрать папку…", action: nil, keyEquivalent: "")
     folders.submenu = folderMenu(); menu.addItem(folders)
@@ -417,6 +420,11 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
       let sub = command("Новая подпапка…", action: #selector(NotesApp.contextNewFolder(_:)), target: app)
       sub.representedObject = ["path": path]; menu.addItem(sub)
     }
+    menu.addItem(.separator())
+    menu.addItem(command("Карта заметок", action: #selector(NotesApp.showNoteMap), target: app, image: "point.3.connected.trianglepath.dotted"))
+    menu.addItem(command("Текстовые ссылки", action: #selector(NotesApp.showNoteLinkDetails), target: app, image: "link"))
+    let attachments = command("Материалы заметки", action: #selector(NotesApp.showNoteAttachments), target: app, image: "paperclip")
+    attachments.isEnabled = app.currentURL != nil; menu.addItem(attachments)
     menu.addItem(.separator())
     let refresh = command(app.manualRefreshStarted != nil ? "Обновление…" : app.refreshButton.title == "Повторить обновление" ? "Повторить обновление" : "Обновить список",
       action: #selector(NotesApp.refreshLibrary), target: app, image: "arrow.clockwise")
@@ -554,6 +562,7 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     case .all: selected = flat
     case .folder(let path):
       selected = flat.filter { app.relativePath($0.url.deletingLastPathComponent()) == path }
+    case .sketches: selected = flat.filter { $0.sketchID != nil }
     case .favorites:
       let paths = Set(app.favoritePaths)
       selected = flat.filter { paths.contains(app.relativePath($0.url)) }
@@ -633,6 +642,7 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
       case .all: symbol = "doc.on.doc"
       case .recent: symbol = "clock"
       case .favorites: symbol = "star"
+      case .sketches: symbol = "pencil.and.outline"
       case .folder: symbol = "folder"
       }
     }

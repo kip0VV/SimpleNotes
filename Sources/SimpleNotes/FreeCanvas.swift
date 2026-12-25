@@ -457,6 +457,10 @@ extension FloatingWorkspace {
     guard let note = app.currentURL else { return }
     do {
       let id = try FreeCanvasStore(root: app.root).ensureID(for: note)
+      // A freshly created sketch appears in the current Notes filter at once;
+      // subsequent index refreshes also read the persisted xattr.
+      if let node = app.findNode(note, in: app.allNotes) { node.sketchID = id }
+      if app.nativeLibraryNavigation?.scope == .sketches { app.applySearch() }
       app.defaults.set(true, forKey: canvasPreference(id, "visible"))
       setVisible("editor", true)
       openCanvas(id)

@@ -719,8 +719,9 @@ private struct DayPlanProvider: TimelineProvider {
     let tomorrow = navigation?.baseDay == baseDay && navigation?.tomorrow == true
     let requested = tomorrow ? (Calendar.current.date(byAdding: .day, value: 1, to: date) ?? date) : date
     let shownDay = DayPlanEntry.day(requested)
-    let folder = library.flatMap(DayPlanWidgetFiles.carryFolder)
-    let carry = folder.map(DayPlanCarryFiles.decisions) ?? []
+    let folder = library.flatMap { DayPlanWidgetFiles.carryFolder($0) }
+    let journal = folder.map(DayPlanCarryFiles.decisions) ?? []
+    let carry = snapshot.map { DayPlanWidgetFiles.mergedCarry($0, journal: journal) } ?? journal
     let all = snapshot.map { DayPlanWidgetFiles.effectiveTasks($0, carry: carry) }
       ?? widgetSnapshot("day-plan.json", as: [WidgetDayTask].self) ?? []
     // Keep the host's per-day slots, including manually placed untimed rows.

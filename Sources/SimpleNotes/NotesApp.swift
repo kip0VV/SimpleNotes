@@ -74,6 +74,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   private var noteLinkGraphError: String?
   private var pendingInternalNoteLink: (root: URL, url: URL)?
   private var noteLinkPicker: NativeNoteLinkPicker?
+  private var connectionsMapController: ConnectionsMapController?
+  private var materialAttachmentsController: NativeAttachmentsController?
+  private var recentMaterialIDs: [UUID: URL] = [:]
   var previewLinkAvailabilityGeneration = 0
 
   var nativeLibraryNavigation: NativeLibraryNavigation?
@@ -631,6 +634,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       return
     }
     guard root != oldRoot else { return }
+    connectionsMapController?.closeAll(); connectionsMapController = nil
+    materialAttachmentsController?.close(); materialAttachmentsController = nil
+    recentMaterialIDs.removeAll()
     floatingWorkspace?.closeCanvas()
     // Invalidate snapshots before publishing the replacement library.
     WidgetBoardBridge.clearSnapshots()
@@ -1491,6 +1497,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
           case .failure(let error): self.noteLinkGraph = nil; self.noteLinkGraphError = error.localizedDescription
           case nil: self.noteLinkGraph = nil
           }
+          self.recentMaterialIDs.removeAll()
+          self.connectionsMapController?.refreshResolvedNotes()
+          if self.materialAttachmentsController?.window?.isVisible == true { self.materialAttachmentsController?.reload() }
           self.refreshLinkAvailability()
           self.applySearch()
           self.refreshHomeIfVisible(forceSketchRefresh: true)
@@ -1621,6 +1630,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       switch nativeLibraryNavigation?.scope {
       case .favorites?: searchStatus.stringValue = "Нет избранных заметок"
       case .recent?: searchStatus.stringValue = "Нет недавних заметок"
+      case .sketches?: searchStatus.stringValue = "Пока нет набросков"
       default: searchStatus.stringValue = "Пока нет заметок"
       }
     }
@@ -2801,6 +2811,18 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         floatingWorkspace?.setVisible("sidebar", true)
       }
       return true
+    case .taskBoard:
+      showWorkArea()
+      if readingFocus.isActive { leaveReadingFocus() }
+      showDateBoard(); return true
+    case .openMap:
+      showNoteMap(); return true
+    case .sketchFilter:
+      showWorkArea()
+      if readingFocus.isActive { leaveReadingFocus() }
+      floatingWorkspace?.recordActiveNote()
+      floatingWorkspace?.setVisible("sidebar", true)
+      nativeLibraryNavigation?.selectScope(.sketches); return true
     case .plan:
       showWorkArea()
       if readingFocus.isActive { leaveReadingFocus() }
@@ -2848,6 +2870,238 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       floatingWorkspace?.showFreeCanvas()
       return floatingWorkspace?.canvasBoard != nil
     }
+  }
+
+  private func materialError(_ text: String) -> NSError {
+    NSError(domain: "SimpleNotes.Materials", code: 1, userInfo: [NSLocalizedDescriptionKey: text])
+  }
+
+  /// Allocating the identity must not discard the open editor's dirty buffer.
+  /// Only the invisible marker is written to the exact disk baseline; the
+  /// in-memory baseline advances without replacing text, selection or undo.
+  func ensureMaterialNoteID(_ url: URL, library: URL) throws -> UUID {
+    let target = url.standardizedFileURL
+    guard root == library, !saveInProgress,
+      NoteLinkIdentity.containedRegularNote(target, root: library) else {
+      throw materialError("Заметка недоступна в этой библиотеке.")
+    }
+    let raw = try String(contentsOf: target, encoding: .utf8)
+    let active = currentURL?.standardizedFileURL == target
+    if let id = try NoteLinkIdentity.read(from: raw) {
+      guard try freshMaterialIdentities(library: library)[id] == target else {
+        throw materialError("Идентификатор заметки неоднозначен или индекс устарел. Обнови библиотеку.")
+      }
+      return id
+    }
+    if active && loadedContent != raw { throw SafeNoteWrite.conflict(target) }
+    let id = try NoteLinkIdentity.ensure(for: target, root: library, expected: raw)
+    let expected = try NoteLinkIdentity.attach(id, to: raw)
+    guard try String(contentsOf: target, encoding: .utf8) == expected else { throw SafeNoteWrite.conflict(target) }
+    if active {
+      loadedContent = expected
+      configureExternalNoteWatchers(force: true)
+      persistDraft()
+    }
+    recentMaterialIDs[id] = target
+    noteBodyCache.removeValue(forKey: target)
+    refreshTree()
+    return id
+  }
+
+  /// Use the fast index for presentation, but never trust a possibly stale
+  /// index for an explicit document operation. A copied UUID in another file
+  /// (even before the asynchronous index has refreshed) invalidates all owners.
+  /// Unreadable files prevent proving uniqueness; no arbitrary owner wins.
+  func freshMaterialIdentities(library: URL) throws -> [UUID: URL] {
+    guard root == library else { throw materialError("Библиотека изменилась.") }
+    var result: [UUID: URL] = [:], conflicts = Set<UUID>()
+    func scan(_ folder: URL) throws {
+      for url in try orderedNoteEntries(in: folder, root: library, order: [:]) {
+        let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey])
+        if values.isSymbolicLink == true { continue }
+        if values.isDirectory == true { try scan(url); continue }
+        guard values.isRegularFile == true, NoteLinkIdentity.containedRegularNote(url, root: library) else { continue }
+        let raw = try String(contentsOf: url, encoding: .utf8)
+        do {
+          if let id = try NoteLinkIdentity.read(from: raw) {
+            if result[id] != nil { conflicts.insert(id) }
+            result[id] = url.standardizedFileURL
+          }
+        } catch { conflicts.formUnion(NoteLinkIdentity.conflictingIDs(in: raw)) }
+      }
+    }
+    try scan(library)
+    for id in conflicts { result.removeValue(forKey: id) }
+    return result
+  }
+
+  func resolveMaterialNote(_ id: UUID, library: URL) -> URL? {
+    guard root == library, noteLinkGraph?.ambiguousIDs.contains(id) != true,
+          let target = noteLinkGraph?.resolve(id: id) ?? recentMaterialIDs[id],
+          NoteLinkIdentity.containedRegularNote(target, root: library),
+          let raw = try? String(contentsOf: target, encoding: .utf8),
+          (try? NoteLinkIdentity.read(from: raw)) == id else { return nil }
+    return target.standardizedFileURL
+  }
+
+  @discardableResult private func openMaterialNote(_ id: UUID, library: URL) -> Bool {
+    let target: URL
+    do {
+      guard let unique = try freshMaterialIdentities(library: library)[id],
+        NoteLinkIdentity.containedRegularNote(unique, root: library),
+        (try? NoteLinkIdentity.read(from: String(contentsOf: unique, encoding: .utf8))) == id else {
+        refreshTree(); return false
+      }
+      target = unique
+    } catch { showError(error.localizedDescription); return false }
+    if quickMode { expandQuickNoteImmediately() }
+    showWindow()
+    openNote(target)
+    return currentURL?.standardizedFileURL == target && !isHomeVisible
+  }
+
+  @objc func showNoteMap() {
+    let directory = root
+    if connectionsMapController == nil {
+      connectionsMapController = ConnectionsMapController(root: directory,
+        candidates: { [weak self] in
+          guard let self, self.root == directory else { return [] }
+          return self.noteLinkGraph?.nodes ?? []
+        }, ensureID: { [weak self] url in
+          guard let self else { throw CocoaError(.fileNoSuchFile) }
+          return try self.ensureMaterialNoteID(url, library: directory)
+        }, resolve: { [weak self] id in self?.resolveMaterialNote(id, library: directory) },
+        openNote: { [weak self] id in self?.openMaterialNote(id, library: directory) ?? false },
+        exportResolver: { [weak self] in
+          guard let self else { throw CocoaError(.fileNoSuchFile) }
+          let snapshot = try self.freshMaterialIdentities(library: directory)
+          return { snapshot[$0] }
+        }, prepareExport: { [weak self] in
+          guard let self, self.root == directory else { throw CocoaError(.fileNoSuchFile) }
+          guard !self.dirty, !self.saveInProgress else {
+            throw self.materialError("Сначала сохрани текущую заметку, затем экспортируй карту.")
+          }
+          self.floatingWorkspace?.canvasBoard?.finishEditing()
+          guard self.floatingWorkspace?.flushPendingCanvases() != false else {
+            throw self.materialError("Не удалось сохранить наброски. Экспорт отменён.")
+          }
+        })
+    }
+    connectionsMapController?.present(owner: window)
+  }
+
+  private func attachmentResolution(_ id: UUID, library: URL) -> AttachmentTargetResolution {
+    guard root == library else { return .missing }
+    if noteLinkGraph?.ambiguousIDs.contains(id) == true { return .ambiguous }
+    return resolveMaterialNote(id, library: library).map { .resolved($0) } ?? .missing
+  }
+
+  func describeAttachmentSource(_ item: AttachmentSource, library: URL) -> String? {
+    guard root == library else { return nil }
+    switch item.kind {
+    case .note:
+      return resolveMaterialNote(item.id, library: library)?.deletingPathExtension().lastPathComponent
+    case .dateCard:
+      return (try? DateBoardStore(defaults: defaults).load(library))?.first(where: { UUID(uuidString: $0.id) == item.id })?.text
+    case .dayTask:
+      return (try? DateDayPlanStore(defaults: defaults).previewTasks(library))?.first(where: { $0.id == item.id })?.text
+    }
+  }
+
+  private func openAttachmentSource(_ item: AttachmentSource, library: URL) {
+    guard root == library else { return }
+    switch item.kind {
+    case .note: _ = openMaterialNote(item.id, library: library)
+    case .dateCard:
+      showWorkArea(); showDateBoard()
+      dateBoardController?.revealMaterialCard(id: item.id)
+    case .dayTask:
+      guard let task = (try? DateDayPlanStore(defaults: defaults).previewTasks(library))?.first(where: { $0.id == item.id }) else { return }
+      showWorkArea(); showDayPlan(day: task.day)
+    }
+  }
+
+  @objc func showNoteAttachments() {
+    guard let target = menuDocumentURL(), NoteLinkIdentity.containedRegularNote(target, root: root) else {
+      status.stringValue = "Сначала сохрани заметку"; return
+    }
+    let targetURL = target.standardizedFileURL, directory = root
+    let existingID: UUID?, originalRaw: String
+    do { originalRaw = try String(contentsOf: targetURL, encoding: .utf8); existingID = try NoteLinkIdentity.read(from: originalRaw) }
+    catch { showError(error.localizedDescription); return }
+    let source = existingID.map { AttachmentSource(kind: .note, id: $0) }
+    let originalStamp = try? ExternalNoteStamp(targetURL)
+    var assignedByPanel: UUID?
+    presentAttachments(source: source, currentNote: targetURL,
+      title: "Материалы · " + targetURL.deletingPathExtension().lastPathComponent,
+      owner: window,
+      validateSource: { [weak self] in
+        guard let self, self.root == directory, NoteLinkIdentity.containedRegularNote(targetURL, root: directory) else { return false }
+        if let existingID { return self.resolveMaterialNote(existingID, library: directory) == targetURL }
+        return true
+      }, ensureSource: { [weak self] in
+        guard let self else { throw CocoaError(.fileNoSuchFile) }
+        if existingID == nil {
+          let currentRaw = try String(contentsOf: targetURL, encoding: .utf8)
+          if let assignedByPanel {
+            guard try NoteLinkIdentity.read(from: currentRaw) == assignedByPanel else { throw SafeNoteWrite.conflict(targetURL) }
+          } else {
+            guard originalStamp != nil, try ExternalNoteStamp(targetURL) == originalStamp,
+                  currentRaw == originalRaw else { throw SafeNoteWrite.conflict(targetURL) }
+          }
+        }
+        let identity = try self.ensureMaterialNoteID(targetURL, library: directory)
+        assignedByPanel = identity
+        return AttachmentSource(kind: .note, id: identity)
+      })
+  }
+
+  func showAttachments(for source: AttachmentSource, title: String, owner: NSWindow,
+                       validateSource: @escaping () -> Bool) {
+    let directory = root
+    presentAttachments(source: source, currentNote: nil, title: "Материалы · " + title, owner: owner,
+      validateSource: validateSource, ensureSource: { [weak self] in
+        guard let self, self.root == directory, validateSource() else { throw CocoaError(.fileNoSuchFile) }
+        try ensurePortablePlanningSource(source, root: directory, defaults: self.defaults)
+        return source
+      })
+  }
+
+  private func presentAttachments(source: AttachmentSource?, currentNote: URL?, title: String, owner: NSWindow,
+                                  validateSource: @escaping () -> Bool,
+                                  ensureSource: @escaping () throws -> AttachmentSource) {
+    let directory = root
+    materialAttachmentsController?.close()
+    let controller = NativeAttachmentsController(root: directory, source: source, currentNote: currentNote,
+      title: title, sourceTitle: source.flatMap { describeAttachmentSource($0, library: directory) } ?? currentNote?.deletingPathExtension().lastPathComponent,
+      candidates: { [weak self] in
+        guard let self, self.root == directory else { return [] }
+        return self.noteLinkGraph?.nodes ?? []
+      }, ensureSource: ensureSource,
+      ensureID: { [weak self] target in
+        guard let self else { throw CocoaError(.fileNoSuchFile) }
+        return try self.ensureMaterialNoteID(target, library: directory)
+      }, resolve: { [weak self] id in self?.attachmentResolution(id, library: directory) ?? .missing },
+      openNote: { [weak self] id in self?.openMaterialNote(id, library: directory) ?? false }, describeSource: { [weak self] source in self?.describeAttachmentSource(source, library: directory) },
+      openSource: { [weak self] source in self?.openAttachmentSource(source, library: directory) },
+      isCurrent: { [weak self] in self?.root == directory && validateSource() },
+      validateSourceForMutation: { [weak self] source in
+        guard let self, self.root == directory, validateSource() else { return false }
+        if source.kind == .note {
+          guard let expected = currentNote?.standardizedFileURL else { return false }
+          let unique = try? self.freshMaterialIdentities(library: directory)[source.id]
+          if unique != expected { self.refreshTree(); return false }
+          return true
+        }
+        return self.describeAttachmentSource(source, library: directory) != nil
+      })
+    materialAttachmentsController = controller
+    controller.present(owner: owner)
+  }
+
+  @objc func showNoteLinkDetails() {
+    showHome()
+    homeView?.showLinkDetails()
   }
 
   @objc func showNoteLinkPickerFromMenu() { _ = showNoteLinkPicker(source: currentURL) }

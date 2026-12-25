@@ -7,6 +7,7 @@ final class NoteNode: NSObject {
   let noteCount: Int
   var searchBody = ""
   var noteID: UUID?
+  var sketchID: UUID?
   var conflictingNoteIDs: Set<UUID> = []
   var snippet = ""
   var modifiedAt: Date?

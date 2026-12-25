@@ -16,6 +16,7 @@ final class NativeNoteLinkPicker: NSWindowController, NSWindowDelegate, NSSearch
   private var finishing = false
   private var chosenURL: URL?
   private let entries: [Entry]
+  private let emptyTitle: String
   private var matches: [Entry] = []
   private let search = NSSearchField()
   private let results = NSTableView()
@@ -25,9 +26,11 @@ final class NativeNoteLinkPicker: NSWindowController, NSWindowDelegate, NSSearch
 
   init(owner: NSWindow, candidates: [URL], current: URL?, root: URL,
        title: String = "Ссылка на заметку", confirmTitle: String = "Вставить ссылку",
+       emptyTitle: String = "Нет других заметок для ссылки",
        completion: @escaping (URL?) -> Void) {
     self.parentWindow = owner
     self.completion = completion
+    self.emptyTitle = emptyTitle
     let root = root.standardizedFileURL
     let rootPath = root.path.hasSuffix("/") ? root.path : root.path + "/"
     let resolvedRoot = root.resolvingSymlinksInPath().path
@@ -211,7 +214,7 @@ final class NativeNoteLinkPicker: NSWindowController, NSWindowDelegate, NSSearch
     } else {
       results.deselectAll(nil)
     }
-    feedback.stringValue = entries.isEmpty ? "Нет других заметок для ссылки"
+    feedback.stringValue = entries.isEmpty ? emptyTitle
       : matches.isEmpty ? "Ничего не найдено" : "Заметок: \(matches.count)"
     updateInsertButton()
   }

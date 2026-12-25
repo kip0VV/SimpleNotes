@@ -114,7 +114,7 @@ final class ModernButton: NSButton {
   }
   private var displayTitle: String { imagePosition == .imageOnly || (image != nil && title == "Button") ? "" : title }
   private var hasTrailingImage: Bool { image != nil && !displayTitle.isEmpty && imagePosition == .imageTrailing }
-  private var iconWidth: CGFloat { image == nil ? 0 : hasTrailingImage ? 10 : 16 }
+  private var iconWidth: CGFloat { image == nil ? 0 : hasTrailingImage ? 11 : 16 }
   private var iconGap: CGFloat { iconWidth == 0 || displayTitle.isEmpty ? 0 : hasTrailingImage ? 6 : 8 }
   override var intrinsicContentSize: NSSize {
     let height: CGFloat = controlSize == .small ? 28 : 32
@@ -189,9 +189,12 @@ final class ModernButton: NSButton {
       let size = NSSize(width: max(1, nativeSize.width * factor), height: max(1, nativeSize.height * factor))
       let iconRect = NSRect(x: startX + (iconWidth - size.width) / 2,
         y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+      // The small disclosure chevron is secondary to the title, not a
+      // separate action; retain the entire existing button hit target.
+      let iconColor = hasTrailingImage && isEnabled && !selected && role != .primary ? ModernPalette.muted : color
       let tinted = NSImage(size: size, flipped: false) { rect in
         image.draw(in: rect)
-        color.setFill()
+        iconColor.setFill()
         rect.fill(using: .sourceAtop)
         return true
       }

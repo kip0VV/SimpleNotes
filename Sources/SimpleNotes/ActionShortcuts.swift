@@ -117,6 +117,7 @@ extension NotesApp {
     let move = NSMenuItem(title: "Переместить в…", action: nil, keyEquivalent: "")
     move.submenu = NSMenu(title: "Переместить в…")
     actions.addItem(move)
+    addMenuCommand("Материалы заметки…", #selector(showNoteAttachments), to: actions)
     addMenuCommand("История версий…", #selector(showNoteHistory), to: actions)
     addMenuCommand("Экспорт PDF…", #selector(openPDFExportSettings), to: actions)
     addMenuCommand("Экспорт заметки и наброска…", #selector(exportNoteBoardFromMenu), to: actions)
@@ -166,6 +167,7 @@ extension NotesApp {
 
   func appendViewActionShortcuts(to menu: NSMenu) {
     addMenuCommand("Главная", #selector(showHomeFromMenu), to: menu)
+    addMenuCommand("Карта заметок…", #selector(showNoteMap), to: menu)
     if let sidebar = menu.items.first(where: { ($0.representedObject as? String) == "sidebar" }) {
       shortcutMenuItems["sidebar"] = sidebar
     } else { addShortcutItems(["sidebar"], to: menu) }

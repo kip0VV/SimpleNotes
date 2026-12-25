@@ -34,6 +34,9 @@ struct WidgetDayTask: Codable, Identifiable, DayPlanCarryItem {
 struct DayPlanSnapshot: Codable {
   let libraryKey: String
   let tasks: [WidgetDayTask]
+  // Confirmed portable decisions belong to this current library snapshot.
+  // Old snapshots omit the optional field; no previous-root journal is copied.
+  var carryDecisions: [DayPlanCarryDecision]? = nil
 }
 
 struct DayPlanCompletion: Codable {
@@ -93,8 +96,26 @@ enum DayPlanWidgetFiles {
     libraryDirectory(key, folder: "day-plan-completions", root: root)?.appendingPathComponent(taskID.uuidString + ".json")
   }
 
-  static func carryFolder(_ key: String) -> URL? {
-    libraryDirectory(key, folder: "day-plan-carry")
+  static func carryFolder(_ key: String, root: URL? = container()) -> URL? {
+    libraryDirectory(key, folder: "day-plan-carry", root: root)
+  }
+  static func mergedCarry(_ snapshot: DayPlanSnapshot, journal: [DayPlanCarryDecision]) -> [DayPlanCarryDecision] {
+    var result: [String: DayPlanCarryDecision] = [:]
+    for decision in journal { result[decision.toDay] = decision }
+    for decision in snapshot.carryDecisions ?? [] { result[decision.toDay] = decision }
+    return result.values.sorted { $0.toDay < $1.toDay }
+  }
+  static func decideCarry(libraryKey: String, shownDay: String, accept: Bool,
+    root: URL?, now: Date = .now) throws -> Bool {
+    guard let days = DayPlanCarry.days(at: now), days.today == shownDay,
+      let snapshot = try? loadSnapshot(in: root), snapshot.libraryKey == libraryKey,
+      let folder = carryFolder(libraryKey, root: root) else { return false }
+    let decisions = mergedCarry(snapshot, journal: DayPlanCarryFiles.decisions(in: folder))
+    guard !decisions.contains(where: { $0.toDay == shownDay }) else { return false }
+    let tasks = effectiveTasks(snapshot, carry: decisions, root: root)
+    let ids = accept ? DayPlanCarry.pendingIDs(tasks, yesterday: days.yesterday) : []
+    try DayPlanCarryFiles.record(.init(id: UUID(), fromDay: days.yesterday, toDay: days.today, taskIDs: ids), in: folder)
+    return true
   }
 
   static func effectiveTasks(_ snapshot: DayPlanSnapshot, carry: [DayPlanCarryDecision],
@@ -107,11 +128,17 @@ enum DayPlanWidgetFiles {
       }
       return task
     }
-    return DayPlanCarry.applied(carry, to: updated)
+    return DayPlanCarry.applied(mergedCarry(snapshot, journal: carry), to: updated)
   }
 
-  static func navigationFile(_ key: String) -> URL? {
-    libraryDirectory(key, folder: "day-plan-navigation")?.appendingPathComponent("display.json")
+  static func setNavigation(libraryKey: String, tomorrow: Bool, root: URL?, now: Date = .now) throws -> Bool {
+    guard let snapshot = try? loadSnapshot(in: root), snapshot.libraryKey == libraryKey else { return false }
+    try write(DayPlanNavigation(baseDay: day(now), tomorrow: tomorrow), to: navigationFile(libraryKey, root: root))
+    return true
+  }
+
+  static func navigationFile(_ key: String, root: URL? = container()) -> URL? {
+    libraryDirectory(key, folder: "day-plan-navigation", root: root)?.appendingPathComponent("display.json")
   }
 
   static func read<Value: Decodable>(_ type: Value.Type, from url: URL?) -> Value? {
@@ -180,10 +207,8 @@ struct MoveDayPlanIntent: AppIntent {
   }
 
   func perform() async throws -> some IntentResult {
-    guard DayPlanWidgetFiles.snapshot()?.libraryKey == libraryKey else { return .result() }
     do {
-      try DayPlanWidgetFiles.write(DayPlanNavigation(baseDay: DayPlanWidgetFiles.day(.now), tomorrow: tomorrow),
-        to: DayPlanWidgetFiles.navigationFile(libraryKey))
+      _ = try DayPlanWidgetFiles.setNavigation(libraryKey: libraryKey, tomorrow: tomorrow, root: DayPlanWidgetFiles.container())
     } catch { NSLog("Day Plan widget navigation failed: %@", error.localizedDescription) }
     return .result()
   }
@@ -206,14 +231,10 @@ struct DecideDayPlanCarryIntent: AppIntent {
   }
 
   func perform() async throws -> some IntentResult {
-    guard let days = DayPlanCarry.days(at: .now), days.today == shownDay,
-      let snapshot = DayPlanWidgetFiles.snapshot(), snapshot.libraryKey == libraryKey,
-      let folder = DayPlanWidgetFiles.carryFolder(libraryKey),
-      DayPlanCarryFiles.decision(in: folder, day: shownDay) == nil else { return .result() }
-    let tasks = DayPlanWidgetFiles.effectiveTasks(snapshot, carry: DayPlanCarryFiles.decisions(in: folder))
-    let ids = accept ? DayPlanCarry.pendingIDs(tasks, yesterday: days.yesterday) : []
-    try DayPlanCarryFiles.record(.init(id: UUID(), fromDay: days.yesterday, toDay: days.today, taskIDs: ids), in: folder)
-    WidgetCenter.shared.reloadTimelines(ofKind: "SimpleNotesDayPlan")
+    if try DayPlanWidgetFiles.decideCarry(libraryKey: libraryKey, shownDay: shownDay, accept: accept,
+      root: DayPlanWidgetFiles.container()) {
+      WidgetCenter.shared.reloadTimelines(ofKind: "SimpleNotesDayPlan")
+    }
     return .result()
   }
 }

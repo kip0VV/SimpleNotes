@@ -65,6 +65,10 @@ struct NoteIndexScanner {
         visited.insert(url)
         let node = NoteNode(url: url)
         node.modifiedAt = values.contentModificationDate
+        // Sketch xattrs may change independently of the Markdown body cache.
+        // Read them only during the background index scan, never search filtering.
+        do { node.sketchID = try FreeCanvasStore.id(for: url) }
+        catch { issues.append("\(url.lastPathComponent), набросок: \(error.localizedDescription)") }
         node.createdAt = values.creationDate
         let identity = values.fileResourceIdentifier as? NSObject
         let generation = values.generationIdentifier as? NSObject
@@ -107,7 +111,9 @@ struct NoteIndexScanner {
         cache.removeValue(forKey: url)
         issues.append("\(url.lastPathComponent): \(error.localizedDescription)")
         // Keep unreadable notes visible by name, but never search stale content.
-        return NoteNode(url: url)
+        let node = NoteNode(url: url)
+        node.sketchID = try? FreeCanvasStore.id(for: url)
+        return node
       }
     }
   }

@@ -1,6 +1,7 @@
 import Cocoa
 import SwiftUI
 import UniformTypeIdentifiers
+import Darwin
 
 /// Day-only dates stay stable across time zone changes. Text and note links are independent.
 struct DateBoardCard: Codable, Equatable {
@@ -95,27 +96,286 @@ struct DateBoardCountdown {
   }
 }
 
+/// One portable, versioned transaction document for a real library. Missing
+/// sections are legacy-compatible; an explicit write completes migration of
+/// all three sections. Reads neither create files nor change old preferences.
+private struct PortablePlanningDocument: Codable {
+  var version = 1
+  var revision: Int? = nil // Absent in pre-revision fixtures means zero.
+  var cards: [DateBoardCard]? = nil
+  var tasks: [DayPlanTask]? = nil
+  var carry: [DayPlanCarryDecision]? = nil
+
+  static func validateCards(_ cards: [DateBoardCard]) throws {
+    let identities = cards.map { UUID(uuidString: $0.id).map { "uuid:" + $0.uuidString } ?? "raw:" + $0.id }
+    guard Set(identities).count == cards.count,
+      cards.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.x >= 0 && $0.y >= 0 && ($0.scale?.isFinite ?? true) && ($0.width?.isFinite ?? true) && ($0.height?.isFinite ?? true) && ($0.fontSize?.isFinite ?? true) && ($0.backgroundOpacity?.isFinite ?? true) }) else { throw PortablePlanningStore.invalid }
+  }
+  static func validateTasks(_ tasks: [DayPlanTask]) throws {
+    guard tasks.allSatisfy(\.isValid), Set(tasks.map(\.id)).count == tasks.count else { throw PortablePlanningStore.invalid }
+  }
+  static func validateCarry(_ carry: [DayPlanCarryDecision]) throws {
+    guard Set(carry.map(\.toDay)).count == carry.count,
+      carry.allSatisfy({ $0.fromDay < $0.toDay }) else { throw PortablePlanningStore.invalid }
+  }
+  func validate() throws {
+    guard version == 1, (revision ?? 0) >= 0 else { throw PortablePlanningStore.invalid }
+    if let cards { try Self.validateCards(cards) }
+    if let tasks { try Self.validateTasks(tasks) }
+    if let carry { try Self.validateCarry(carry) }
+  }
+}
+
+private enum LegacyPlanning {
+  static let cardsKey = "dateBoards"
+  static let tasksKey = "simpleNotesDayPlans"
+  static let carryKey = "simpleNotesLocalDayPlanCarry"
+  static func key(_ library: URL) -> String { library.standardizedFileURL.resolvingSymlinksInPath().path }
+  static func raw(_ defaults: UserDefaults, library: URL) throws -> [String: Any] {
+    var result: [String: Any] = [:]
+    for key in [cardsKey, tasksKey, carryKey] {
+      guard let object = defaults.object(forKey: key) else { continue }
+      guard let dictionary = object as? [String: Any] else { throw PortablePlanningStore.invalid }
+      if let entry = dictionary[self.key(library)] { result[key] = entry }
+    }
+    return result
+  }
+  static func decode<T: Decodable>(_ type: T.Type, key: String, raw: [String: Any]) throws -> T? {
+    guard let entry = raw[key] else { return nil }
+    guard let data = entry as? Data else { throw PortablePlanningStore.invalid }
+    return try JSONDecoder().decode(type, from: data)
+  }
+  static func cards(_ defaults: UserDefaults, library: URL) throws -> [DateBoardCard] {
+    let cards = try decode([DateBoardCard].self, key: cardsKey, raw: raw(defaults, library: library)) ?? []
+    try PortablePlanningDocument.validateCards(cards); return cards
+  }
+  static func tasks(_ defaults: UserDefaults, library: URL) throws -> [DayPlanTask] {
+    let tasks = try decode([DayPlanTask].self, key: tasksKey, raw: raw(defaults, library: library)) ?? []
+    try PortablePlanningDocument.validateTasks(tasks); return tasks
+  }
+  static func carry(_ defaults: UserDefaults, library: URL) throws -> [DayPlanCarryDecision] {
+    let decisions = try decode([DayPlanCarryDecision].self, key: carryKey, raw: raw(defaults, library: library)) ?? []
+    try PortablePlanningDocument.validateCarry(decisions); return decisions
+  }
+}
+
+private enum PlanningJournals {
+  static func mergedCarry(local: [DayPlanCarryDecision], shared: [DayPlanCarryDecision], preferLocal: Bool) -> [DayPlanCarryDecision] {
+    var result: [String: DayPlanCarryDecision] = [:]
+    for decision in preferLocal ? shared : local { result[decision.toDay] = decision }
+    for decision in preferLocal ? local : shared { result[decision.toDay] = decision }
+    return result.values.sorted { $0.toDay < $1.toDay }
+  }
+  static func effective(_ tasks: [DayPlanTask], carry: [DayPlanCarryDecision],
+    completions: [UUID: WidgetBoardBridge.DayCompletion]) -> [DayPlanTask] {
+    let completed = tasks.map { task -> DayPlanTask in
+      guard let override = completions[task.id], override.generation != task.appliedWidgetCompletion else { return task }
+      var updated = task
+      updated.completed = override.completed
+      updated.appliedWidgetCompletion = override.generation
+      return updated
+    }
+    return DayPlanCarry.applied(carry, to: completed)
+  }
+}
+
+private struct PortablePlanningStore {
+  let root: URL
+  init(_ root: URL) { self.root = root.standardizedFileURL.resolvingSymlinksInPath() }
+  private var folder: URL { root.appendingPathComponent(".simplenotes", isDirectory: true) }
+  private var file: URL { folder.appendingPathComponent("planning.json") }
+  private var lockFile: URL { folder.appendingPathComponent(".planning.lock") }
+  private var backup: URL { folder.appendingPathComponent("planning-legacy-backup.plist") }
+  private let fm = FileManager.default
+  static var invalid: Error { NoteCalendarError.message("Не удалось прочитать данные планирования или их версия не поддерживается. Исходные данные не изменены.") }
+  static var conflict: Error { NoteCalendarError.message("План изменился в другом окне или извне. Обнови его перед повторной записью.") }
+  static var inaccessible: Error { NoteCalendarError.message("Папка планирования недоступна или её путь небезопасен. Исходные данные не изменены.") }
+
+  private func type(_ url: URL) throws -> FileAttributeType? {
+    do { return try fm.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType }
+    catch let error as NSError where
+      (error.domain == NSCocoaErrorDomain && (error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError)) ||
+      (error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT)) { return nil }
+  }
+  /// Nonexistent fixture/virtual roots remain legacy-only. Never create a
+  /// library root; an existing inaccessible or unsafe path is an error.
+  func rootAvailable() throws -> Bool {
+    guard root.isFileURL else { throw Self.inaccessible }
+    guard let kind = try type(root) else { return false }
+    guard kind == .typeDirectory else { throw Self.inaccessible }
+    return true
+  }
+  private func directory(create: Bool = false) throws -> Bool {
+    guard try rootAvailable() else { return false }
+    if try type(folder) == nil {
+      guard create else { return false }
+      do { try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: NSNumber(value: 0o700)]) }
+      catch { guard try type(folder) == .typeDirectory else { throw error } }
+    }
+    guard try type(folder) == .typeDirectory, folder.resolvingSymlinksInPath().path == folder.path else { throw Self.inaccessible }
+    if let kind = try type(file), kind != .typeRegular { throw Self.inaccessible }
+    return true
+  }
+  private func bytes() throws -> Data? {
+    guard try directory(), try type(file) != nil else { return nil }
+    let attrs = try fm.attributesOfItem(atPath: file.path)
+    guard let size = (attrs[.size] as? NSNumber)?.intValue, size <= 64 * 1024 * 1024 else { throw Self.invalid }
+    return try Data(contentsOf: file)
+  }
+  private func decode(_ data: Data?) throws -> PortablePlanningDocument {
+    guard let data else { return PortablePlanningDocument() }
+    let document = try JSONDecoder().decode(PortablePlanningDocument.self, from: data)
+    try document.validate(); return document
+  }
+  func read() throws -> PortablePlanningDocument? {
+    guard let raw = try bytes() else { return nil }
+    return try decode(raw)
+  }
+  private func encode(_ document: PortablePlanningDocument) throws -> Data {
+    try document.validate()
+    let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+    return try encoder.encode(document)
+  }
+  private func preserveLegacyBackup(_ raw: [String: Any]) throws {
+    guard !raw.isEmpty else { return }
+    let encoded = try PropertyListSerialization.data(fromPropertyList: raw, format: .binary, options: 0)
+    var destination = backup
+    if let existing = try type(backup) {
+      guard existing == .typeRegular else { throw Self.inaccessible }
+      if let old = try? Data(contentsOf: backup),
+         let decoded = try? PropertyListSerialization.propertyList(from: old, options: [], format: nil) as? [String: Any],
+         NSDictionary(dictionary: decoded).isEqual(to: raw) { return }
+      // A prior interrupted migration may have saved different legacy bytes.
+      // Retain that backup and make a distinct exact copy for this transaction.
+      destination = folder.appendingPathComponent("planning-legacy-backup-" + UUID().uuidString + ".plist")
+    }
+    let stage = folder.appendingPathComponent(".planning-backup-" + UUID().uuidString)
+    defer { try? fm.removeItem(at: stage) }
+    try encoded.write(to: stage, options: .withoutOverwriting)
+    try fm.setAttributes([.posixPermissions: NSNumber(value: 0o600)], ofItemAtPath: stage.path)
+    guard renamex_np(stage.path, destination.path, UInt32(RENAME_EXCL)) == 0 else { throw Self.conflict }
+  }
+  private func commit(_ data: Data, expected: Data?) throws {
+    let stage = folder.appendingPathComponent(".planning-" + UUID().uuidString + ".tmp")
+    var keepStage = false
+    defer { if !keepStage { try? fm.removeItem(at: stage) } }
+    try data.write(to: stage, options: .withoutOverwriting)
+    try fm.setAttributes([.posixPermissions: NSNumber(value: 0o600)], ofItemAtPath: stage.path)
+    guard try bytes() == expected else { throw Self.conflict }
+    let flags = expected == nil ? UInt32(RENAME_EXCL) : UInt32(RENAME_SWAP)
+    guard renamex_np(stage.path, file.path, flags) == 0 else { throw Self.conflict }
+    if let expected {
+      keepStage = true
+      do {
+        guard try Data(contentsOf: stage) == expected else { throw Self.conflict }
+        keepStage = false
+      } catch {
+        // If a non-cooperating writer raced the swap, restore the displaced
+        // bytes only when the live file is still our candidate; otherwise
+        // retain both files for recovery.
+        if (try? bytes()) == data, renamex_np(stage.path, file.path, UInt32(RENAME_SWAP)) == 0 { keepStage = false }
+        throw Self.conflict
+      }
+    }
+  }
+  /// The lock covers the full read/validate/merge/commit; separate sections
+  /// from concurrent writers cannot erase each other. No lock is created by
+  /// ordinary reads. A busy writer returns a retryable conflict, not a hang.
+  func update<Result>(defaults: UserDefaults, migrate: Bool,
+    migrationOverlay: ((inout PortablePlanningDocument, Bool) -> Void)? = nil,
+    _ transform: (inout PortablePlanningDocument) throws -> Result) throws -> Result? {
+    guard try directory(create: migrate) else { return nil }
+    let fd = Darwin.open(lockFile.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+    guard fd >= 0 else { throw Self.inaccessible }
+    defer { Darwin.close(fd) }
+    var info = stat()
+    guard fstat(fd, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else { throw Self.inaccessible }
+    guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw Self.conflict }
+    defer { _ = flock(fd, LOCK_UN) }
+    let expected = try bytes()
+    guard migrate || expected != nil else { return nil }
+    var document = try decode(expected)
+    let original = try encode(document)
+    var migrationRaw: [String: Any]?
+    if migrate && (document.cards == nil || document.tasks == nil || document.carry == nil) {
+      let raw = try LegacyPlanning.raw(defaults, library: root)
+      let hadCarry = document.carry != nil
+      if document.cards == nil { document.cards = try LegacyPlanning.decode([DateBoardCard].self, key: LegacyPlanning.cardsKey, raw: raw) ?? [] }
+      if document.tasks == nil { document.tasks = try LegacyPlanning.decode([DayPlanTask].self, key: LegacyPlanning.tasksKey, raw: raw) ?? [] }
+      if document.carry == nil { document.carry = try LegacyPlanning.decode([DayPlanCarryDecision].self, key: LegacyPlanning.carryKey, raw: raw) ?? [] }
+      if let migrationOverlay { migrationOverlay(&document, hadCarry) }
+      else {
+        let carry = PlanningJournals.mergedCarry(local: document.carry ?? [],
+          shared: WidgetBoardBridge.dayPlanCarryDecisions(library: root), preferLocal: hadCarry)
+        document.carry = carry
+        document.tasks = PlanningJournals.effective(document.tasks ?? [], carry: carry,
+          completions: WidgetBoardBridge.dayPlanCompletions(library: root))
+      }
+      try document.validate()
+      migrationRaw = raw
+    }
+    let result = try transform(&document)
+    let data = try encode(document)
+    if expected == nil || data != original {
+      guard (document.revision ?? 0) < Int.max else { throw Self.invalid }
+      document.revision = (document.revision ?? 0) + 1
+      if let migrationRaw { try preserveLegacyBackup(migrationRaw) }
+      try commit(try encode(document), expected: expected)
+    }
+    return result
+  }
+}
+
 /// Separate namespace per canonical library root; does not alter Markdown files or calendar events.
 final class DateBoardStore {
   let defaults: UserDefaults
-  init(defaults: UserDefaults) { self.defaults = defaults }
-  func key(_ library: URL) -> String { library.standardizedFileURL.resolvingSymlinksInPath().path }
+  private let allowLegacyVirtualRoots: Bool
+  private var observed: [String: [DateBoardCard]] = [:]
+  private let observedLock = NSLock()
+  private func observedCards(_ key: String) -> [DateBoardCard]? { observedLock.lock(); defer { observedLock.unlock() }; return observed[key] }
+  private func remember(_ cards: [DateBoardCard], key: String) { observedLock.lock(); defer { observedLock.unlock() }; observed[key] = cards }
+  init(defaults: UserDefaults, allowLegacyVirtualRoots: Bool = false) {
+    self.defaults = defaults; self.allowLegacyVirtualRoots = allowLegacyVirtualRoots
+  }
+  func key(_ library: URL) -> String { LegacyPlanning.key(library) }
   func load(_ library: URL) throws -> [DateBoardCard] {
-    guard let data = (defaults.dictionary(forKey: "dateBoards") as? [String: Data])?[key(library)] else { return [] }
-    let cards = try JSONDecoder().decode([DateBoardCard].self, from: data)
-    guard Set(cards.map(\.id)).count == cards.count,
-      cards.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.x >= 0 && $0.y >= 0 && ($0.scale?.isFinite ?? true) && ($0.width?.isFinite ?? true) && ($0.height?.isFinite ?? true) && ($0.fontSize?.isFinite ?? true) }) else {
-      throw NoteCalendarError.message("Не удалось прочитать расположение карточек. Сохранённые данные не изменены.")
-    }
-    return cards.map(\.normalizedAppearance)
+    let store = PortablePlanningStore(library)
+    let document = try store.read()
+    guard try store.rootAvailable() || allowLegacyVirtualRoots else { throw PortablePlanningStore.inaccessible }
+    let cards = try (document?.cards ?? LegacyPlanning.cards(defaults, library: library)).map(\.normalizedAppearance)
+    remember(cards, key: key(library))
+    return cards
   }
   func save(_ input: [DateBoardCard], library: URL) throws {
     let cards = input.map(\.normalizedAppearance)
-    let data = try JSONEncoder().encode(cards)
-    var boards = defaults.dictionary(forKey: "dateBoards") as? [String: Data] ?? [:]
-    boards[key(library)] = data
-    defaults.set(boards, forKey: "dateBoards")
+    try PortablePlanningDocument.validateCards(cards)
+    let previous = observedCards(key(library))
+    let store = PortablePlanningStore(library)
+    guard try store.rootAvailable() || allowLegacyVirtualRoots else { throw PortablePlanningStore.inaccessible }
+    if try store.update(defaults: defaults, migrate: true, { document -> Bool in
+      let current = (document.cards ?? []).map(\.normalizedAppearance)
+      if let previous, current != previous { throw PortablePlanningStore.conflict }
+      document.cards = cards
+      return true
+    }) == nil {
+      // Only an explicitly opted-in fixture can write legacy virtual roots.
+      guard allowLegacyVirtualRoots else { throw PortablePlanningStore.inaccessible }
+      let current = try LegacyPlanning.cards(defaults, library: library).map(\.normalizedAppearance)
+      if let previous, current != previous { throw PortablePlanningStore.conflict }
+      var boards = defaults.dictionary(forKey: LegacyPlanning.cardsKey) ?? [:]
+      boards[key(library)] = try JSONEncoder().encode(cards)
+      defaults.set(boards, forKey: LegacyPlanning.cardsKey)
+    }
+    remember(cards, key: key(library))
     WidgetBoardBridge.publish(cards, library: library)
+  }
+  func ensurePortableSource(id: String, library: URL) throws {
+    guard try PortablePlanningStore(library).update(defaults: defaults, migrate: true, { document -> Bool in
+      guard let uuid = UUID(uuidString: id), (document.cards ?? []).filter({ UUID(uuidString: $0.id) == uuid }).count == 1 else {
+        throw NoteCalendarError.message("Карточка для вложения больше не существует.")
+      }
+      return true
+    }) != nil else { throw PortablePlanningStore.inaccessible }
   }
   func remap(from source: String, to target: String, library: URL) throws {
     var cards = try load(library)
@@ -202,6 +462,7 @@ final class DateBoardCardView: NSView {
   var onPriority: ((Int) -> Void)?
   var onComplete: (() -> Void)?
   var onDelete: (() -> Void)?
+  var onAttachments: (() -> Void)?
   var onOpen: (() -> Void)?
   var onResize: ((Double) -> Void)?
   var onGeometry: ((NSRect) -> Void)?
@@ -242,7 +503,9 @@ final class DateBoardCardView: NSView {
     let menu = NSMenu()
     func item(_ title: String, _ action: Selector) { let entry = NSMenuItem(title: title, action: action, keyEquivalent: ""); entry.target = self; menu.addItem(entry) }
     item(card.completed ? "Вернуть в дела" : "Готово", #selector(toggleComplete))
-    item("Изменить…", #selector(editCard)); menu.addItem(.separator())
+    item("Изменить…", #selector(editCard))
+    item("Материалы…", #selector(showAttachments))
+    menu.addItem(.separator())
     let priorities = NSMenu()
     menu.addItem(withTitle: "Приоритет", action: nil, keyEquivalent: "").submenu = priorities
     for (index, name) in ["Без приоритета", "Низкий", "Средний", "Высокий"].enumerated() {
@@ -338,6 +601,7 @@ final class DateBoardCardView: NSView {
   }
   @objc private func setPriority(_ sender: NSMenuItem) { onPriority?(sender.tag) }
   @objc private func editCard() { onEdit?() }
+  @objc private func showAttachments() { onAttachments?() }
   @objc private func toggleComplete() { onComplete?() }
   @objc private func deleteCard() { onDelete?() }
   @objc private func openNote() { onOpen?() }
@@ -736,6 +1000,15 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
       }
       view.onEdit = { [weak self] in self?.edit(card) }
       view.onDelete = { [weak self] in self?.delete(card.id) }
+      view.onAttachments = { [weak self, weak view] in
+        guard let self, let owner = view?.window ?? self.window, self.library == self.app.root,
+          let id = UUID(uuidString: card.id), let current = self.cards.first(where: { $0.id == card.id }) else { return }
+        let capturedLibrary = self.library
+        self.app.showAttachments(for: AttachmentSource(kind: .dateCard, id: id), title: current.text, owner: owner) { [weak self] in
+          guard let self else { return false }
+          return self.library == capturedLibrary && self.app.root == capturedLibrary && self.cards.contains { $0.id == card.id }
+        }
+      }
       view.onOpen = { [weak self] in self?.openNote(card) }
       view.onPriority = { [weak self] value in
         guard let self, let i = self.cards.firstIndex(where: { $0.id == card.id }) else { return }
@@ -875,6 +1148,14 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
   @objc func revealCountdownCard(_ sender: NSButton) {
     guard let id = countdownCardID, let index = cards.firstIndex(where: { $0.id == id }),
           canvas.subviews.indices.contains(index) else { return }
+    let card = canvas.subviews[index]
+    centerViewport(on: NSPoint(x: card.frame.midX, y: card.frame.midY))
+  }
+
+  /// Open the exact calendar card, not a card with the same title.
+  func revealMaterialCard(id: UUID) {
+    guard let index = cards.firstIndex(where: { UUID(uuidString: $0.id) == id }),
+      canvas.subviews.indices.contains(index) else { return }
     let card = canvas.subviews[index]
     centerViewport(on: NSPoint(x: card.frame.midX, y: card.frame.midY))
   }
@@ -1136,73 +1417,73 @@ struct DayPlanTask: Codable, Equatable, Identifiable, DayPlanCarryItem {
   }
 }
 
+private final class DayPlanObservedSections {
+  private let lock = NSLock()
+  private var values: [String: [DayPlanTask]] = [:]
+  func get(_ key: String) -> [DayPlanTask]? { lock.lock(); defer { lock.unlock() }; return values[key] }
+  func set(_ tasks: [DayPlanTask], for key: String) { lock.lock(); defer { lock.unlock() }; values[key] = tasks }
+}
+
 /// One local plan per library and civil date. No Markdown files or calendar events are modified.
 struct DateDayPlanStore {
   let defaults: UserDefaults
+  private let allowLegacyVirtualRoots: Bool
   private let storageKey = "simpleNotesDayPlans"
   private let localCarryKey = "simpleNotesLocalDayPlanCarry"
   private let readCompletions: (URL) -> [UUID: WidgetBoardBridge.DayCompletion]
   private let readCarryDecisions: (URL) -> [DayPlanCarryDecision]
   private let recordSharedCarry: (DayPlanCarryDecision, URL) throws -> Bool
+  private let observed = DayPlanObservedSections()
 
-  init(defaults: UserDefaults, readCompletions: @escaping (URL) -> [UUID: WidgetBoardBridge.DayCompletion] =
+  init(defaults: UserDefaults, allowLegacyVirtualRoots: Bool = false, readCompletions: @escaping (URL) -> [UUID: WidgetBoardBridge.DayCompletion] =
     WidgetBoardBridge.dayPlanCompletions(library:),
     readCarryDecisions: @escaping (URL) -> [DayPlanCarryDecision] = WidgetBoardBridge.dayPlanCarryDecisions(library:),
     recordSharedCarry: @escaping (DayPlanCarryDecision, URL) throws -> Bool = WidgetBoardBridge.recordDayPlanCarryDecision(_:library:)) {
     self.defaults = defaults
+    self.allowLegacyVirtualRoots = allowLegacyVirtualRoots
     self.readCompletions = readCompletions
     self.readCarryDecisions = readCarryDecisions
     self.recordSharedCarry = recordSharedCarry
   }
 
-  private func key(_ library: URL) -> String { DateBoardStore(defaults: defaults).key(library) }
-
-  private func read(_ library: URL) throws -> [DayPlanTask] {
-    guard let entry = defaults.dictionary(forKey: storageKey)?[key(library)] else { return [] }
-    guard let data = entry as? Data else {
-      throw NoteCalendarError.message("Не удалось прочитать план. Сохранённые данные не изменены.")
-    }
-    let tasks = try JSONDecoder().decode([DayPlanTask].self, from: data)
-    guard tasks.allSatisfy(\.isValid), Set(tasks.map(\.id)).count == tasks.count else {
-      throw NoteCalendarError.message("Не удалось прочитать план. Сохранённые данные не изменены.")
-    }
-    return tasks
+  private func key(_ library: URL) -> String { LegacyPlanning.key(library) }
+  private func checkedStore(_ library: URL) throws -> PortablePlanningStore {
+    let store = PortablePlanningStore(library)
+    guard try store.rootAvailable() || allowLegacyVirtualRoots else { throw PortablePlanningStore.inaccessible }
+    return store
   }
 
-  private func write(_ tasks: [DayPlanTask], library: URL) throws {
+  private func legacyWrite(_ tasks: [DayPlanTask], library: URL) throws {
     var plans = defaults.dictionary(forKey: storageKey) ?? [:]
     plans[key(library)] = try JSONEncoder().encode(tasks)
     defaults.set(plans, forKey: storageKey)
   }
 
-  private func localCarry(_ library: URL) throws -> [DayPlanCarryDecision] {
-    guard let entry = defaults.dictionary(forKey: localCarryKey)?[key(library)] else { return [] }
-    guard let data = entry as? Data else {
-      throw NoteCalendarError.message("Не удалось прочитать решения о переносе. Сохранённые данные не изменены.")
-    }
-    let decisions = try JSONDecoder().decode([DayPlanCarryDecision].self, from: data)
-    guard Set(decisions.map(\.toDay)).count == decisions.count,
-      decisions.allSatisfy({ $0.fromDay < $0.toDay }) else {
-      throw NoteCalendarError.message("Не удалось прочитать решения о переносе. Сохранённые данные не изменены.")
-    }
-    return decisions
+  private func carry(in document: PortablePlanningDocument?, library: URL) throws -> [DayPlanCarryDecision] {
+    let local = try document?.carry ?? LegacyPlanning.carry(defaults, library: library)
+    return PlanningJournals.mergedCarry(local: local, shared: readCarryDecisions(library), preferLocal: document?.carry != nil)
   }
 
-  /// The app and widget use the same immutable decision when widget publishing is
-  /// enabled. Otherwise local decisions remain per-library and are reconciled
-  /// into the shared journal the next time it becomes available.
+  private func prepareMigration(_ document: inout PortablePlanningDocument, hadCarry: Bool, library: URL) {
+    let decisions = PlanningJournals.mergedCarry(local: document.carry ?? [], shared: readCarryDecisions(library), preferLocal: hadCarry)
+    document.carry = decisions
+    document.tasks = PlanningJournals.effective(document.tasks ?? [], carry: decisions, completions: readCompletions(library))
+  }
+
+  /// Existing portable carry decisions are authoritative and travel in the
+  /// snapshot; never copy the previous library's widget journal to a new key.
   func carryDecisions(_ library: URL) throws -> [DayPlanCarryDecision] {
-    let local = try localCarry(library)
-    let initialShared = readCarryDecisions(library)
-    let existingDays = Set(initialShared.map(\.toDay))
+    let store = try checkedStore(library)
+    let document = try store.read()
+    if try store.rootAvailable() { return try carry(in: document, library: library) }
+    guard allowLegacyVirtualRoots else { throw PortablePlanningStore.inaccessible }
+    // Preserve legacy fixture semantics for deliberately nonexistent roots.
+    let local = try LegacyPlanning.carry(defaults, library: library)
+    let existingDays = Set(readCarryDecisions(library).map(\.toDay))
     for decision in local where !existingDays.contains(decision.toDay) {
-      // A failure to synchronize must never make the existing local plan unusable.
-      // False means publishing is unavailable; avoid retrying every old day.
       if (try? recordSharedCarry(decision, library)) != true { break }
     }
-    var byDay = Dictionary(uniqueKeysWithValues: local.map { ($0.toDay, $0) })
-    for decision in readCarryDecisions(library) { byDay[decision.toDay] = decision }
-    return byDay.values.sorted { $0.toDay < $1.toDay }
+    return PlanningJournals.mergedCarry(local: local, shared: readCarryDecisions(library), preferLocal: false)
   }
 
   @discardableResult
@@ -1210,90 +1491,166 @@ struct DateDayPlanStore {
     let tasks = try load(library)
     guard let days = DayPlanCarry.days(at: now),
       !(try carryDecisions(library)).contains(where: { $0.toDay == days.today }) else { return tasks }
+    let store = try checkedStore(library)
+    guard !DayPlanCarry.pendingIDs(tasks, yesterday: days.yesterday).isEmpty else { return tasks }
+    if let result = try store.update(defaults: defaults, migrate: true,
+      migrationOverlay: { prepareMigration(&$0, hadCarry: $1, library: library) }, { document -> ([DayPlanTask], [DayPlanCarryDecision]) in
+      var decisions = try carry(in: document, library: library)
+      let effective = PlanningJournals.effective(document.tasks ?? [], carry: decisions, completions: readCompletions(library))
+      if !decisions.contains(where: { $0.toDay == days.today }) {
+        let pending = DayPlanCarry.pendingIDs(effective, yesterday: days.yesterday)
+        if !pending.isEmpty {
+          let candidate = DayPlanCarryDecision(id: UUID(), fromDay: days.yesterday, toDay: days.today, taskIDs: accept ? pending : [])
+          if try recordSharedCarry(candidate, library) {
+            // A simultaneous widget tap may have won the immutable journal.
+            decisions = try carry(in: document, library: library)
+            if !decisions.contains(where: { $0.toDay == days.today }) { throw PortablePlanningStore.conflict }
+          } else {
+            decisions.append(candidate)
+          }
+        }
+      }
+      decisions.sort { $0.toDay < $1.toDay }
+      let merged = PlanningJournals.effective(effective, carry: decisions, completions: readCompletions(library))
+      document.tasks = merged; document.carry = decisions
+      return (merged, decisions)
+    }) {
+      observed.set(result.0, for: key(library))
+      publishTasks(result.0, library: library, carry: result.1)
+      return result.0
+    }
+    // Legacy virtual root only, explicitly enabled by synthetic tests.
+    guard allowLegacyVirtualRoots else { throw PortablePlanningStore.inaccessible }
     let ids = DayPlanCarry.pendingIDs(tasks, yesterday: days.yesterday)
-    guard !ids.isEmpty else { return tasks }
-    let decision = DayPlanCarryDecision(id: UUID(), fromDay: days.yesterday, toDay: days.today,
-      taskIDs: accept ? ids : [])
+    let decision = DayPlanCarryDecision(id: UUID(), fromDay: days.yesterday, toDay: days.today, taskIDs: accept ? ids : [])
     if try !recordSharedCarry(decision, library) {
-      var journal = try localCarry(library)
+      var journal = try LegacyPlanning.carry(defaults, library: library)
       guard !journal.contains(where: { $0.toDay == days.today }) else { return try load(library) }
       journal.append(decision)
       var entries = defaults.dictionary(forKey: localCarryKey) ?? [:]
       entries[key(library)] = try JSONEncoder().encode(journal)
       defaults.set(entries, forKey: localCarryKey)
     }
-    // A widget may have won the race. Read the persisted answer, never assume
-    // this candidate was written; load applies completions before any move.
     return try load(library)
   }
 
-  /// Home's preview reads the effective plan without reconciling journals,
-  /// writing preferences or publishing WidgetKit timelines. The editor's
-  /// existing load/save routes remain the only writers.
+  /// Read-only Home preview: no journal reconciliation, migration or writes.
   func previewTasks(_ library: URL) throws -> [DayPlanTask] {
-    let saved = try read(library)
-    var decisions = Dictionary(uniqueKeysWithValues: try localCarry(library).map { ($0.toDay, $0) })
-    for decision in readCarryDecisions(library) { decisions[decision.toDay] = decision }
-    let completions = readCompletions(library)
-    let completed = saved.map { task -> DayPlanTask in
-      guard let override = completions[task.id], override.generation != task.appliedWidgetCompletion else { return task }
-      var updated = task
-      updated.completed = override.completed
-      updated.appliedWidgetCompletion = override.generation
-      return updated
-    }
-    return DayPlanCarry.applied(decisions.values.sorted { $0.toDay < $1.toDay }, to: completed)
+    let store = try checkedStore(library)
+    let document = try store.read()
+    guard try store.rootAvailable() || allowLegacyVirtualRoots else { throw PortablePlanningStore.inaccessible }
+    let saved = try document?.tasks ?? LegacyPlanning.tasks(defaults, library: library)
+    return PlanningJournals.effective(saved, carry: try carry(in: document, library: library), completions: readCompletions(library))
   }
 
   func load(_ library: URL) throws -> [DayPlanTask] {
-    let saved = try read(library)
-    let decisions = try carryDecisions(library)
-    guard !saved.isEmpty else { return [] }
-    let completions = readCompletions(library)
-    let completed = saved.map { task -> DayPlanTask in
-      guard let override = completions[task.id], override.generation != task.appliedWidgetCompletion else { return task }
-      var updated = task
-      updated.completed = override.completed
-      updated.appliedWidgetCompletion = override.generation
-      return updated
+    let store = try checkedStore(library)
+    let document = try store.read()
+    let saved = try document?.tasks ?? LegacyPlanning.tasks(defaults, library: library)
+    let rootExists = try store.rootAvailable()
+    guard rootExists || allowLegacyVirtualRoots else { throw PortablePlanningStore.inaccessible }
+    let decisions = rootExists ? try carry(in: document, library: library) : try carryDecisions(library)
+    let effective = PlanningJournals.effective(saved, carry: decisions, completions: readCompletions(library))
+    var result = effective
+    var actualCarry = decisions
+    if let document, document.tasks != nil,
+       effective != saved || (document.carry != nil && document.carry != decisions) {
+      // Reconcile only an already-portable section, using the current file
+      // inside the lock; a read never seeds a missing legacy section.
+      guard let reconciled = try store.update(defaults: defaults, migrate: false, { current -> ([DayPlanTask], [DayPlanCarryDecision]) in
+        guard let latest = current.tasks else { throw PortablePlanningStore.conflict }
+        let mergedCarry = try carry(in: current, library: library)
+        let merged = PlanningJournals.effective(latest, carry: mergedCarry, completions: readCompletions(library))
+        current.tasks = merged
+        if current.carry != nil { current.carry = mergedCarry }
+        return (merged, mergedCarry)
+      }) else { throw PortablePlanningStore.conflict }
+      result = reconciled.0; actualCarry = reconciled.1
+    } else if !rootExists, effective != saved {
+      try legacyWrite(effective, library: library)
     }
-    let merged = DayPlanCarry.applied(decisions, to: completed)
-    if merged != saved {
-      try write(merged, library: library)
-      publishTasks(merged, library: library)
-    }
-    return merged
+    observed.set(result, for: key(library))
+    if result != saved || (document?.carry != nil && document?.carry != actualCarry) { publishTasks(result, library: library, carry: actualCarry) }
+    return result
   }
 
-  @discardableResult
-  func save(_ tasks: [DayPlanTask], library: URL, appCompletion: UUID? = nil) throws -> [DayPlanTask] {
-    guard tasks.allSatisfy(\.isValid), Set(tasks.map(\.id)).count == tasks.count else {
-      throw NoteCalendarError.message("Проверь текст, время и размер шрифта.")
-    }
-    let saved = Dictionary(uniqueKeysWithValues: try load(library).map { ($0.id, $0) })
-    let merged = tasks.map { task -> DayPlanTask in
+  private func mergeRequested(_ tasks: [DayPlanTask], latest: [DayPlanTask], appCompletion: UUID?) -> [DayPlanTask] {
+    let saved = Dictionary(uniqueKeysWithValues: latest.map { ($0.id, $0) })
+    let positions = Dictionary(uniqueKeysWithValues: latest.enumerated().map { ($0.element.id, $0.offset) })
+    var carried: [DayPlanTask] = []
+    let merged = tasks.compactMap { task -> DayPlanTask? in
       var updated = task
       if let previous = saved[task.id] {
         updated.appliedWidgetCompletion = previous.appliedWidgetCompletion
-        if task.appliedWidgetCarryDay != previous.appliedWidgetCarryDay {
-          updated.day = previous.day // Preserve a widget move over an edit opened before it.
-          updated.appliedWidgetCarryDay = previous.appliedWidgetCarryDay
-        }
         if task.id != appCompletion { updated.completed = previous.completed }
+        if task.appliedWidgetCarryDay != previous.appliedWidgetCarryDay {
+          updated.day = previous.day
+          updated.appliedWidgetCarryDay = previous.appliedWidgetCarryDay
+          updated.manuallyOrdered = previous.manuallyOrdered
+          carried.append(updated)
+          return nil
+        }
       }
       return updated
     }
-    try write(merged, library: library)
-    publishTasks(merged, library: library)
+    // The authoritative widget move appends to the destination day's slots.
+    // A stale edit must not put that task back into its original row position.
+    return merged + carried.sorted { (positions[$0.id] ?? 0) < (positions[$1.id] ?? 0) }
+  }
+  @discardableResult
+  func save(_ tasks: [DayPlanTask], library: URL, appCompletion: UUID? = nil) throws -> [DayPlanTask] {
+    try PortablePlanningDocument.validateTasks(tasks)
+    let previous = observed.get(key(library))
+    let store = try checkedStore(library)
+    if let committed = try store.update(defaults: defaults, migrate: true,
+      migrationOverlay: { prepareMigration(&$0, hadCarry: $1, library: library) }, { document -> ([DayPlanTask], [DayPlanCarryDecision]) in
+      let decisions = try carry(in: document, library: library)
+      let completions = readCompletions(library)
+      let latest = PlanningJournals.effective(document.tasks ?? [], carry: decisions, completions: completions)
+      // Widget completion/carry overlays are authoritative and may arrive while
+      // editing. Only these overlays may differ from the observed task array.
+      if let previous, PlanningJournals.effective(previous, carry: decisions, completions: completions) != latest {
+        throw PortablePlanningStore.conflict
+      }
+      let merged = mergeRequested(tasks, latest: latest, appCompletion: appCompletion)
+      document.tasks = merged; document.carry = decisions
+      return (merged, decisions)
+    }) {
+      observed.set(committed.0, for: key(library))
+      publishTasks(committed.0, library: library, carry: committed.1)
+      return committed.0
+    }
+    guard allowLegacyVirtualRoots else { throw PortablePlanningStore.inaccessible }
+    let decisions = try carryDecisions(library)
+    let completions = readCompletions(library)
+    let latest = PlanningJournals.effective(try LegacyPlanning.tasks(defaults, library: library), carry: decisions, completions: completions)
+    if let previous, PlanningJournals.effective(previous, carry: decisions, completions: completions) != latest { throw PortablePlanningStore.conflict }
+    let merged = mergeRequested(tasks, latest: latest, appCompletion: appCompletion)
+    try legacyWrite(merged, library: library)
+    observed.set(merged, for: key(library))
+    publishTasks(merged, library: library, carry: decisions)
     return merged
   }
 
-  func publish(_ library: URL) throws { publishTasks(try load(library), library: library) }
+  func ensurePortableSource(id: UUID, library: URL) throws {
+    guard try PortablePlanningStore(library).update(defaults: defaults, migrate: true,
+      migrationOverlay: { prepareMigration(&$0, hadCarry: $1, library: library) }, { document -> Bool in
+      guard (document.tasks ?? []).contains(where: { $0.id == id }) else {
+        throw NoteCalendarError.message("Дело для вложения больше не существует.")
+      }
+      let decisions = try carry(in: document, library: library)
+      document.tasks = PlanningJournals.effective(document.tasks ?? [], carry: decisions, completions: readCompletions(library))
+      document.carry = decisions
+      return true
+    }) != nil else { throw PortablePlanningStore.inaccessible }
+  }
 
-  private func publishTasks(_ tasks: [DayPlanTask], library: URL) {
+  func publish(_ library: URL) throws { publishTasks(try load(library), library: library, carry: try carryDecisions(library)) }
+
+  private func widgetTasks(_ tasks: [DayPlanTask]) -> [WidgetBoardBridge.DayTask] {
     let ordered = Dictionary(grouping: tasks, by: \.day)
     let snapshot = ordered.keys.sorted().flatMap { DayPlanTask.ordered(ordered[$0] ?? [], day: $0) }
-    WidgetBoardBridge.publishDayPlan(snapshot.map {
+    return snapshot.map {
       var item = WidgetBoardBridge.DayTask(id: $0.id, day: $0.day, text: $0.text, time: $0.time,
         completed: $0.completed, priority: nil, fontSize: $0.fontSize)
       item.appliedWidgetCompletion = $0.appliedWidgetCompletion
@@ -1301,7 +1658,30 @@ struct DateDayPlanStore {
       item.manuallyOrdered = $0.manuallyOrdered
       item.textSwatches = $0.textColor?.swatches
       return item
-    }, library: library)
+    }
+  }
+  /// Pure encoding seam used by the desktop publication and isolated widget
+  /// journal tests. It observes effective tasks but never writes files.
+  func widgetSnapshot(_ library: URL) throws -> DayPlanSnapshot {
+    let store = try checkedStore(library)
+    let document = try store.read()
+    guard try store.rootAvailable() || allowLegacyVirtualRoots else { throw PortablePlanningStore.inaccessible }
+    let decisions = try carry(in: document, library: library)
+    let raw = try document?.tasks ?? LegacyPlanning.tasks(defaults, library: library)
+    let tasks = PlanningJournals.effective(raw, carry: decisions, completions: readCompletions(library))
+    return DayPlanSnapshot(libraryKey: WidgetBoardBridge.libraryKey(library), tasks: widgetTasks(tasks),
+      carryDecisions: decisions.isEmpty ? nil : decisions)
+  }
+  private func publishTasks(_ tasks: [DayPlanTask], library: URL, carry: [DayPlanCarryDecision]) {
+    WidgetBoardBridge.publishDayPlan(widgetTasks(tasks), library: library, carryDecisions: carry)
+  }
+}
+
+func ensurePortablePlanningSource(_ source: AttachmentSource, root: URL, defaults: UserDefaults) throws {
+  switch source.kind {
+  case .note: return
+  case .dateCard: try DateBoardStore(defaults: defaults).ensurePortableSource(id: source.id.uuidString, library: root)
+  case .dayTask: try DateDayPlanStore(defaults: defaults).ensurePortableSource(id: source.id, library: root)
   }
 }
 
@@ -1313,6 +1693,7 @@ final class DayPlanModel: ObservableObject {
   @Published private(set) var removed: DayPlanTask?
   @Published private(set) var pendingCarryCount = 0
   var windowVisible = false
+  var onAttachments: ((DayPlanTask) -> Void)?
   private let store: DateDayPlanStore
   private var library: URL
   private let currentLibrary: () -> URL
@@ -1326,6 +1707,13 @@ final class DayPlanModel: ObservableObject {
 
   var day: String { DateBoardCard.day(date) }
   var dayTasks: [DayPlanTask] { DayPlanTask.ordered(tasks, day: day) }
+  func containsMaterialTask(_ id: UUID, library: URL) -> Bool {
+    ready && self.library == library && currentLibrary() == library && tasks.contains { $0.id == id }
+  }
+  func showAttachments(for task: DayPlanTask) {
+    guard containsMaterialTask(task.id, library: library), let latest = tasks.first(where: { $0.id == task.id }) else { return }
+    onAttachments?(latest)
+  }
 
   func reload() {
     let updated = currentLibrary()
@@ -1389,13 +1777,24 @@ final class DayPlanModel: ObservableObject {
   }
 
   @discardableResult
-  func update(_ task: DayPlanTask) -> Bool {
+  func update(_ task: DayPlanTask, original: DayPlanTask? = nil) -> Bool {
     guard let index = tasks.firstIndex(where: { $0.id == task.id }) else {
       error = "Это дело больше не открыто в текущей библиотеке."
       return false
     }
     var next = tasks
-    next[index] = task
+    if let original {
+      let latest = tasks[index]
+      guard original.id == task.id, latest.text == original.text, latest.time == original.time,
+        latest.fontSize == original.fontSize, latest.textColor == original.textColor else {
+        error = "Дело изменилось в другом окне. Твой черновик не перезаписан. Открой актуальное дело и повтори изменение."
+        return false
+      }
+      // A completion or carry update is not an edit-sheet conflict. Keep all
+      // latest non-edit fields rather than restoring the sheet's stale copy.
+      next[index].text = task.text; next[index].time = task.time
+      next[index].fontSize = task.fontSize; next[index].textColor = task.textColor
+    } else { next[index] = task }
     return persist(next)
   }
 
@@ -1708,6 +2107,8 @@ private struct DayPlanView: View {
                 taskRow(task, reorderable: task.time.isEmpty)
               }
               .contextMenu {
+                Button("Материалы…") { model.showAttachments(for: task) }
+                Divider()
                 if task.time.isEmpty && index > 0 {
                   Button("Поднять") { model.moveUntimed(task.id, onto: tasks[index - 1].id) }
                 }
@@ -1759,7 +2160,7 @@ private struct DayPlanView: View {
     .padding(presentation.embedded ? 10 : 20)
     .frame(minWidth: presentation.embedded ? 0 : 420, minHeight: presentation.embedded ? 0 : 360)
     .sheet(item: $editing) { task in
-      DayPlanEditSheet(task: task, failureMessage: { model.error }) { model.update($0) }
+      DayPlanEditSheet(task: task, failureMessage: { model.error }) { model.update($0, original: task) }
     }
     .onAppear { if !presentation.embedded { entryFocused = true } }
     .onReceive(completionRefresh) { _ in if model.windowVisible { model.refreshCompletions() } }
@@ -1788,6 +2189,16 @@ private struct DayPlanView: View {
         .accessibilityLabel("Изменить дело: " + task.text)
         .accessibilityValue(task.time.isEmpty ? "Без времени" : task.time)
         .accessibilityHint("Изменить текст, время или шрифт")
+      if model.onAttachments != nil {
+        Button { model.showAttachments(for: task) } label: {
+          Image(systemName: "paperclip").font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.secondary).frame(width: 24, height: lineHeight)
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(!model.ready)
+          .accessibilityLabel("Материалы дела: " + task.text)
+          .accessibilityIdentifier("dayPlan.attachments." + task.id.uuidString)
+          .help("Материалы")
+      }
       if reorderable {
         Image(systemName: "line.3.horizontal").font(.system(size: 13, weight: .medium))
           .foregroundStyle(.secondary).frame(width: presentation.embedded ? 20 : 24, height: lineHeight)
@@ -1986,6 +2397,14 @@ final class DayPlanWindowController: NSWindowController, NSWindowDelegate {
     panel.contentView = hosting
     super.init(window: panel)
     panel.delegate = self
+    model.onAttachments = { [weak self, weak app, weak model] task in
+      guard let self, let app, let model, let owner = self.hosting.window ?? self.window else { return }
+      let capturedLibrary = app.root
+      guard model.containsMaterialTask(task.id, library: capturedLibrary) else { return }
+      app.showAttachments(for: AttachmentSource(kind: .dayTask, id: task.id), title: task.text, owner: owner) { [weak app, weak model] in
+        app?.root == capturedLibrary && model?.containsMaterialTask(task.id, library: capturedLibrary) == true
+      }
+    }
     panel.center()
     panel.setFrameAutosaveName("SimpleNotes.DayPlan")
   }

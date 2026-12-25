@@ -123,9 +123,10 @@ enum WidgetBoardBridge {
       library.standardizedFileURL.resolvingSymlinksInPath().path
   }
 
-  static func publishDayPlan(_ tasks: [DayTask], library: URL) {
+  static func publishDayPlan(_ tasks: [DayTask], library: URL, carryDecisions: [DayPlanCarryDecision] = []) {
     guard isActiveLibrary(library) else { return }
-    write(DayPlanSnapshot(libraryKey: libraryKey(library), tasks: tasks), snapshot: .dayPlan)
+    write(DayPlanSnapshot(libraryKey: libraryKey(library), tasks: tasks,
+      carryDecisions: carryDecisions.isEmpty ? nil : carryDecisions), snapshot: .dayPlan)
   }
 
   static func dayPlanCarryDecisions(library: URL) -> [DayPlanCarryDecision] {

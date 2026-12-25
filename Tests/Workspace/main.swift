@@ -76,8 +76,7 @@ if CommandLine.arguments.contains("--v4-link-restart") {
     if view.identifier?.rawValue == id && !view.isHiddenOrHasHiddenAncestor { return view }
     return view.subviews.lazy.compactMap { find(id, $0) }.first
   }
-  let card = find("nativeHomeConnections", app.window.contentView!) as! NSButton
-  precondition(card.isEnabled); card.performClick(nil)
+  app.showNoteLinkDetails() // retained subordinate Text Links command, not a fourth Home direction
   RunLoop.current.run(until: Date().addingTimeInterval(0.25))
   precondition(app.homeView?.connectionSourceURL == moved && app.homeView?.connectionIncomingURLs.contains(source) == true)
   if let output = environment["WORKSPACE_SNAPSHOTS"], let body = app.window.contentView {
@@ -155,22 +154,31 @@ if CommandLine.arguments.contains("--v4-home") || CommandLine.arguments.contains
   waitHome(0.7)
   let workspace = app.floatingWorkspace!, editor = app.editor
   checkHome(homeControl("nativeHomeView") != nil, "Startup setting shows Home")
-  let routeIDs = ["nativeHomeNotes", "nativeHomeSketches", "nativeHomePlan", "nativeHomeConnections"]
+  let routeIDs = ["nativeHomeNotes", "nativeHomeTaskBoard", "nativeHomePlan"]
   for id in routeIDs { checkHome(homeControl(id) != nil, "One visible navigation card: " + id) }
+  checkHome(homeControl("nativeHomeSketches") == nil && homeControl("nativeHomeConnections") == nil,
+    "Only the three agreed primary Home directions are visible")
   let graphDeadline = Date().addingTimeInterval(4)
-  while (homeControl("nativeHomeConnections") as? NSButton)?.isEnabled != true && Date() < graphDeadline { waitHome(0.05) }
-  let connections = homeControl("nativeHomeConnections") as? NSButton
-  let relationText = connections?.accessibilityValue() as? String ?? ""
-  checkHome(connections?.isEnabled == true && (empty ? relationText.contains("Связей пока нет") : (relationText.contains("Python") && relationText.contains("Обзор редизайна"))),
-    "Home previews actual relations, or honest empty available graph")
+  while app.noteLinkGraph == nil && Date() < graphDeadline { waitHome(0.05) }
+  checkHome(app.noteLinkGraph != nil, "Portable text-link model still indexed independently of Home")
+  func chooseHomeMenu(_ label: String) {
+    let rows = NSApp.windows.filter(\.isVisible).compactMap(\.contentView).flatMap(descendants)
+      .compactMap { $0 as? NSButton }.filter { String(describing: type(of: $0)) == "DropdownRow" && $0.accessibilityLabel() == label }
+    checkHome(rows.count == 1 && rows[0].isEnabled, "Reachable actual dropdown row: " + label)
+    rows[0].performClick(nil); waitHome()
+  }
+  func showTextLinkDetails() {
+    app.showWorkArea(); waitHome()
+    workspace.setVisible("sidebar", true); waitHome()
+    pressHome("libraryListActions"); chooseHomeMenu("Текстовые ссылки")
+    checkHome(app.homeView?.isShowingConnections == true, "Text Links subordinate route remains available")
+  }
   if !empty {
     let deadline = Date().addingTimeInterval(4)
-    while (homeControl("nativeHomeSketches")?.accessibilityValue() as? String)?.contains("План на выходные") != true && Date() < deadline { waitHome(0.05) }
+    while (homeControl("nativeHomePlan")?.accessibilityValue() as? String)?.contains("Проверить список") != true && Date() < deadline { waitHome(0.05) }
     let notesPreview = homeControl("nativeHomeNotes")?.accessibilityValue() as? String ?? ""
-    let sketchPreview = homeControl("nativeHomeSketches")?.accessibilityValue() as? String ?? ""
     let planPreview = homeControl("nativeHomePlan")?.accessibilityValue() as? String ?? ""
     checkHome(bodies.contains { notesPreview.contains($0.0) }, "Recent preview contains actual indexed note")
-    checkHome(sketchPreview.contains("План на выходные"), "Thumbnail preview names actual source note")
     checkHome(planPreview.contains("Проверить список") && planPreview.contains("Позвонить в сервис") &&
       planPreview.contains("Сегодня") && planPreview.contains("09:00") && planPreview.contains("14:00"),
       "Plan preview has real tasks, localized day and actual times")
@@ -186,7 +194,7 @@ if CommandLine.arguments.contains("--v4-home") || CommandLine.arguments.contains
   if empty {
     checkHome(app.allNotes.isEmpty && app.currentURL == nil, "No fake content in empty library")
     checkHome(homeControl("nativeHomeContinue") == nil, "Empty Home has no false recent item")
-    pressHome("nativeHomeConnections")
+    showTextLinkDetails()
     checkHome(homeControl("nativeHomeConnectionMap") != nil && app.homeView?.connectionIncomingURLs.isEmpty == true &&
       app.homeView?.connectionOutgoingURLs.isEmpty == true && (homeControl("nativeHomeInsertLink") as? NSButton)?.isEnabled == false,
       "No source and no fake graph in empty Connections section")
@@ -226,9 +234,15 @@ if CommandLine.arguments.contains("--v4-home") || CommandLine.arguments.contains
     try snapHome("v4-reading-focus.png")
     pressHome("readingFocusToggle")
     checkHome(!app.readingFocus.isActive && app.mode.selectedSegment == 0 && app.currentURL == first, "Visible focus Edit leaves focus and keeps note")
-    pressHome("workspaceHome"); pressHome("nativeHomeSketches")
-    checkHome(homeControl("nativeHomeSketchList") != nil, "Sketches routes to real sketch section")
-    pressHome("nativeHomeSketchOpen")
+    pressHome("workspaceHome"); pressHome("nativeHomeNotes")
+    pressHome("libraryScopePicker"); chooseHomeMenu("Наброски")
+    checkHome(app.nativeLibraryNavigation?.scope == .sketches && app.tree.count == 1 && app.tree.first?.url == sketchNote && app.currentURL == first,
+      "Sketch filter uses existing note index without changing active note or allocating objects")
+    app.openNote(sketchNote); waitHome()
+    let sketchCommand = NSApp.mainMenu?.item(withTitle: "Вставка")?.submenu?.items.first { $0.action == #selector(NotesApp.showNoteBoardFromMenu) }
+    checkHome(sketchCommand != nil && NSApp.sendAction(sketchCommand!.action!, to: sketchCommand!.target, from: sketchCommand!),
+      "Existing sketch opens through real Insert command")
+    waitHome()
     checkHome(homeControl("nativeHomeView") == nil && workspace.canvasBoard != nil && app.currentURL == sketchNote,
       "Sketch row opens the actual same note's native sketch, not a new independent store")
     try snapHome("v4-sketch.png")
@@ -240,8 +254,14 @@ if CommandLine.arguments.contains("--v4-home") || CommandLine.arguments.contains
       "Read to edit keeps original note")
     let beforeID = try FreeCanvasStore.id(for: first)
     checkHome(beforeID == nil, "Preview and section navigation do not allocate a blank sketch")
-    app.showHome(); waitHome(); pressHome("nativeHomePlan")
-    checkHome(homeControl("nativeHomeView") == nil, "Plan route exits Home")
+    workspace.restoreStandardWorkspace(); app.showHome(); waitHome(); pressHome("nativeHomeTaskBoard")
+    checkHome(!app.isHomeVisible && app.dateBoardController != nil &&
+      (workspace.standardPlanning?.section == .board || app.dateBoardController?.window?.isVisible == true),
+      "Home Task Board opens existing DateBoard, not separate note map")
+    workspace.restoreStandardWorkspace(); app.showHome(); waitHome(); pressHome("nativeHomePlan")
+    checkHome(homeControl("nativeHomeView") == nil &&
+      (workspace.standardPlanning?.section == .today || app.dateBoardController?.sharedDayPlanController().window?.isVisible == true),
+      "Plan route exits Home into existing day plan")
     app.showHome(); waitHome()
     // Real Quick Note entry bypasses Home, then returns same editor rather than duplicate.
     app.openQuickNote(); waitHome()
@@ -393,15 +413,14 @@ if CommandLine.arguments.contains("--v4-home") || CommandLine.arguments.contains
       domLinkState() == ["План на выходные", "ambiguous"] && app.previewRenderGeneration == renderedGeneration
     }
     try snapHome("v4-links-ambiguous.png")
-    app.showHome(); waitHome(); pressHome("nativeHomeConnections")
+    showTextLinkDetails()
     try snapHome("v4-connections-ambiguous-warning.png")
     let conflictWarning = homeControl("nativeHomeUnavailableConnection")
     let conflictDetails = app.homeView?.connectionUnavailableLinks
     checkHome(conflictDetails?.contains { $0.id == targetID! && $0.label == "План на выходные" && $0.ambiguous } == true &&
       conflictWarning != nil && !(conflictWarning is NSControl) && conflictWarning?.accessibilityLabel()?.contains("Конфликт идентификаторов") == true &&
-      app.homeView?.connectionRenderedWarningEdgeCount == 1 && app.homeView?.connectionRenderedEdgeCount == 1 &&
-      (app.homeView?.connectionMaximumRenderedEdgeRise ?? 999) <= 8,
-      "Ambiguous relation renders one honest non-actionable warning row and dashed directed edge, preserving authored label")
+      app.homeView?.connectionRenderedWarningEdgeCount == 0 && app.homeView?.connectionRenderedEdgeCount == 0,
+      "Text-link details render honest non-actionable conflict warning, authored label, no decorative graph")
     app.showWorkArea(); waitHome()
     try manager.removeItem(at: conflicting); app.refreshTree()
     awaitGraph("Removing ambiguity repairs same edge") { app.noteLinkGraph?.resolve(id: targetID!) == moved }
@@ -415,12 +434,12 @@ if CommandLine.arguments.contains("--v4-home") || CommandLine.arguments.contains
     }
     app.refreshLinkAvailability()
     awaitGraph("Actual DOM marks missing link without rewriting label") { domLinkState() == ["План на выходные", "missing"] }
-    app.showHome(); waitHome(); pressHome("nativeHomeConnections")
+    showTextLinkDetails()
     try snapHome("v4-connections-missing-warning.png")
     let missingWarning = homeControl("nativeHomeUnavailableConnection")
     checkHome(app.homeView?.connectionUnavailableLinks.contains { $0.id == targetID! && !$0.ambiguous } == true &&
       missingWarning != nil && !(missingWarning is NSControl) && missingWarning?.accessibilityLabel()?.contains("Заметка не найдена") == true &&
-      app.homeView?.connectionRenderedWarningEdgeCount == 1, "Missing target is a static warning, distinct from conflict")
+      app.homeView?.connectionRenderedWarningEdgeCount == 0, "Missing target is a static text warning, distinct from conflict")
     app.showWorkArea(); waitHome()
     try movedRaw.write(to: moved, atomically: true, encoding: .utf8); app.refreshTree()
     awaitGraph("Restored portable marker resolves again") { app.noteLinkGraph?.resolve(id: targetID!) == moved }
@@ -444,16 +463,15 @@ if CommandLine.arguments.contains("--v4-home") || CommandLine.arguments.contains
     checkHome(!app.isHomeVisible && app.currentURL == moved && editor.string == bodies[3].1 && !editor.string.contains("simplenotes:id="),
       "Real UUID deep link follows moved note, metadata remains hidden from editor")
     try snapHome("v4-links-target-after-follow.png")
-    app.showHome(); waitHome(); pressHome("nativeHomeConnections")
+    showTextLinkDetails()
     checkHome(app.homeView?.isShowingConnections == true && app.homeView?.connectionIncomingURLs.contains(first) == true &&
       app.homeView?.connectionSourceURL == moved, "Actual backlinks view derives incoming edge for moved note")
     try snapHome("v4-connections-backlink.png")
-    checkHome(app.homeView?.connectionRenderedEdgeCount == 1 && app.homeView?.connectionRenderedWarningEdgeCount == 0 &&
-      (app.homeView?.connectionMaximumRenderedEdgeRise ?? 999) <= 8 &&
+    checkHome(app.homeView?.connectionRenderedEdgeCount == 0 && app.homeView?.connectionRenderedWarningEdgeCount == 0 &&
       (homeControl("nativeHomeIncomingNode") as? NSButton)?.isEnabled == true,
-      "Resolved actual incoming edge is drawn and its real node can be opened")
+      "Actual text-link details show openable incoming source with no decorative graph")
     pressHome("nativeHomeIncomingNode")
-    checkHome(!app.isHomeVisible && app.currentURL == first, "Actual map node opens the linked source note")
+    checkHome(!app.isHomeVisible && app.currentURL == first, "Actual text-link detail opens the linked source note")
     app.showHome(); waitHome(); app.showWorkArea(); app.openNote(first); waitHome()
     checkHome(editor.string == insertedBody, "Renaming/moving target does not rewrite authored link label or source body")
 
@@ -1335,6 +1353,51 @@ check(ws.standardPlanning?.isActive == true && ws.standardPlanning?.section == .
       ws.activeDockedPanelID == "today", "Plan is an auxiliary docked panel; editor remains visible")
 let todayController = notes.dateBoardController?.sharedDayPlanController()
 try snapshot(ws.host, "v2-today.png")
+// This earlier fixture directly set allNotes; material picker uses the real
+// asynchronous graph. Exercise the actual indexing entry point before opening.
+notes.refreshTree()
+let planningGraphDeadline=Date().addingTimeInterval(4)
+while notes.noteLinkGraph?.nodes.contains(standardOther) != true && Date()<planningGraphDeadline {spin(0.05)}
+check(notes.noteLinkGraph?.nodes.contains(standardOther)==true,"Actual index includes newly created synthetic planning material")
+let planningMaterialRaw = try String(contentsOf: standardOther,encoding:.utf8)
+let planningAttachmentStore=AttachmentStore(root:fixture)
+func planningPanel() -> NSWindow? {
+  NSApp.windows.first { window in
+    window.isVisible && window.contentView.flatMap { control("attachments.list",in:$0) } != nil
+  }
+}
+func attachPlanningMaterial(_ source: AttachmentSource) throws -> UUID {
+  spin()
+  guard let panel=planningPanel(),let host=panel.contentView,
+    let add=control("attachments.add",in:host) as? NSButton else {fatalError("Missing real planning materials panel")}
+  check(add.isEnabled,"Planning material picker available")
+  add.performClick(nil);spin()
+  guard let sheet=panel.attachedSheet,let content=sheet.contentView,
+    let search=control("noteLinkPicker.search",in:content) as? NSSearchField,
+    let table=control("noteLinkPicker.results",in:content) as? NSTableView,
+    let attach=control("noteLinkPicker.insert",in:content) as? NSButton else {fatalError("Missing planning materials searchable picker")}
+  search.stringValue=standardOther.deletingPathExtension().lastPathComponent
+  check(NSApp.sendAction(search.action!,to:search.target,from:search),"Actual planning picker-search action")
+  spin();check(table.numberOfRows==1,"Actual planning picker finds one target")
+  table.selectRowIndexes(IndexSet(integer:0),byExtendingSelection:false)
+  check(attach.title=="Прикрепить" && attach.isEnabled,"Actual planning picker explicit attach action")
+  attach.performClick(nil);spin(0.35)
+  let raw=try String(contentsOf:standardOther,encoding:.utf8)
+  guard let materialID=try NoteLinkIdentity.read(from:raw) else {fatalError("No portable planning material identity")}
+  let relations=try planningAttachmentStore.list(for:source)
+  check(relations.count==1 && relations.first?.target==materialID,"Actual planning panel writes stable source relationship")
+  let stripped=try NoteLinkIdentity.strip(from:raw)
+  check(stripped==planningMaterialRaw,"Planning attach doesn't change Markdown body")
+  check((control("attachments.list",in:host) as? NSTableView)?.numberOfRows==1,"Live planning materials list shows attached target")
+  (control("attachments.close",in:host) as? NSButton)?.performClick(nil);spin()
+  check(planningPanel()==nil,"Materials close preserves planning workspace")
+  return materialID
+}
+guard let livePlan=todayController?.model,let liveTask=livePlan.tasks.first(where:{$0.id==sampleTasks[1].id}) else {fatalError("Missing actual DayPlan model")}
+livePlan.showAttachments(for:liveTask)
+let actualTaskMaterialID=try attachPlanningMaterial(AttachmentSource(kind:.dayTask,id:liveTask.id))
+notes.window.makeKeyAndOrderFront(nil)
+
 toggleViewPanel("info")
 check(ws.dockedPanelIDs == ["today"] && ws.detachedDockedPanelIDs.contains("info") && !ws.main.isHidden,
       "Opening outline with an occupied dock keeps it separate, not an automatic mixed group")
@@ -1457,6 +1520,15 @@ toggleViewPanel("board")
 check(ws.activeDockedPanelID == "board" && notes.dateBoardController != nil && !ws.main.isHidden,
       "Date board is reachable from View without replacing the editor")
 try snapshot(ws.host, "v2-date-board.png")
+guard let materialCard=notes.dateBoardController?.canvas.subviews.compactMap({$0 as? DateBoardCardView}).first,
+  let cardID=UUID(uuidString:materialCard.card.id),
+  let cardActions=buttons(in:materialCard).first(where:{$0.accessibilityLabel()=="Действия карточки"}) else {fatalError("Missing actual DateBoard card actions")}
+cardActions.performClick(nil);clickMenuChoice("Материалы…")
+let actualCardMaterialID=try attachPlanningMaterial(AttachmentSource(kind:.dateCard,id:cardID))
+check(actualCardMaterialID==actualTaskMaterialID,"DateBoard and DayPlan attach same UUID without creating duplicate note")
+let uses=try planningAttachmentStore.usages(of:actualCardMaterialID)
+check(Set(uses.map(\.source.kind)) == Set([.dayTask,.dateCard]),"Actual planning material displays both task and date-card source relationships")
+notes.window.makeKeyAndOrderFront(nil)
 // Compare resolved surface colors in actual reparented content, not only
 // header geometry: static CGColor from a prior theme must never remain white.
 func colorMatches(_ color: NSColor?, _ expected: NSColor) -> Bool {

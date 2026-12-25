@@ -3,7 +3,7 @@ import CoreText
 import ImageIO
 
 enum NativeHomeAction {
-  case capture(String), search(String), settings, notes, plan
+  case capture(String), search(String), settings, notes, plan, taskBoard, openMap, sketchFilter
   case continueNote(URL), resume, openSketch(URL), createSketch, insertLink(URL?)
 }
 
@@ -549,8 +549,8 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
   private let captureButton = ModernButton()
   private let resume = ModernButton(title: "", target: nil, action: nil)
   private let notesCard = HomeDirectionButton(heading: "Заметки", symbol: "note.text", identifier: "nativeHomeNotes")
-  private let sketchesCard = HomeDirectionButton(heading: "Наброски", symbol: "pencil.and.outline", identifier: "nativeHomeSketches")
-  private let planCard = HomeDirectionButton(heading: "План", symbol: "calendar", identifier: "nativeHomePlan")
+  private let taskBoardCard = HomeDirectionButton(heading: "Полотно задач", symbol: "rectangle.3.group", identifier: "nativeHomeTaskBoard")
+  private let planCard = HomeDirectionButton(heading: "План дня", symbol: "calendar", identifier: "nativeHomePlan")
   private let connectionsCard = HomeDirectionButton(heading: "Связи", symbol: "point.3.connected.trianglepath.dotted", identifier: "nativeHomeConnections")
   private let back = ModernButton(title: "Главная", target: nil, action: nil)
   private let sketchTitle = NSTextField(labelWithString: "Наброски")
@@ -558,7 +558,7 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
   private let sketchState = NSTextField(labelWithString: "")
   private let sketchScroll = OverlayThumbScrollView()
   private let sketchTable = HomeSketchTable()
-  private let connectionTitle = NSTextField(labelWithString: "Связи")
+  private let connectionTitle = NSTextField(labelWithString: "Текстовые ссылки")
   private let connectionPicker = ModernButton(title: "Выбрать заметку", target: nil, action: nil)
   private var connectionSourcePicker: NativeNoteLinkPicker?
   private let connectionInsert = ModernButton(title: "Вставить ссылку", target: nil, action: nil)
@@ -640,13 +640,14 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     resume.target = self; resume.action = #selector(continueNote)
     resume.alignment = .left; resume.isHidden = true
     notesCard.target = self; notesCard.action = #selector(openNotes)
-    sketchesCard.target = self; sketchesCard.action = #selector(openSketches)
+    taskBoardCard.target = self; taskBoardCard.action = #selector(openTaskBoard)
+    taskBoardCard.lines = ["Карточки задач с датами"]
     planCard.target = self; planCard.action = #selector(openPlan)
     connectionsCard.isEnabled = false
     connectionsCard.lines = ["Загрузка связей…"]
-    connectionsCard.target = self; connectionsCard.action = #selector(openConnections)
     back.identifier = NSUserInterfaceItemIdentifier("nativeHomeBack")
-    back.image = NSImage(systemSymbolName: "house", accessibilityDescription: nil)
+    back.title = "К заметкам"
+    back.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)
     back.imagePosition = .imageLeading; back.target = self; back.action = #selector(backToLanding)
     sketchTitle.font = .systemFont(ofSize: 25, weight: .semibold)
     sketchCreate.identifier = NSUserInterfaceItemIdentifier("nativeHomeSketchCreate")
@@ -674,7 +675,7 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     connectionPicker.target = self; connectionPicker.action = #selector(selectConnectionSource)
     connectionInsert.identifier = NSUserInterfaceItemIdentifier("nativeHomeInsertLink")
     connectionInsert.setAccessibilityLabel("Вставить ссылку на заметку")
-    connectionInsert.role = .primary; connectionInsert.target = self; connectionInsert.action = #selector(insertConnection)
+    connectionInsert.role = .secondary; connectionInsert.target = self; connectionInsert.action = #selector(insertConnection)
     connectionState.font = .systemFont(ofSize: 12); connectionState.lineBreakMode = .byTruncatingTail
     connectionMap.open = { [weak self] url in _ = self?.onAction(.continueNote(url)) }
     for view in landingViews + sketchViews + connectionViews where view.superview == nil { document.addSubview(view) }
@@ -682,7 +683,7 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     refreshAppearance()
   }
   required init?(coder: NSCoder) { nil }
-  private var landingViews: [NSView] { [appTitle, search, settings, capture, captureButton, resume, notesCard, sketchesCard, planCard, connectionsCard] }
+  private var landingViews: [NSView] { [appTitle, search, settings, capture, captureButton, resume, notesCard, taskBoardCard, planCard] }
   private var sketchViews: [NSView] { [back, sketchTitle, sketchCreate, sketchState, sketchScroll] }
   private var connectionViews: [NSView] { [back, connectionTitle, connectionPicker, connectionInsert, connectionState, connectionMap] }
 
@@ -697,8 +698,8 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     needsLayout = true
   }
   @objc private func backToLanding() {
-    showLanding()
-    window?.makeFirstResponder(lastSectionWasConnections ? connectionsCard : sketchesCard)
+    if isShowingConnections || isShowingSketches { _ = onAction(.notes); return }
+    showLanding(); window?.makeFirstResponder(notesCard)
   }
   private var lastSectionWasConnections = false
   func refreshAppearance() {
@@ -736,9 +737,11 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
       sketchTable.tableColumns.first?.width = max(1, contentWidth - 16)
     } else {
       let gap = ModernPalette.panelGap
-      let cardWidth = max(1, (contentWidth - gap) / 2)
-      let cardHeight = min(215, max(145, (viewport - 164 - gap) / 2))
-      let contentHeight = 150 + 2 * cardHeight + gap + 20
+      let stacked = contentWidth < 570
+      let rows: CGFloat = stacked ? 3 : 2
+      let cardWidth = stacked ? contentWidth : max(1, (contentWidth - gap) / 2)
+      let cardHeight = min(215, max(145, (viewport - 164 - gap * (rows - 1)) / rows))
+      let contentHeight = 150 + rows * cardHeight + gap * (rows - 1) + 20
       let topBreath = min(22, max(0, (viewport - contentHeight) / 5))
       document.frame = NSRect(x: 0, y: 0, width: width, height: max(viewport, contentHeight))
       appTitle.frame = NSRect(x: x, y: 16, width: max(100, contentWidth - 280), height: 26)
@@ -747,10 +750,10 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
       capture.frame = NSRect(x: x, y: 56 + topBreath, width: max(1, contentWidth - 52), height: 40)
       captureButton.frame = NSRect(x: x + contentWidth - 44, y: 56 + topBreath, width: 44, height: 40)
       resume.frame = NSRect(x: x, y: 103 + topBreath, width: contentWidth, height: 30)
-      notesCard.frame = NSRect(x: x, y: 140 + topBreath, width: cardWidth, height: cardHeight)
-      sketchesCard.frame = NSRect(x: x + cardWidth + gap, y: 140 + topBreath, width: cardWidth, height: cardHeight)
-      planCard.frame = NSRect(x: x, y: 140 + topBreath + cardHeight + gap, width: cardWidth, height: cardHeight)
-      connectionsCard.frame = NSRect(x: x + cardWidth + gap, y: 140 + topBreath + cardHeight + gap, width: cardWidth, height: cardHeight)
+      notesCard.frame = NSRect(x: x, y: 140 + topBreath, width: contentWidth, height: cardHeight)
+      taskBoardCard.frame = NSRect(x: x, y: 140 + topBreath + cardHeight + gap, width: cardWidth, height: cardHeight)
+      planCard.frame = NSRect(x: stacked ? x : x + cardWidth + gap,
+        y: 140 + topBreath + cardHeight + gap + (stacked ? cardHeight + gap : 0), width: cardWidth, height: cardHeight)
     }
     scroll.reflectScrolledClipView(scroll.contentView)
   }
@@ -776,6 +779,7 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
       updateSketchCard(); sketchTable.reloadData()
     }
     var files: [HomeNotePreview] = []
+    var sketchEntries: [HomeSketchEntry] = []
     func append(_ nodes: [NoteNode]) {
       for node in nodes {
         if node.isFolder { append(node.children) }
@@ -785,6 +789,7 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
             !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
           } ?? ""
           files.append(HomeNotePreview(url: node.url, snippet: snippet, modified: node.modifiedAt ?? .distantPast))
+          if let id = node.sketchID { sketchEntries.append(HomeSketchEntry(url: node.url, id: id)) }
         }
       }
     }
@@ -814,73 +819,16 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
       planCard.lines = planLoading ? [plan.isEmpty ? "Загрузка плана…" : "Обновление плана…"] + rows :
         rows.isEmpty ? ["Нет ближайших дел", "Открыть план дня"] : rows
     }
-    let urls = displayed.map(\.url)
-    if changedRoot || forceSketchRefresh || urls != scanKey {
-      scanKey = urls
-      previewGeneration += 1
-      let generation = previewGeneration
-      scanInProgress = true
-      updateSketchCard()
-      // Resolve theme colors on main; the renderer handles only Core Graphics.
-      var backdrop = ModernPalette.canvas.cgColor, foreground = ModernPalette.text.cgColor
-      effectiveAppearance.performAsCurrentDrawingAppearance {
-        backdrop = FreeCanvasAppearance.background(.standard).cgColor
-        foreground = FreeCanvasAppearance.foreground(.standard).cgColor
-      }
-      queue.cancelAllOperations()
-      let operation = BlockOperation()
-      operation.addExecutionBlock { [weak self, weak operation] in
-        var result = HomeSketchResult()
-        let store = FreeCanvasStore(root: root)
-        for url in urls {
-          guard operation?.isCancelled == false else { return }
-          do {
-            if let id = try FreeCanvasStore.id(for: url) {
-              result.entries.append(HomeSketchEntry(url: url, id: id))
-            }
-          } catch { result.errors += 1 }
-        }
-        // Try a bounded number of recent documents for a representative mini.
-        for entry in result.entries.prefix(5) {
-          guard operation?.isCancelled == false else { return }
-          do {
-            let doc = try store.load(entry.id)
-            if result.thumbnailName == nil || result.thumbnailObjectCount == 0 {
-              result.thumbnailName = entry.name
-              result.thumbnailObjectCount = doc.objects.count
-            }
-            if let image = HomeThumbnail.make(document: doc, store: store, background: backdrop, foreground: foreground) {
-              result.thumbnail = image; result.thumbnailName = entry.name
-              result.thumbnailObjectCount = doc.objects.count; break
-            }
-          } catch { result.errors += 1 }
-        }
-        guard operation?.isCancelled == false else { return }
-        let completed = result
-        DispatchQueue.main.async { [weak self] in
-          guard let self, self.activeRoot == root, self.previewGeneration == generation else { return }
-          self.sketchResult = completed; self.scanInProgress = false
-          self.updateSketchCard(); self.sketchTable.reloadData()
-        }
-      }
-      queue.addOperation(operation)
-    }
+    // The Notes scope now uses the same indexed sketch IDs. Do not start a
+    // separate scan/thumbnail render for a landing direction that no longer exists.
+    sketchResult.entries = sketchEntries
+    sketchResult.thumbnail = nil; sketchResult.thumbnailName = nil; sketchResult.thumbnailObjectCount = nil
+    sketchResult.errors = 0
+    scanInProgress = false
+    updateSketchCard(); sketchTable.reloadData()
   }
   private func updateSketchCard() {
-    if let image = sketchResult.thumbnail {
-      sketchesCard.thumbnail = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
-      sketchesCard.lines = [sketchResult.thumbnailName ?? "Набросок"]
-    } else {
-      sketchesCard.thumbnail = nil
-      if scanInProgress { sketchesCard.lines = ["Поиск набросков…"] }
-      else if sketchResult.entries.isEmpty { sketchesCard.lines = [sketchResult.errors > 0 ? "Не удалось прочитать наброски" : "Создать первый набросок"] }
-      else if let name = sketchResult.thumbnailName, let count = sketchResult.thumbnailObjectCount {
-        sketchesCard.lines = [name, "Объектов: \(count)", "Всего набросков: \(sketchResult.entries.count)"]
-      } else { sketchesCard.lines = sketchResult.entries.prefix(3).map { "• " + $0.name } }
-    }
-    if scanInProgress { sketchState.stringValue = "Загрузка набросков…" }
-    else if sketchResult.entries.isEmpty { sketchState.stringValue = sketchResult.errors > 0 ? "Не удалось прочитать наброски" : "Здесь появятся наброски заметок." }
-    else { sketchState.stringValue = "\(sketchResult.entries.count) набросков" + (sketchResult.errors > 0 ? " · Некоторые недоступны" : "") }
+    sketchState.stringValue = sketchResult.entries.isEmpty ? "Здесь появятся наброски заметок." : "\(sketchResult.entries.count) набросков"
   }
 
   @objc private func submitCapture() {
@@ -900,19 +848,12 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
   @objc private func openSettings() { _ = onAction(.settings) }
   @objc private func openNotes() { _ = onAction(.notes) }
   @objc private func openPlan() { _ = onAction(.plan) }
+  @objc private func openTaskBoard() { _ = onAction(.taskBoard) }
   @objc private func continueNote() {
     if resumeCurrent { _ = onAction(.resume) }
     else if let url = resumeURL { _ = onAction(.continueNote(url)) }
   }
-  @objc private func openSketches() {
-    isShowingSketches = true; isShowingConnections = false; lastSectionWasConnections = false
-    connectionViews.forEach { $0.isHidden = true }
-    landingViews.forEach { $0.isHidden = true }
-    sketchViews.forEach { $0.isHidden = false }
-    scroll.contentView.scroll(to: .zero)
-    needsLayout = true
-    window?.makeFirstResponder(sketchResult.entries.isEmpty ? sketchCreate : sketchTable)
-  }
+  @objc private func openSketches() { _ = onAction(.sketchFilter) }
   /// Called only after model/link/backlink regression verification.
   func enableConnectionMap() { connectionMap.showsEdges = true }
   func refreshConnections(graph: NoteLinkGraph?, currentURL: URL?, loading: Bool = false, error: String? = nil) {
@@ -949,7 +890,7 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     }
     connectionPicker.isEnabled = !nodes.isEmpty && error == nil && !loading
     connectionPicker.title = connectionSourceURL?.deletingPathExtension().lastPathComponent ?? "Выбрать заметку"
-    connectionPicker.setAccessibilityLabel("Исходная заметка карты: " + connectionPicker.title)
+    connectionPicker.setAccessibilityLabel("Заметка для просмотра ссылок: " + connectionPicker.title)
     connectionInsert.isEnabled = connectionSourceURL != nil && graph != nil && error == nil && !loading
     updateConnectionMap(error: error, loading: loading)
   }
@@ -966,17 +907,18 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
       connectionState.stringValue = incoming.isEmpty && outgoing.isEmpty && broken == 0 ? "У этой заметки пока нет связей" :
         "\(incoming.count) входящих · \(outgoing.count) исходящих"
       if broken > 0 { connectionState.stringValue += " · \(broken) недоступных ссылок" }
-    } else { connectionState.stringValue = "Выбери исходную заметку для карты." }
+    } else { connectionState.stringValue = "Выбери заметку для просмотра текстовых ссылок." }
   }
-  @objc private func openConnections() {
-    guard connectionsCard.isEnabled else { return }
+  /// Supplementary directional link details, not a landing direction or the graph route.
+  func showLinkDetails() {
+    connectionMap.showsEdges = false // The real graph has its own Notes action.
     isShowingConnections = true; isShowingSketches = false; lastSectionWasConnections = true
     landingViews.forEach { $0.isHidden = true }
     sketchViews.forEach { $0.isHidden = true }
     connectionViews.forEach { $0.isHidden = false }
     scroll.contentView.scroll(to: .zero)
     needsLayout = true
-    window?.makeFirstResponder(connectionPicker)
+    window?.makeFirstResponder(connectionPicker.isEnabled ? connectionPicker : back)
   }
   @objc private func selectConnectionSource() {
     guard connectionSourcePicker == nil, let window, let root = activeRoot,
@@ -989,7 +931,7 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
               self.connectionGraph?.nodes.contains(url) == true else { return }
         self.connectionSourceURL = url
         self.connectionPicker.title = url.deletingPathExtension().lastPathComponent
-        self.connectionPicker.setAccessibilityLabel("Исходная заметка карты: " + self.connectionPicker.title)
+        self.connectionPicker.setAccessibilityLabel("Заметка для просмотра ссылок: " + self.connectionPicker.title)
         self.connectionInsert.isEnabled = true
         self.updateConnectionMap()
       }

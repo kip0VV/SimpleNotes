@@ -23,7 +23,7 @@ func check(_ value: @autoclosure () throws -> Bool, _ why: String, line: UInt = 
   passed += 1
 }
 
-let store = DateDayPlanStore(defaults: defaults)
+let store = DateDayPlanStore(defaults: defaults, allowLegacyVirtualRoots: true)
 let today = DateBoardCard.day(Date())
 let tomorrowDate = Calendar.current.date(byAdding: .day, value: 1, to: Date())!
 let tomorrow = DateBoardCard.day(tomorrowDate)
@@ -40,11 +40,11 @@ try store.save(batch, library: root)
 try check(store.load(root) == batch, "preserves date, time, text color, type size and labels")
 // Real Home preview sees the effective shared completion without becoming a
 // second writer, acknowledging journals or publishing snapshots.
-let previewKey = DateBoardStore(defaults: defaults).key(root)
+let previewKey = DateBoardStore(defaults: defaults, allowLegacyVirtualRoots: true).key(root)
 let previewRaw = defaults.dictionary(forKey: "simpleNotesDayPlans")?[previewKey] as? Data
 var previewWrites = 0
 let previewCompletion = WidgetBoardBridge.DayCompletion(generation: UUID(), completed: true)
-let readonlyPreview = DateDayPlanStore(defaults: defaults, readCompletions: { _ in [breakfast.id: previewCompletion] },
+let readonlyPreview = DateDayPlanStore(defaults: defaults, allowLegacyVirtualRoots: true, readCompletions: { _ in [breakfast.id: previewCompletion] },
   readCarryDecisions: { _ in [] }, recordSharedCarry: { _, _ in previewWrites += 1; return false })
 let effectivePreview = try readonlyPreview.previewTasks(root)
 try check(effectivePreview.first(where: { $0.id == breakfast.id })?.completed == true,
@@ -100,8 +100,8 @@ invalid.time = "25:00"
 do { try store.save([invalid], library: root); fatalError("invalid input accepted") } catch { passed += 1 }
 try check(store.load(root) == batch, "invalid input leaves saved entries unchanged")
 let invalidJSON = Data("invalid".utf8)
-let invalidKey = DateBoardStore(defaults: defaults).key(unreachable)
-var all = defaults.dictionary(forKey: "simpleNotesDayPlans")!
+let invalidKey = DateBoardStore(defaults: defaults, allowLegacyVirtualRoots: true).key(unreachable)
+var all = defaults.dictionary(forKey: "simpleNotesDayPlans") ?? [:]
 all[invalidKey] = invalidJSON
 defaults.set(all, forKey: "simpleNotesDayPlans")
 do { try store.save([breakfast], library: unreachable); fatalError("corrupt value overwritten") } catch { passed += 1 }
@@ -151,7 +151,7 @@ try check(DayPlanCalendar.date(for: "2028-02-29").map(DateBoardCard.day) == "202
 try check(DayPlanCalendar.date(for: "2028-02-30") == nil && DayPlanCalendar.date(for: "2028-2-9") == nil, "malformed widget deep link rejected")
 let widgetRoot = temporary.appendingPathComponent("Widget")
 var completion: WidgetBoardBridge.DayCompletion?
-let widgetStore = DateDayPlanStore(defaults: defaults, readCompletions: { library in
+let widgetStore = DateDayPlanStore(defaults: defaults, allowLegacyVirtualRoots: true, readCompletions: { library in
   guard library == widgetRoot, let completion else { return [:] }
   return [alpha.id: completion]
 })
@@ -196,7 +196,7 @@ let outside = DayPlanTask(day: earlier, text: "Позавчера")
 let openToday = DayPlanTask(day: today, text: "Уже в плане", time: "17:45")
 let move = DayPlanCarryDecision(id: UUID(), fromDay: yesterday, toDay: today, taskIDs: [old.id])
 let widgetDone = WidgetBoardBridge.DayCompletion(generation: UUID(), completed: true)
-let carryStore = DateDayPlanStore(defaults: defaults, readCompletions: { _ in [markedFromWidget.id: widgetDone] },
+let carryStore = DateDayPlanStore(defaults: defaults, allowLegacyVirtualRoots: true, readCompletions: { _ in [markedFromWidget.id: widgetDone] },
                                 readCarryDecisions: { $0 == carryRoot ? DayPlanCarryFiles.decisions(in: journal) : [] })
 try carryStore.save([old, finished, outside, openToday, markedFromWidget], library: carryRoot)
 try check(DayPlanCarry.pendingIDs(carryStore.load(carryRoot), yesterday: yesterday) == [old.id],
@@ -238,7 +238,7 @@ let localCarryRoot = temporary.appendingPathComponent("LocalCarry")
 let localDismissRoot = temporary.appendingPathComponent("LocalDismiss")
 let secondPending = DayPlanTask(day: yesterday, text: "Ещё не закончено", fontSize: 17, textColor: .green)
 let localBatch = [old, secondPending, finished, openToday]
-let localCarryStore = DateDayPlanStore(defaults: defaults, readCompletions: { _ in [:] },
+let localCarryStore = DateDayPlanStore(defaults: defaults, allowLegacyVirtualRoots: true, readCompletions: { _ in [:] },
     readCarryDecisions: { _ in [] }, recordSharedCarry: { _, _ in false })
 try localCarryStore.save(localBatch, library: localCarryRoot)
 let localCarried = try localCarryStore.decideCarry(true, library: localCarryRoot)
@@ -255,7 +255,7 @@ try check(locallyDismissed == localBatch && afterRepeatedLocalCarry == localBatc
           "Local dismissal preserves tasks and prevents another carry for the same day")
 let raceRoot = temporary.appendingPathComponent("CarryRace")
 var authoritativeCarry: [DayPlanCarryDecision] = []
-let raceStore = DateDayPlanStore(defaults: defaults, readCompletions: { _ in [:] },
+let raceStore = DateDayPlanStore(defaults: defaults, allowLegacyVirtualRoots: true, readCompletions: { _ in [:] },
     readCarryDecisions: { _ in authoritativeCarry }, recordSharedCarry: { candidate, _ in
       // The widget dismisses just before the app's move reaches the shared journal.
       authoritativeCarry = [.init(id: UUID(), fromDay: candidate.fromDay, toDay: candidate.toDay, taskIDs: [])]
@@ -280,7 +280,7 @@ try check(checkboxModel.setCompleted(true, id: checkboxTask.id) && checkboxModel
           "Repeated checkbox event is idempotent and never toggles twice")
 try check(checkboxModel.setCompleted(false, id: checkboxTask.id) && checkboxModel.dayTasks.first?.completed == false,
           "Desired unchecked state commits")
-let planKey = "simpleNotesDayPlans", checkboxKey = DateBoardStore(defaults: defaults).key(checkboxRoot)
+let planKey = "simpleNotesDayPlans", checkboxKey = DateBoardStore(defaults: defaults, allowLegacyVirtualRoots: true).key(checkboxRoot)
 let originalPlans = defaults.dictionary(forKey: planKey)!
 var corruptPlans = originalPlans
 let corruptCheckbox = Data("invalid plan bytes".utf8)
@@ -296,6 +296,7 @@ app.showDayPlan()
 try check(application.windows.contains { $0.isVisible && $0.title == "План на день · SimpleNotes" }, "opens through the app entry point")
 try check(String(contentsOf: file, encoding: .utf8) == "# Не менять", "test note not modified")
 let crowded = temporary.appendingPathComponent("Crowded")
+try manager.createDirectory(at: crowded, withIntermediateDirectories: true)
 let longTitle = String(repeating: "Очень длинная запись для проверки переноса. ", count: 50)
 let many = (0..<120).map { index in
   DayPlanTask(day: today, text: index == 0 ? longTitle : "Проверочное дело \(index)",

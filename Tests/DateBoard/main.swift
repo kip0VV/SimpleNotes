@@ -16,7 +16,7 @@ func check(_ value: @autoclosure () -> Bool, _ message: String, line: UInt = #li
   checks += 1
 }
 func spin(_ duration: TimeInterval = 0.1) { RunLoop.current.run(until: Date().addingTimeInterval(duration)) }
-let store = DateBoardStore(defaults: defaults)
+let store = DateBoardStore(defaults: defaults, allowLegacyVirtualRoots: true)
 let other = fixture.appendingPathComponent("other")
 let today = DateBoardCard.day(Date())
 let first = DateBoardCard(day: today, text: "Обсудить новый макет\nВыбрать размер окна", notePath: "Макет.md", x: 18, y: 18)

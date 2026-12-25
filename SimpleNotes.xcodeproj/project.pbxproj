@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A3F4545DF7587A2CA2E53294 /* Sources/SimpleNotes/ConnectionsMapController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88B5E10C69635DC336E005F0 /* Sources/SimpleNotes/ConnectionsMapController.swift */; };
+		4E8F76AC8CA9573557BBDE8A /* Sources/SimpleNotes/ConnectionsMapModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 334C5853EE4953853A8E0069 /* Sources/SimpleNotes/ConnectionsMapModel.swift */; };
+		77B2D0E46BC2B42CBEC0FE1C /* Sources/SimpleNotes/NativeAttachmentsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 981BAA8E2ABFF805D644C68F /* Sources/SimpleNotes/NativeAttachmentsController.swift */; };
+		421298FE4860E65678790CEA /* Sources/SimpleNotes/AttachmentStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFE99BD69C6AAC5BB2ECD43C /* Sources/SimpleNotes/AttachmentStore.swift */; };
 		F2F61B124BB73A2C1F18C6F8 /* Sources/SimpleNotes/NoteLinkGraph.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8A0B7E77294E3D969CAED88 /* Sources/SimpleNotes/NoteLinkGraph.swift */; };
 		AD4354940BDFBA2AD1C83FDD /* Sources/SimpleNotes/NativeNoteLinkPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73058FF56AD40CC9994AAD2A /* Sources/SimpleNotes/NativeNoteLinkPicker.swift */; };
 		27951978D70785AEDBC3D5D4 /* Sources/SimpleNotes/NativeHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AADA882D66033EDA199825BF /* Sources/SimpleNotes/NativeHomeView.swift */; };
@@ -112,6 +116,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		88B5E10C69635DC336E005F0 /* Sources/SimpleNotes/ConnectionsMapController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/ConnectionsMapController.swift; sourceTree = "<group>"; };
+		334C5853EE4953853A8E0069 /* Sources/SimpleNotes/ConnectionsMapModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/ConnectionsMapModel.swift; sourceTree = "<group>"; };
+		981BAA8E2ABFF805D644C68F /* Sources/SimpleNotes/NativeAttachmentsController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NativeAttachmentsController.swift; sourceTree = "<group>"; };
+		BFE99BD69C6AAC5BB2ECD43C /* Sources/SimpleNotes/AttachmentStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/AttachmentStore.swift; sourceTree = "<group>"; };
 		D8A0B7E77294E3D969CAED88 /* Sources/SimpleNotes/NoteLinkGraph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NoteLinkGraph.swift; sourceTree = "<group>"; };
 		73058FF56AD40CC9994AAD2A /* Sources/SimpleNotes/NativeNoteLinkPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NativeNoteLinkPicker.swift; sourceTree = "<group>"; };
 		AADA882D66033EDA199825BF /* Sources/SimpleNotes/NativeHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NativeHomeView.swift; sourceTree = "<group>"; };
@@ -238,6 +246,10 @@
 				DE0FAAC6BD107A142EDC2748 /* Sources/SimpleNotes/NoteZoom.swift */,
 				FBB02DF6CA9B50B55489C51C /* Sources/SimpleNotes/NotesApp.swift */,
 				AADA882D66033EDA199825BF /* Sources/SimpleNotes/NativeHomeView.swift */,
+				88B5E10C69635DC336E005F0 /* Sources/SimpleNotes/ConnectionsMapController.swift */,
+				334C5853EE4953853A8E0069 /* Sources/SimpleNotes/ConnectionsMapModel.swift */,
+				981BAA8E2ABFF805D644C68F /* Sources/SimpleNotes/NativeAttachmentsController.swift */,
+				BFE99BD69C6AAC5BB2ECD43C /* Sources/SimpleNotes/AttachmentStore.swift */,
 				73058FF56AD40CC9994AAD2A /* Sources/SimpleNotes/NativeNoteLinkPicker.swift */,
 				D8A0B7E77294E3D969CAED88 /* Sources/SimpleNotes/NoteLinkGraph.swift */,
 				7548D48B3A20F540B6AEA1EF /* Sources/SimpleNotes/NativePlanningWorkspace.swift */,
@@ -432,6 +444,10 @@
 				4E896D1FA48BA51F2DA0000B /* Sources/SimpleNotes/NoteZoom.swift in Sources */,
 				AE1F4CD1039F7A33E8CCDD8E /* Sources/SimpleNotes/NotesApp.swift in Sources */,
 				27951978D70785AEDBC3D5D4 /* Sources/SimpleNotes/NativeHomeView.swift in Sources */,
+				A3F4545DF7587A2CA2E53294 /* Sources/SimpleNotes/ConnectionsMapController.swift in Sources */,
+				4E8F76AC8CA9573557BBDE8A /* Sources/SimpleNotes/ConnectionsMapModel.swift in Sources */,
+				77B2D0E46BC2B42CBEC0FE1C /* Sources/SimpleNotes/NativeAttachmentsController.swift in Sources */,
+				421298FE4860E65678790CEA /* Sources/SimpleNotes/AttachmentStore.swift in Sources */,
 				AD4354940BDFBA2AD1C83FDD /* Sources/SimpleNotes/NativeNoteLinkPicker.swift in Sources */,
 				F2F61B124BB73A2C1F18C6F8 /* Sources/SimpleNotes/NoteLinkGraph.swift in Sources */,
 				D12391D6484DFA470251C198 /* Sources/SimpleNotes/NativePlanningWorkspace.swift in Sources */,
