@@ -38,9 +38,11 @@ function hasHeader(lines) {
 }
 
 // Match NoteLinkIdentity.split: a reserved column-zero final marker, outside
-// fences, with at most one terminal newline. Conflicts/malformed markers remain
+// fences, with at most one terminal newline. A board type line is reserved
+// only immediately before the valid UUID. Conflicts/malformed markers remain
 // authored content; no identity is inferred from them.
 const identityPrefix = '<!-- simplenotes:id=';
+const boardMarker = '<!-- simplenotes:type=board -->';
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function splitIdentity(content) {
   const markers = [];
@@ -65,7 +67,11 @@ function splitIdentity(content) {
   if (line !== markers[0]) return {body: content, id: null};
   const match = /^<!-- simplenotes:id=(.{36}) -->$/.exec(line);
   if (!match || !uuidPattern.test(match[1])) return {body: content, id: null};
-  const bodyEnd = precedingNewline < 0 ? 0 : content[precedingNewline - 1] === '\r' ? precedingNewline - 1 : precedingNewline;
+  let bodyEnd = precedingNewline < 0 ? 0 : content[precedingNewline - 1] === '\r' ? precedingNewline - 1 : precedingNewline;
+  const typeBreak = bodyEnd > 0 ? content.lastIndexOf('\n', bodyEnd - 1) : -1;
+  if (content.slice(typeBreak + 1, bodyEnd) === boardMarker) {
+    bodyEnd = typeBreak < 0 ? 0 : content[typeBreak - 1] === '\r' ? typeBreak - 1 : typeBreak;
+  }
   return {body: content.slice(0, bodyEnd), id: match[1].toUpperCase()};
 }
 

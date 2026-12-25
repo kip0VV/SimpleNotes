@@ -1169,6 +1169,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     do { try persist(updated) } catch { status.stringValue = error.localizedDescription }
   }
   @objc func showDayPlan() { app.showDayPlan() }
+  var existingDayPlanWindow: NSWindow? { dayPlan?.window }
   func sharedDayPlanController() -> DayPlanWindowController {
     if let dayPlan { return dayPlan }
     let controller = DayPlanWindowController(app: app)
@@ -1298,16 +1299,34 @@ extension NotesApp {
     if dateBoardController == nil { dateBoardController = DateBoardController(app: self) }
     dateBoardController?.presentDayPlan(day: day)
   }
+  func showDayPlanFromWidget(day: String?) {
+    if dateBoardController == nil { dateBoardController = DateBoardController(app: self) }
+    guard let board = dateBoardController else { return }
+    let controller = board.sharedDayPlanController()
+    guard controller.restoreStandalone(), let window = controller.window else {
+      if self.window.attachedSheet != nil {
+        floatingWorkspace?.deferUtilityWidgetUntilSheetEnds { [weak self] in self?.showDayPlanFromWidget(day: day) }
+      }
+      return
+    }
+    floatingWorkspace?.windowTabs.separateForUtilityWidget(window)
+    if window.isMiniaturized { window.deminiaturize(nil) }
+    floatingWorkspace?.installStandalonePlanningReturn(.today, window: window)
+    board.presentDayPlan(day: day)
+    floatingWorkspace?.refreshExternalPlanningPage()
+  }
   func showDateBoardFromWidget() {
     if dateBoardController == nil { dateBoardController = DateBoardController(app: self) }
     guard let controller = dateBoardController, let board = controller.window else { return }
     controller.reloadLibrary()
     defer { controller.refreshHostedLayout() }
     if floatingWorkspace?.presentWidgetBoard(controller) == true { return }
+    floatingWorkspace?.installStandalonePlanningReturn(.board, window: board)
     if board.isMiniaturized { board.deminiaturize(nil) }
     controller.showWindow(nil)
     board.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
+    floatingWorkspace?.refreshExternalPlanningPage()
   }
   @objc func showDateBoard() {
     if floatingWorkspace?.showStandardPlanning(.board) == true { return }
@@ -2010,6 +2029,7 @@ struct DayPlanUpcomingReminder: Identifiable, Equatable {
 /// Presentation state only; reminders and tasks retain their own models.
 private final class DayPlanWorkspacePresentation: ObservableObject {
   @Published var embedded = false
+  @Published var fullWorkspace = false
   @Published var reminders: [DayPlanUpcomingReminder] = []
   var openReminder: ((String) -> Void)?
 }
@@ -2024,12 +2044,13 @@ private struct DayPlanView: View {
   @State private var dragScope = UUID()
   private let completionRefresh = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
   private var accent: Color { Color(nsColor: ModernPalette.accent) }
+  private var compact: Bool { presentation.embedded && !presentation.fullWorkspace }
 
   var body: some View {
     let tasks = model.dayTasks
     let done = tasks.filter(\.completed).count
-    VStack(alignment: .leading, spacing: presentation.embedded ? 8 : 12) {
-      if presentation.embedded {
+    VStack(alignment: .leading, spacing: compact ? 8 : 12) {
+      if compact {
         HStack(spacing: 4) {
           DayPlanDateBar(date: $model.date, taskDays: Set(model.tasks.map(\.day)), accent: accent, compact: true)
           Spacer(minLength: 0)
@@ -2050,19 +2071,18 @@ private struct DayPlanView: View {
         }
       } else {
         VStack(alignment: .leading, spacing: 8) {
-          Text("План на день").font(.system(size: 24, weight: .semibold))
-            .accessibilityAddTraits(.isHeader)
+          if !presentation.embedded {
+            Text("План на день").font(.system(size: 24, weight: .semibold))
+              .accessibilityAddTraits(.isHeader)
+          }
           DayPlanDateBar(date: $model.date, taskDays: Set(model.tasks.map(\.day)), accent: accent)
         }
       }
-      if !presentation.embedded || showsQuickEntry || !draft.isEmpty {
-        HStack(spacing: presentation.embedded ? 6 : 10) {
-          TextField("Новое дело", text: $draft)
-            .textFieldStyle(.roundedBorder)
-            .focused($entryFocused).onSubmit(addDraft)
-            .accessibilityLabel("Новое дело")
+      if !compact || showsQuickEntry || !draft.isEmpty {
+        HStack(spacing: compact ? 6 : 10) {
+          quickEntryField.frame(maxWidth: .infinity)
           Button(action: addDraft) {
-            if presentation.embedded { Image(systemName: "checkmark") }
+            if compact { Image(systemName: "checkmark") }
             else { Label("Добавить", systemImage: "plus") }
           }
           .buttonStyle(.borderedProminent).tint(accent)
@@ -2157,13 +2177,38 @@ private struct DayPlanView: View {
         HStack { Spacer(); Button("Вернуть удалённое") { model.undoRemove() }.buttonStyle(.link) }
       }
     }
-    .padding(presentation.embedded ? 10 : 20)
+    .padding(compact ? 10 : 20)
     .frame(minWidth: presentation.embedded ? 0 : 420, minHeight: presentation.embedded ? 0 : 360)
     .sheet(item: $editing) { task in
       DayPlanEditSheet(task: task, failureMessage: { model.error }) { model.update($0, original: task) }
     }
     .onAppear { if !presentation.embedded { entryFocused = true } }
     .onReceive(completionRefresh) { _ in if model.windowVisible { model.refreshCompletions() } }
+  }
+
+  // Keep the native field and actual keyboard focus; replace only its chrome.
+  // macOS 13 retains the native focus indicator as an accessibility fallback.
+  @ViewBuilder private var quickEntryField: some View {
+    let field = TextField("Новое дело", text: $draft)
+      .textFieldStyle(.plain)
+      .focused($entryFocused).onSubmit(addDraft)
+      .accessibilityLabel("Новое дело")
+    Group {
+      if #available(macOS 14.0, *) {
+        field.focusEffectDisabled()
+      } else {
+        field
+      }
+    }
+    .padding(.horizontal, 8)
+    .frame(height: 27)
+    .background(Color(nsColor: ModernPalette.surface), in: RoundedRectangle(cornerRadius: 6))
+    .overlay {
+      RoundedRectangle(cornerRadius: 6)
+        .strokeBorder(entryFocused ? accent : Color(nsColor: ModernPalette.line),
+                      lineWidth: entryFocused ? 1.25 : 1)
+        .allowsHitTesting(false)
+    }
   }
 
   private func taskRow(_ task: DayPlanTask, reorderable: Bool = false) -> some View {
@@ -2181,36 +2226,40 @@ private struct DayPlanView: View {
       .frame(width: 28, height: lineHeight)
       .disabled(!model.ready)
       .accessibilityLabel(task.time.isEmpty ? task.text : "\(task.time): \(task.text)")
-      Button { editing = task } label: {
-        DayPlanTaskLabel(task: task, compact: presentation.embedded)
-          .contentShape(Rectangle())
-      }.buttonStyle(.plain)
-        .disabled(!model.ready)
-        .accessibilityLabel("Изменить дело: " + task.text)
-        .accessibilityValue(task.time.isEmpty ? "Без времени" : task.time)
-        .accessibilityHint("Изменить текст, время или шрифт")
-      if model.onAttachments != nil {
-        Button { model.showAttachments(for: task) } label: {
-          Image(systemName: "paperclip").font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.secondary).frame(width: 24, height: lineHeight)
+      HStack(alignment: .top, spacing: 2) {
+        Button { editing = task } label: {
+          DayPlanTaskLabel(task: task, compact: presentation.embedded)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(!model.ready)
-          .accessibilityLabel("Материалы дела: " + task.text)
-          .accessibilityIdentifier("dayPlan.attachments." + task.id.uuidString)
-          .help("Материалы")
+        }.buttonStyle(.plain)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .disabled(!model.ready)
+          .accessibilityLabel("Изменить дело: " + task.text)
+          .accessibilityValue(task.time.isEmpty ? "Без времени" : task.time)
+          .accessibilityHint("Изменить текст, время или шрифт")
+        if model.onAttachments != nil {
+          Button { model.showAttachments(for: task) } label: {
+            Image(systemName: "paperclip").font(.system(size: 12, weight: .medium))
+              .foregroundStyle(.secondary).frame(width: 28, height: lineHeight)
+              .contentShape(Rectangle())
+          }.buttonStyle(.plain).disabled(!model.ready)
+            .accessibilityLabel("Материалы дела: " + task.text)
+            .accessibilityIdentifier("dayPlan.attachments." + task.id.uuidString)
+            .help("Материалы")
+        }
+        if reorderable {
+          Image(systemName: "line.3.horizontal").font(.system(size: 13, weight: .medium))
+            .foregroundStyle(.secondary).frame(width: 28, height: lineHeight)
+            .contentShape(Rectangle()).help("Перетащи, чтобы изменить порядок")
+            .accessibilityLabel("Ручка перетаскивания")
+            .onDrag {
+              NSItemProvider(object: ("simplenotes-day-plan:\(dragScope.uuidString):\(task.id.uuidString)") as NSString)
+            }
+        }
       }
-      if reorderable {
-        Image(systemName: "line.3.horizontal").font(.system(size: 13, weight: .medium))
-          .foregroundStyle(.secondary).frame(width: presentation.embedded ? 20 : 24, height: lineHeight)
-          .contentShape(Rectangle()).help("Перетащи, чтобы изменить порядок")
-          .accessibilityLabel("Ручка перетаскивания")
-          .onDrag {
-            NSItemProvider(object: ("simplenotes-day-plan:\(dragScope.uuidString):\(task.id.uuidString)") as NSString)
-          }
-      } else if !presentation.embedded {
-        Color.clear.frame(width: 24, height: lineHeight).accessibilityHidden(true)
-      }
+      .frame(maxWidth: .infinity, alignment: .trailing)
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, presentation.embedded ? 0 : 8).padding(.vertical, presentation.embedded ? 3 : 5)
     .background(Color.primary.opacity(presentation.embedded ? 0 : 0.025), in: RoundedRectangle(cornerRadius: 6))
   }
@@ -2263,11 +2312,10 @@ struct DayPlanTaskLabel: View {
         .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
         .layoutPriority(1)
 
-      if !compact {
-        Image(systemName: "pencil").font(.system(size: 11)).foregroundStyle(.secondary)
-          .frame(width: 24, height: height, alignment: .center)
-          .accessibilityHidden(true)
-      }
+      Image(systemName: "pencil").font(.system(size: 12, weight: .medium))
+        .foregroundStyle(.secondary)
+        .frame(width: 28, height: height, alignment: .center)
+        .accessibilityHidden(true)
     }
   }
 }
@@ -2419,11 +2467,15 @@ final class DayPlanWindowController: NSWindowController, NSWindowDelegate {
   /// Move the same live SwiftUI host between Today and the independent window:
   /// draft entry, sheet state and observed model are not copied.
   @discardableResult
-  func host(in target: NSView) -> Bool {
+  func host(in target: NSView, fullWorkspace: Bool = false) -> Bool {
     guard let window else { return false }
-    if contentHost === target && hosting.superview === target { return true }
+    if contentHost === target && hosting.superview === target {
+      if presentation.fullWorkspace != fullWorkspace { presentation.fullWorkspace = fullWorkspace }
+      return true
+    }
     guard window.attachedSheet == nil, hosting.window?.attachedSheet == nil else { return false }
     presentation.embedded = true
+    presentation.fullWorkspace = fullWorkspace
     window.orderOut(nil)
     if window.contentView === hosting { window.contentView = NSView() }
     NSLayoutConstraint.deactivate(hostedPins)
@@ -2453,10 +2505,13 @@ final class DayPlanWindowController: NSWindowController, NSWindowDelegate {
     contentHost = nil
     hostedActive = false
     presentation.embedded = false
+    presentation.fullWorkspace = false
     presentation.reminders = []
     presentation.openReminder = nil
     return true
   }
+
+  var isHostedInWorkspace: Bool { contentHost != nil && hosting.superview === contentHost }
 
   func setHostedActive(_ active: Bool) {
     hostedActive = active && contentHost != nil

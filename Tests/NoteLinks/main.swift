@@ -61,6 +61,58 @@ for invalid in ["simplenotes://note-id?id=\(identity)&id=\(different)", "simplen
   check(NoteLinkIdentity.id(from: URL(string: invalid)!) == nil, "Reject malformed or cross-root link URL")
 }
 
+// Board-only type metadata is explicit and portable; legacy sketch notes
+// (including empty ones) remain notes. External prose is never hidden.
+let boardID = UUID()
+let boardHeader = "Доска\n21.12.2026 10:00\nТема — Без папки\n\n"
+let boardRaw = try NoteLinkIdentity.attachBoard(boardID, to: boardHeader)
+try check(NoteLinkIdentity.documentKind(from: boardRaw) == .board && (try NoteLinkIdentity.read(from: boardRaw)) == boardID,
+  "Explicit board paired UUID/type marker")
+check(NoteLinkIdentity.displayContent(boardRaw) == boardHeader, "Board metadata hidden, legacy header byte-identical")
+check(try NoteLinkIdentity.attachBoard(boardID, to: boardRaw) == boardRaw, "Board idempotent on same valid UUID")
+check(NoteLinkIdentity.documentKind(from: try NoteLinkIdentity.attach(UUID(), to: boardHeader)) == .note,
+  "Empty legacy/plain note with UUID is not a board")
+rejects("Cannot convert authored prose to board automatically") { _ = try NoteLinkIdentity.attachBoard(UUID(), to: "Пользовательский текст") }
+let externalProse = "Доска\n21.12.2026 10:00\nТема — Без папки\n\nВнешний текст\n\n<!-- simplenotes:type=board -->\n" + marker(boardID) + "\n"
+check(NoteLinkIdentity.documentKind(from: externalProse) == .note && NoteLinkIdentity.declaredDocumentKind(from: externalProse) == .board,
+  "Declared board with externally authored text is a visible text note")
+check(NoteVersion.read(externalProse, url: root.appendingPathComponent("External.md")).body.contains("Внешний текст"),
+  "External prose survives display/history conversion")
+let codeBoard = "```md\n<!-- simplenotes:type=board -->\n" + marker(boardID) + "\n"
+check(NoteLinkIdentity.documentKind(from: codeBoard) == .note && NoteLinkIdentity.displayContent(codeBoard) == codeBoard,
+  "Board marker examples inside code are not metadata")
+let loneType = "<!-- simplenotes:type=board -->"
+check(NoteLinkIdentity.documentKind(from: loneType) == .note && NoteLinkIdentity.displayContent(loneType) == loneType,
+  "Incomplete type marker is not a board")
+rejects("Ordinary ID assignment cannot swallow an authored type-marker example") { _ = try NoteLinkIdentity.attach(UUID(), to: loneType) }
+let boardFile = try write(boardRaw, "Board.md")
+let legacyEmpty = try write(boardHeader, "LegacyEmpty.md")
+try FreeCanvasStore.setID(UUID(), on: legacyEmpty)
+var boardScanner = NoteIndexScanner(root: root, order: [:], cache: [:])
+let boardNodes = try boardScanner.scan()
+check(boardNodes.first(where: { $0.url == boardFile })?.documentKind == .board && boardNodes.first(where: { $0.url == legacyEmpty })?.documentKind == .note,
+  "Index separates explicit board and legacy hybrid/empty note")
+check(try boardScanner.scan().first(where: { $0.url == boardFile })?.documentKind == .board, "Index cache preserves board type")
+let boardSource = try write("[Доска](" + link(boardID) + ")", "BoardSource.md")
+check(try graph().outgoing(from: boardSource) == [boardFile], "Board uses the same real UUID link graph")
+let boardRenamed = root.appendingPathComponent("BoardRenamed.md")
+try fm.moveItem(at: boardFile, to: boardRenamed)
+check(try graph().resolve(id: boardID) == boardRenamed, "Rename preserves board identity and type")
+let boardCopy = root.appendingPathComponent("BoardCopy.md")
+try fm.copyItem(at: boardRenamed, to: boardCopy)
+try NoteLinkIdentity.clearCopiedNotes(at: boardCopy, root: root)
+let boardCopyRaw = try raw(boardCopy)
+let copiedBoardID = try NoteLinkIdentity.read(from: boardCopyRaw)
+check(NoteLinkIdentity.documentKind(from: boardCopyRaw) == .board && copiedBoardID != nil && copiedBoardID != boardID,
+  "App duplicate stays board with new UUID")
+check(try raw(boardRenamed) == boardRaw, "Duplicate preserves original board content and ID")
+let exportedBoard = fixture.appendingPathComponent("ExportedBoard.md")
+try fm.copyItem(at: boardRenamed, to: exportedBoard)
+let exportedBoardRaw = try raw(exportedBoard)
+try check(NoteLinkIdentity.documentKind(from: exportedBoardRaw) == .board && (try NoteLinkIdentity.read(from: exportedBoardRaw)) == boardID,
+  "Portable copy/export retains board type and UUID")
+for url in [boardRenamed, boardCopy, boardSource, legacyEmpty] { try fm.removeItem(at: url) }
+
 let original = "Целевая заметка\n21.12.2026 10:00\nТема — Учёба\n\nСодержимое\n"
 let target = try write(original, "Target.md")
 let canvas = UUID()

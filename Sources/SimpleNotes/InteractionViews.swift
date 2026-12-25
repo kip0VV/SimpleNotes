@@ -349,9 +349,30 @@ final class ModernPopUpButton: NSPopUpButton {
   }
 }
 
-final class ModernDropdown: NSObject, NSPopoverDelegate {
+/// A borderless child window rather than a system speech bubble. The menu
+/// remains an ordinary native AppKit view tree with target/actions and AX rows.
+private final class DropdownPanel: NSPanel {
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { false }
+}
+
+final class ModernDropdown: NSObject {
   private static var current: ModernDropdown?
-  private let popover = NSPopover()
+  // Deterministic native QA can exercise accessibility branches without
+  // changing the person's system preferences. Nil always uses AppKit.
+  private static var reduceMotionOverride: Bool?
+  private static var reduceTransparencyOverride: Bool?
+  static func setAnimationAccessibilityOverride(reduceMotion: Bool?, reduceTransparency: Bool?) {
+    reduceMotionOverride = reduceMotion
+    reduceTransparencyOverride = reduceTransparency
+  }
+  private let panel = DropdownPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+    backing: .buffered, defer: false)
+  private weak var parentWindow: NSWindow?
+  private var preferredEdge: NSRectEdge = .minY
+  private var revealOffset = CGPoint.zero
+  private var lifecycleTokens: [NSObjectProtocol] = []
+  private var closing = false
   private weak var anchor: NSView?
   private weak var owner: ModernPopUpButton?
   private weak var previousResponder: NSResponder?
@@ -377,7 +398,7 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
   }
 
   static func dismiss(anchoredAt anchor: NSView) {
-    if let current, current.anchor === anchor { current.popover.close() }
+    if let current, current.anchor === anchor { current.dismiss(restore: true) }
   }
 
   fileprivate static func present(menu: NSMenu, anchor: NSView, owner: ModernPopUpButton?,
@@ -385,7 +406,7 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
                                   preferredEdge: NSRectEdge? = nil) {
     if let current {
       let same = current.anchor === anchor
-      current.popover.close()
+      current.dismiss(restore: true)
       if same { return }
     }
     guard let window = anchor.window, anchor.bounds.width > 0 else { return }
@@ -401,16 +422,24 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
   }
 
   private func show(_ menu: NSMenu, at anchor: NSView, appearance: NSAppearance, preferredEdge: NSRectEdge) {
-    popover.behavior = .transient
-    // AppKit animates both opening and closing when this is true; a
-    // closing popover then retains its key monitor and anchor highlight.
-    // Keep ownership/dismissal synchronous; optional feedback is presentation-only.
-    popover.animates = false
-    popover.delegate = self
-    popover.appearance = appearance
+    guard let parent = anchor.window else { return }
+    parentWindow = parent
+    self.preferredEdge = preferredEdge
+    panel.identifier = NSUserInterfaceItemIdentifier("modernDropdownPanel")
+    panel.isReleasedWhenClosed = false
+    panel.isExcludedFromWindowsMenu = true
+    panel.hidesOnDeactivate = true
+    panel.becomesKeyOnlyIfNeeded = false
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = true
+    panel.animationBehavior = .none
+    panel.appearance = appearance
+    panel.collectionBehavior = [.transient, .ignoresCycle]
     body.appearance = appearance
     body.setAccessibilityElement(false)
     body.drawsPanel = true
+    body.wantsLayer = true
     body.handleKey = { [weak self] in self?.key($0) == true }
     scroll.drawsBackground = false
     scroll.borderType = .noBorder
@@ -419,28 +448,114 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
     scroll.documentView = document
     document.setAccessibilityElement(false)
     body.addSubview(scroll)
-    let controller = NSViewController()
-    controller.view = body
-    popover.contentViewController = controller
+    panel.contentView = body
     open(menu)
     guard !rows.isEmpty else { closeMenus(); return }
     Self.current = self
-    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: preferredEdge)
-    guard popover.isShown else { Self.current = nil; closeMenus(); return }
-    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-      body.wantsLayer = true
-      let reveal = CABasicAnimation(keyPath: "opacity")
-      reveal.fromValue = 0.90; reveal.toValue = 1; reveal.duration = 0.12
-      reveal.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    parent.addChildWindow(panel, ordered: .above)
+    let reduceMotion = Self.reduceMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let reduceTransparency = Self.reduceTransparencyOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    if !reduceMotion && !reduceTransparency {
+      // Only presentation-layer motion. Clicks and keyboard navigation use
+      // the final frame from the first instant; closure is never animated.
+      let fade = CABasicAnimation(keyPath: "opacity")
+      fade.fromValue = 0.84; fade.toValue = 1; fade.duration = 0.14
+      let shiftX = CABasicAnimation(keyPath: "transform.translation.x")
+      shiftX.fromValue = revealOffset.x; shiftX.toValue = 0; shiftX.duration = 0.14
+      let shiftY = CABasicAnimation(keyPath: "transform.translation.y")
+      shiftY.fromValue = revealOffset.y; shiftY.toValue = 0; shiftY.duration = 0.14
+      let reveal = CAAnimationGroup()
+      reveal.animations = [fade, shiftX, shiftY]; reveal.duration = 0.14
+      reveal.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
       body.layer?.add(reveal, forKey: "dropdown.reveal")
     }
-    // A settings sheet or utility window may keep the parent as key window.
-    // Scope navigation to this transient menu and its parent; no global hotkeys.
-    localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      guard let self, event.window === self.body.window || event.window === self.anchor?.window else { return event }
-      return self.key(event) ? nil : event
+    // Install the presentation animation before the panel becomes visible.
+    panel.makeKeyAndOrderFront(nil)
+    panel.makeFirstResponder(body)
+    let mouseDown: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+    localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, mouseDown]) { [weak self] event in
+      guard let self else { return event }
+      if event.type == .keyDown {
+        guard event.window === self.panel || event.window === self.parentWindow else { return event }
+        return self.key(event) ? nil : event
+      }
+      if event.window === self.panel { return event }
+      if let anchor = self.anchor, event.window === anchor.window,
+         anchor.bounds.contains(anchor.convert(event.locationInWindow, from: nil)) {
+        // Toggle a currently open anchor without closing and re-opening it.
+        self.dismiss(restore: true)
+        return nil
+      }
+      // A genuine outside click must continue to its own target.
+      self.dismiss(restore: false)
+      return event
     }
-    body.window?.makeFirstResponder(body)
+    let center = NotificationCenter.default
+    let closeNotifications: [(Notification.Name, AnyObject?)] = [
+      (NSApplication.didResignActiveNotification, NSApp),
+      (NSWindow.willCloseNotification, parent),
+      (NSWindow.didMiniaturizeNotification, parent),
+      (NSWindow.didMoveNotification, parent),
+      (NSWindow.didResizeNotification, parent),
+      (NSWindow.didResignKeyNotification, panel)
+    ]
+    lifecycleTokens = closeNotifications.map { name, object in
+      center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+        self?.dismiss(restore: false)
+      }
+    }
+  }
+
+  /// Arrange against the anchor's actual screen, not the primary display.
+  /// Menus near an edge open on the opposite side or scroll within available
+  /// space; the 6pt gap makes the association clear without a speech tail.
+  private func placement(for size: NSSize) -> (frame: NSRect, offset: CGPoint) {
+    guard let anchor, let window = anchor.window else {
+      return (NSRect(origin: .zero, size: size), .zero)
+    }
+    let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+    let center = CGPoint(x: rect.midX, y: rect.midY)
+    let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? window.screen ?? NSScreen.main
+    let visible = (screen?.visibleFrame ?? window.frame).insetBy(dx: 8, dy: 8)
+    let gap: CGFloat = 6
+    let below = rect.minY - visible.minY - gap
+    let above = visible.maxY - rect.maxY - gap
+    let right = visible.maxX - rect.maxX - gap
+    let left = rect.minX - visible.minX - gap
+    let vertical = preferredEdge == .minY || preferredEdge == .maxY
+    var x: CGFloat, y: CGFloat
+    var offset = CGPoint.zero
+    if vertical {
+      let wantsBelow = preferredEdge == (anchor.isFlipped ? .maxY : .minY)
+      let opensBelow = wantsBelow ? (below >= size.height || below >= above)
+                                  : !(above >= size.height || above >= below)
+      x = rect.midX >= visible.midX ? rect.maxX - size.width : rect.minX
+      y = opensBelow ? rect.minY - gap - size.height : rect.maxY + gap
+      // The flipped menu layer starts a few points closer to the anchor.
+      offset.y = opensBelow ? -3 : 3
+    } else {
+      let wantsRight = preferredEdge == .maxX
+      let opensRight = wantsRight ? (right >= size.width || right >= left)
+                                  : !(left >= size.width || left >= right)
+      x = opensRight ? rect.maxX + gap : rect.minX - gap - size.width
+      y = rect.midY - size.height / 2
+      offset.x = opensRight ? -3 : 3
+    }
+    x = max(visible.minX, min(x, visible.maxX - size.width))
+    y = max(visible.minY, min(y, visible.maxY - size.height))
+    return (NSRect(x: x, y: y, width: size.width, height: size.height), offset)
+  }
+
+  private func availableMenuHeight() -> CGFloat {
+    guard let anchor, let window = anchor.window else { return 390 }
+    let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+    let center = CGPoint(x: rect.midX, y: rect.midY)
+    let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? window.screen ?? NSScreen.main
+    let visible = (screen?.visibleFrame ?? window.frame).insetBy(dx: 8, dy: 8)
+    guard preferredEdge == .minY || preferredEdge == .maxY else {
+      return min(390, max(90, visible.height))
+    }
+    return min(390, max(90, max(rect.minY - visible.minY - 6, visible.maxY - rect.maxY - 6)))
   }
 
   private func open(_ menu: NSMenu) {
@@ -459,14 +574,6 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
   private func closeMenus() {
     for menu in stack.reversed() { menu.delegate?.menuDidClose?(menu) }
     stack.removeAll()
-  }
-
-  func popoverDidClose(_ notification: Notification) {
-    body.layer?.removeAnimation(forKey: "dropdown.reveal")
-    if let localMonitor { NSEvent.removeMonitor(localMonitor); self.localMonitor = nil }
-    (anchor as? ModernButton)?.resetTransientHighlight()
-    closeMenus()
-    if Self.current === self { Self.current = nil }
   }
 
   private func rebuild(returningTo priorItem: NSMenuItem? = nil) {
@@ -488,7 +595,7 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
     }.max() ?? 0
     let screenWidth = anchor?.window?.screen?.visibleFrame.width ?? 640
     let width: CGFloat = min(390, max(120, screenWidth - 32), max(168, max(anchor?.bounds.width ?? 0, contentWidth)))
-    let maxHeight = min(390, max(90, (anchor?.window?.screen?.visibleFrame.height ?? 640) - 100))
+    let maxHeight = availableMenuHeight()
     var y: CGFloat = 0
     rows = items.enumerated().map { index, item in
       let row = DropdownRow(item, reservesImage: hasIcons, chosen: item.map {
@@ -505,7 +612,10 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
     }
     let height = min(maxHeight, y + 12)
     body.frame.size = NSSize(width: width, height: height)
-    popover.contentSize = body.frame.size
+    let positioned = placement(for: body.frame.size)
+    revealOffset = positioned.offset
+    panel.setFrame(positioned.frame, display: panel.isVisible)
+    if panel.isVisible { panel.invalidateShadow() }
     scroll.frame = NSRect(x: 6, y: 6, width: width - 12, height: height - 12)
     scroll.hasVerticalScroller = y > height - 12
     document.frame = NSRect(x: 0, y: 0, width: width - 12, height: y)
@@ -545,10 +655,24 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
   }
 
   private func dismiss(restore: Bool) {
-    let window = anchor?.window
+    guard !closing else { return }
+    closing = true
+    let parent = parentWindow
     let responder = previousResponder
-    popover.close()
-    if restore, let window, let responder { window.makeFirstResponder(responder) }
+    let wasKey = panel.isKeyWindow
+    body.layer?.removeAnimation(forKey: "dropdown.reveal")
+    if let localMonitor { NSEvent.removeMonitor(localMonitor); self.localMonitor = nil }
+    lifecycleTokens.forEach(NotificationCenter.default.removeObserver)
+    lifecycleTokens.removeAll()
+    if Self.current === self { Self.current = nil }
+    parent?.removeChildWindow(panel)
+    panel.orderOut(nil)
+    (anchor as? ModernButton)?.resetTransientHighlight()
+    closeMenus()
+    if restore, let parent, parent.isVisible {
+      if wasKey { parent.makeKey() }
+      if let responder { parent.makeFirstResponder(responder) }
+    }
   }
 
   private func choose(_ index: Int) {
@@ -574,7 +698,7 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
   }
 
   private func key(_ event: NSEvent) -> Bool {
-    guard popover.isShown else { return false }
+    guard panel.isVisible && !closing else { return false }
     let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
     let typed = event.charactersIgnoringModifiers ?? ""
     let hasShortcutModifier = !flags.intersection([.command, .option, .control]).isEmpty
@@ -673,8 +797,8 @@ private final class DropdownBody: NSView {
     let look = DropdownLook(effectiveAppearance)
     look.surface.setFill()
     panel.fill()
-    look.line.setStroke()
-    panel.lineWidth = 1
+    look.line.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1 : 0.82).setStroke()
+    panel.lineWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1 : 0.75
     panel.stroke()
   }
   override func keyDown(with event: NSEvent) {

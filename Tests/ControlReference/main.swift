@@ -97,7 +97,13 @@ func captureMenu(_ button:NSButton,_ name:String) throws {
   button.performClick(nil); spin(0.3)
   guard let body=menuBody(), let menuWindow = body.window else { fatalError("No real native dropdown: \(name)") }
   let anchorScreen=app.window.convertToScreen(button.convert(button.bounds,to:nil))
-  print("\(name): anchor=\(anchorScreen), popup=\(menuWindow.frame), body=\(body.bounds)")
+  precondition(menuWindow.identifier?.rawValue=="modernDropdownPanel" &&
+    menuWindow.styleMask.contains(.borderless) && menuWindow.frame.size==body.bounds.size,
+    "Actual dropdown window equals its rounded body; no system bubble or arrow")
+  precondition(menuWindow.parent===app.window,"Native child panel anchored to originating app window")
+  let gap = max(anchorScreen.minY-menuWindow.frame.maxY, menuWindow.frame.minY-anchorScreen.maxY)
+  precondition(abs(gap-6)<1,"Actual dropdown has 6pt anchor gap on selected side")
+  print("\(name): anchor=\(anchorScreen), popup=\(menuWindow.frame), body=\(body.bounds), gap=\(gap)")
   try capture(body,name+".png")
   ModernDropdown.dismiss(anchoredAt:button); spin(0.25)
   precondition(menuBody()==nil && pixels(button)==idle,"Popup dismissed synchronously; idle anchor pixels unchanged")
@@ -116,6 +122,39 @@ for theme in ["dark","light"] {
   try captureMenu(actions,"\(prefix)-\(theme)-library-actions")
   let more=ws.main.controls.arrangedSubviews.compactMap{$0 as? NSButton}.first{$0.accessibilityLabel()=="Действия с заметкой"}!
   try captureMenu(more,"\(prefix)-\(theme)-note-actions")
+  // The actual note editor's ellipsis opens immediately and can close through
+  // the input monitor. Inject native events; never move the user's pointer.
+  ModernDropdown.setAnimationAccessibilityOverride(reduceMotion:false,reduceTransparency:false)
+  more.performClick(nil)
+  guard let animated=menuBody(),let animation=animated.layer?.animation(forKey:"dropdown.reveal") else{fatalError("Normal motion reveal not installed immediately")}
+  precondition(abs(animation.duration-0.14)<0.001,"Actual presentation animation is 140ms")
+  sendKey(53,body:animated)
+  precondition(menuBody()==nil && animated.layer?.animation(forKey:"dropdown.reveal")==nil,"Immediate keyboard dismissal cancels presentation animation")
+  ModernDropdown.setAnimationAccessibilityOverride(reduceMotion:true,reduceTransparency:false)
+  more.performClick(nil)
+  guard let reduced=menuBody(),let reducedWindow=reduced.window else{fatalError("Reduced-motion dropdown not immediately visible")}
+  precondition(reduced.layer?.animation(forKey:"dropdown.reveal")==nil,"Reduce Motion skips presentation animation")
+  let point=more.convert(CGPoint(x:more.bounds.midX,y:more.bounds.midY),to:nil)
+  let toggle=NSEvent.mouseEvent(with:.leftMouseDown,location:point,modifierFlags:[],timestamp:0,
+    windowNumber:app.window.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
+  NSApp.sendEvent(toggle);spin()
+  precondition(menuBody()==nil && !reducedWindow.isVisible,"Clicking the actual ellipsis again dismisses synchronously without reopening")
+  ModernDropdown.setAnimationAccessibilityOverride(reduceMotion:false,reduceTransparency:true)
+  more.performClick(nil)
+  guard let lowTransparency=menuBody() else{fatalError("Reduce Transparency dropdown not immediately visible")}
+  precondition(lowTransparency.layer?.animation(forKey:"dropdown.reveal")==nil,"Reduce Transparency also avoids temporary translucency")
+  // The synthetic second window represents a genuine outside target and
+  // does not change note content or invoke a real user app.
+  let outside=NSWindow(contentRect:NSRect(x:40,y:40,width:220,height:160),styleMask:[.titled],backing:.buffered,defer:false)
+  outside.isReleasedWhenClosed=false
+  outside.orderFront(nil)
+  let event=NSEvent.mouseEvent(with:.leftMouseDown,location:CGPoint(x:20,y:20),modifierFlags:[],timestamp:0,
+    windowNumber:outside.windowNumber,context:nil,eventNumber:2,clickCount:1,pressure:1)!
+  NSApp.sendEvent(event);spin()
+  precondition(menuBody()==nil,"Native click outside actual note dropdown dismisses")
+  outside.orderOut(nil)
+  app.window.makeKeyAndOrderFront(nil)
+  ModernDropdown.setAnimationAccessibilityOverride(reduceMotion:nil,reduceTransparency:nil)
   let read=find("noteReadingToggle") as! NSButton
   read.performClick(nil); spin(0.4); precondition(app.mode.selectedSegment==1)
   try capture(ws.main.header,"\(prefix)-\(theme)-reading-header.png")
@@ -123,5 +162,27 @@ for theme in ["dark","light"] {
   app.showHome(); spin(0.7); try capture(app.window.contentView!,"\(prefix)-\(theme)-home-1200.png")
   app.showWorkArea(); spin()
 }
+// Verify the newly named editor action is not just cosmetic: legacy hybrid
+// still opens its existing sketch, and a normal note creates a separate board.
+app.openNote(canvasNote);spin()
+let hybridMore=ws.main.controls.arrangedSubviews.compactMap{$0 as? NSButton}.first{$0.accessibilityLabel()=="Действия с заметкой"}!
+hybridMore.performClick(nil);spin()
+guard let legacyMenu=menuBody(),let legacyChoice=dropdownRows(legacyMenu).first(where:{$0.accessibilityLabel()=="Открыть набросок"}) else{fatalError("Missing actual legacy sketch menu action")}
+legacyChoice.performClick(nil);spin()
+precondition(app.currentURL==canvasNote && app.currentDocumentKind == .note && ws.canvasBoard?.allowsReturnToNote==true,
+  "Actual Note ellipsis still opens the legacy hybrid sketch")
+(find("canvasReturnToNote") as! NSButton).performClick(nil);spin()
+app.openNote(first);spin()
+let original=try String(contentsOf:first,encoding:.utf8)
+let newMore=ws.main.controls.arrangedSubviews.compactMap{$0 as? NSButton}.first{$0.accessibilityLabel()=="Действия с заметкой"}!
+newMore.performClick(nil);spin()
+guard let newMenu=menuBody(),let create=dropdownRows(newMenu).first(where:{$0.accessibilityLabel()=="Создать доску…"}) else{fatalError("Missing actual new board menu action")}
+try capture(newMenu,"\(prefix)-note-actions-create-board.png")
+create.performClick(nil);spin()
+precondition(app.currentDocumentKind == .board && app.currentURL != first && ws.canvasBoard?.allowsReturnToNote==false,
+  "Actual Note ellipsis creates independent pure board, not a hybrid")
+let preserved=try String(contentsOf:first,encoding:.utf8)
+precondition(preserved==original,"Actual note menu board creation leaves source note bytes unchanged")
+try capture(ws.host,"\(prefix)-board-created-from-note-action.png")
 app.window.orderOut(nil)
 print("PASS matched native control reference: actual dashboard/header/dropdowns, pointer hover/exit, keyboard nav/return/esc, same synthetic 4-note fixture 1200×800 dark/light")

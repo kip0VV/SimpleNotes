@@ -28,6 +28,16 @@ final class FreeCanvasView: NSView {
   private weak var paletteControl: NSButton?
   private let zoomLabel = NSButton(title: "100%", target: nil, action: nil)
   private weak var returnToNoteButton: NSButton?
+  private weak var canvasSaveButton: NSButton?
+  /// Pure boards expose no text-return command; legacy hybrid canvases keep it.
+  var allowsReturnToNote = true {
+    didSet {
+      guard oldValue != allowsReturnToNote else { return }
+      returnToNoteButton?.isHidden = !allowsReturnToNote
+      returnToNoteButton?.isEnabled = allowsReturnToNote
+      canvasSaveButton?.setAccessibilityLabel(allowsReturnToNote ? "Сохранить заметку" : "Сохранить доску")
+    }
+  }
   private var returnToNoteWidth: NSLayoutConstraint?
   var usesNativeNoteNavigation = false {
     didSet {
@@ -138,9 +148,11 @@ final class FreeCanvasView: NSView {
     let save = iconButton("square.and.arrow.down", "Сохранить заметку", #selector(saveCurrentNote),
                           width: 31, height: 33, glyphSize: 13)
     save.identifier = NSUserInterfaceItemIdentifier("canvasSaveNote")
+    canvasSaveButton = save
     zoom.addArrangedSubview(save)
     zoom.addArrangedSubview(returnToNote)
     zoom.orientation = .horizontal
+    zoom.detachesHiddenViews = true
     zoom.spacing = 3
     zoom.alignment = .centerY
     zoomLabel.target = self
@@ -645,7 +657,7 @@ final class FreeCanvasView: NSView {
   @objc private func zoomOut() { surface.zoomBy(1 / 1.2) }
   @objc private func zoomIn() { surface.zoomBy(1.2) }
   @objc private func saveCurrentNote() { onSaveNote?() }
-  @objc private func returnToRegularNote() { onReturnToNote?() }
+  @objc private func returnToRegularNote() { if allowsReturnToNote { onReturnToNote?() } }
   @objc private func resetZoom() { surface.zoomBy(1 / surface.viewport.zoom) }
   @objc private func zoomToContents() { surface.fitContents() }
 }

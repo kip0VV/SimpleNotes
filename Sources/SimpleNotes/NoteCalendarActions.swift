@@ -165,6 +165,7 @@ extension NotesApp {
   }
   func application(_ application: NSApplication, open urls: [URL]) {
     guard let link = urls.first(where: { $0.scheme?.lowercased() == "simplenotes" }) else { return }
+    if Self.isUtilityWidgetLink(link) { cancelPendingRegularWindowForUtilityWidget() }
     if !startupComplete { pendingCalendarNoteURL = link; return }
     openCalendarNoteURL(link)
   }
@@ -180,17 +181,18 @@ extension NotesApp {
       openInternalNoteLink(link)
       return
     case "date-board":
-      if isHomeVisible { showWorkArea() }
+      cancelPendingRegularWindowForUtilityWidget()
       showDateBoardFromWidget()
       return
     case "refresh-widgets":
+      cancelPendingRegularWindowForUtilityWidget()
       refreshDesktopWidgets()
       return
     case "day-plan":
+      cancelPendingRegularWindowForUtilityWidget()
       let day = URLComponents(url: link, resolvingAgainstBaseURL: false)?
         .queryItems?.first(where: { $0.name == "day" })?.value
-      if isHomeVisible { showWorkArea() }
-      showDayPlan(day: day)
+      showDayPlanFromWidget(day: day)
       return
     case "favorites":
       if isHomeVisible { showWorkArea() }

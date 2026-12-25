@@ -3,7 +3,7 @@ import CoreText
 import ImageIO
 
 enum NativeHomeAction {
-  case capture(String), search(String), settings, notes, plan, taskBoard, openMap, sketchFilter
+  case capture(String), search(String), settings, notes, plan, taskBoard, openMap, sketchFilter, openBoardScope
   case continueNote(URL), resume, openSketch(URL), createSketch, insertLink(URL?)
 }
 
@@ -242,14 +242,14 @@ private final class HomeDirectionButton: NSButton {
     background.setFill(); card.fill()
     (hover || pressed ? ModernPalette.accent : ModernPalette.line).setStroke()
     card.lineWidth = 1; card.stroke()
-    let mark = NSRect(x: 18, y: 16, width: 32, height: 32)
+    let mark = NSRect(x: 16, y: 16, width: 32, height: 32)
     let markPath = NSBezierPath(roundedRect: mark, xRadius: 9, yRadius: 9)
     ModernPalette.opaqueTint(ModernPalette.selection, over: palette).setFill(); markPath.fill()
     icon(symbol, rect: mark, color: isEnabled ? ModernPalette.accent : ModernPalette.muted)
-    text(heading, rect: NSRect(x: 60, y: 22, width: max(1, bounds.width - 98), height: 25),
+    text(heading, rect: NSRect(x: 58, y: 22, width: max(1, bounds.width - 96), height: 25),
       font: .systemFont(ofSize: 19, weight: .semibold), color: ModernPalette.text)
     if isEnabled { icon("arrow.right", rect: NSRect(x: bounds.width - 38, y: 16, width: 25, height: 32), color: ModernPalette.muted) }
-    let left: CGFloat = 20, right: CGFloat = 20
+    let left: CGFloat = 16, right: CGFloat = 16
     if let thumbnail {
       let imageRect = NSRect(x: left, y: 54, width: max(1, bounds.width - left - right), height: max(1, bounds.height - 82))
       let scale = min(imageRect.width / max(1, thumbnail.size.width), imageRect.height / max(1, thumbnail.size.height))
@@ -273,6 +273,10 @@ private final class HomeDirectionButton: NSButton {
 }
 
 private final class HomeDocumentView: NSView { override var isFlipped: Bool { true } }
+private final class HomeCaptureSurface: NSView {
+  var onClick: (() -> Void)?
+  override func mouseDown(with event: NSEvent) { onClick?() }
+}
 
 private final class HomeSketchTable: NSTableView {
   var onReturn: (() -> Void)?
@@ -546,12 +550,14 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
   private let appTitle = NSTextField(labelWithString: "Главная")
   private let settings = ModernButton()
   private let capture = NSTextField()
+  private let captureSurface = HomeCaptureSurface()
   private let captureButton = ModernButton()
   private let resume = ModernButton(title: "", target: nil, action: nil)
   private let notesCard = HomeDirectionButton(heading: "Заметки", symbol: "note.text", identifier: "nativeHomeNotes")
-  private let taskBoardCard = HomeDirectionButton(heading: "Полотно задач", symbol: "rectangle.3.group", identifier: "nativeHomeTaskBoard")
-  private let planCard = HomeDirectionButton(heading: "План дня", symbol: "calendar", identifier: "nativeHomePlan")
-  private let connectionsCard = HomeDirectionButton(heading: "Связи", symbol: "point.3.connected.trianglepath.dotted", identifier: "nativeHomeConnections")
+  private let boardsCard = HomeDirectionButton(heading: "Доска", symbol: "pencil.and.outline", identifier: "nativeHomeBoards")
+  private let taskBoardCard = HomeDirectionButton(heading: "Полотно дат", symbol: "rectangle.3.group", identifier: "nativeHomeTaskBoard")
+  private let planCard = HomeDirectionButton(heading: "План на день", symbol: "calendar", identifier: "nativeHomePlan")
+  private let connectionsCard = HomeDirectionButton(heading: "Граф связей", symbol: "point.3.connected.trianglepath.dotted", identifier: "nativeHomeConnections")
   private let back = ModernButton(title: "Главная", target: nil, action: nil)
   private let sketchTitle = NSTextField(labelWithString: "Наброски")
   private let sketchCreate = ModernButton(title: "Новый набросок", target: nil, action: nil)
@@ -599,7 +605,8 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
   var connectionRenderedEdgeCount: Int { connectionMap.renderedEdgeCount }
   var connectionRenderedWarningEdgeCount: Int { connectionMap.renderedWarningEdgeCount }
   var connectionMaximumRenderedEdgeRise: CGFloat { connectionMap.maximumRenderedEdgeRise }
-  var connectionPreviewLines: [String] { connectionsCard.lines }
+  private var connectionSummaryLines: [String] = []
+  var connectionPreviewLines: [String] { connectionSummaryLines }
   var sketchURLs: [URL] { sketchResult.entries.map(\.url) }
   var notePreviewLines: [String] { notesCard.lines }
   var planPreviewLines: [String] { planCard.lines }
@@ -625,10 +632,24 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     settings.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
     settings.imagePosition = .imageOnly; settings.setAccessibilityLabel("Настройки")
     settings.target = self; settings.action = #selector(openSettings)
+    captureSurface.identifier = NSUserInterfaceItemIdentifier("nativeHomeCaptureSurface")
+    captureSurface.wantsLayer = true
+    captureSurface.setAccessibilityElement(false)
+    captureSurface.onClick = { [weak self] in self?.focusCapture() }
+    captureSurface.layer?.cornerRadius = 8
+    captureSurface.layer?.borderWidth = 1
+    capture.isBordered = false; capture.isBezeled = false; capture.drawsBackground = false
     capture.identifier = NSUserInterfaceItemIdentifier("nativeHomeCapture")
     capture.placeholderString = "Записать мысль…"
     capture.setAccessibilityLabel("Записать мысль")
-    capture.focusRingType = .default; capture.font = .systemFont(ofSize: 16)
+    // This field sits inside an explicit rounded capture surface. Keep its
+    // real AppKit text editor and draw the focus cue on the whole surface,
+    // rather than adding a second thick system-colored ring to the inner text.
+    capture.focusRingType = .none; capture.font = .systemFont(ofSize: 16)
+    NotificationCenter.default.addObserver(self, selector: #selector(captureEditingChanged(_:)),
+      name: NSControl.textDidBeginEditingNotification, object: capture)
+    NotificationCenter.default.addObserver(self, selector: #selector(captureEditingChanged(_:)),
+      name: NSControl.textDidEndEditingNotification, object: capture)
     capture.target = self; capture.action = #selector(submitCapture)
     captureButton.identifier = NSUserInterfaceItemIdentifier("nativeHomeCaptureButton")
     captureButton.role = .primary
@@ -640,11 +661,13 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     resume.target = self; resume.action = #selector(continueNote)
     resume.alignment = .left; resume.isHidden = true
     notesCard.target = self; notesCard.action = #selector(openNotes)
+    boardsCard.target = self; boardsCard.action = #selector(openBoards)
+    boardsCard.lines = ["Открыть доски"]
     taskBoardCard.target = self; taskBoardCard.action = #selector(openTaskBoard)
-    taskBoardCard.lines = ["Карточки задач с датами"]
+    taskBoardCard.lines = ["Открыть полотно дат"]
     planCard.target = self; planCard.action = #selector(openPlan)
-    connectionsCard.isEnabled = false
-    connectionsCard.lines = ["Загрузка связей…"]
+    connectionsCard.target = self; connectionsCard.action = #selector(openMap)
+    connectionsCard.lines = ["Открыть карты и связи материалов"]
     back.identifier = NSUserInterfaceItemIdentifier("nativeHomeBack")
     back.title = "К заметкам"
     back.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)
@@ -683,16 +706,49 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     refreshAppearance()
   }
   required init?(coder: NSCoder) { nil }
-  private var landingViews: [NSView] { [appTitle, search, settings, capture, captureButton, resume, notesCard, taskBoardCard, planCard] }
+  private var landingViews: [NSView] { [appTitle, search, settings, captureSurface, capture, captureButton, resume, notesCard, boardsCard, planCard, taskBoardCard, connectionsCard] }
   private var sketchViews: [NSView] { [back, sketchTitle, sketchCreate, sketchState, sketchScroll] }
   private var connectionViews: [NSView] { [back, connectionTitle, connectionPicker, connectionInsert, connectionState, connectionMap] }
 
-  func focusCapture() { window?.makeFirstResponder(capture) }
+  deinit { NotificationCenter.default.removeObserver(self) }
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+    super.viewWillMove(toWindow: newWindow)
+  }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let window {
+      NotificationCenter.default.addObserver(self, selector: #selector(captureWindowChanged(_:)),
+        name: NSWindow.didBecomeKeyNotification, object: window)
+      NotificationCenter.default.addObserver(self, selector: #selector(captureWindowChanged(_:)),
+        name: NSWindow.didResignKeyNotification, object: window)
+    }
+    updateCaptureFocus()
+  }
+  @objc private func captureEditingChanged(_ notification: Notification) {
+    updateCaptureFocus()
+    // End editing may notify before AppKit switches the shared field editor.
+    DispatchQueue.main.async { [weak self] in self?.updateCaptureFocus() }
+  }
+  @objc private func captureWindowChanged(_ notification: Notification) { updateCaptureFocus() }
+  private func updateCaptureFocus() {
+    let responder = window?.firstResponder
+    let fieldEditor = capture.currentEditor()
+    let focused = window?.isKeyWindow == true && !capture.isHidden &&
+      (responder === capture || (fieldEditor != nil && responder === fieldEditor))
+    captureSurface.layer?.borderWidth = focused ? (NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 2 : 1.5) : 1
+    let focusColor = ModernPalette.dark ? ModernPalette.accent
+      : ModernPalette.accent.blended(withFraction: 0.22, of: ModernPalette.text) ?? ModernPalette.accent
+    captureSurface.layer?.borderColor = (focused ? focusColor : ModernPalette.line).cgColor
+  }
+  func focusCapture() { window?.makeFirstResponder(capture); updateCaptureFocus() }
 
   func showLanding() {
     isShowingSketches = false; isShowingConnections = false
     for view in landingViews { view.isHidden = false }
     resume.isHidden = !resumeCurrent && resumeURL == nil
+    updateCaptureFocus()
     sketchViews.forEach { $0.isHidden = true }
     connectionViews.forEach { $0.isHidden = true }
     needsLayout = true
@@ -705,6 +761,9 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
   func refreshAppearance() {
     layer?.backgroundColor = ModernPalette.workspaceBackground.cgColor
     appTitle.textColor = ModernPalette.text; sketchTitle.textColor = ModernPalette.text
+    capture.textColor = ModernPalette.text
+    captureSurface.layer?.backgroundColor = ModernPalette.canvas.cgColor
+    updateCaptureFocus()
     sketchState.textColor = ModernPalette.muted
     connectionTitle.textColor = ModernPalette.text; connectionState.textColor = ModernPalette.muted
     for view in landingViews + sketchViews + connectionViews { view.needsDisplay = true }
@@ -737,23 +796,38 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
       sketchTable.tableColumns.first?.width = max(1, contentWidth - 16)
     } else {
       let gap = ModernPalette.panelGap
-      let stacked = contentWidth < 570
-      let rows: CGFloat = stacked ? 3 : 2
-      let cardWidth = stacked ? contentWidth : max(1, (contentWidth - gap) / 2)
-      let cardHeight = min(215, max(145, (viewport - 164 - gap * (rows - 1)) / rows))
-      let contentHeight = 150 + rows * cardHeight + gap * (rows - 1) + 20
-      let topBreath = min(22, max(0, (viewport - contentHeight) / 5))
+      let stacked = contentWidth < 620
+      let compactHeader = contentWidth < 440
+      let firstCaptureY: CGFloat = compactHeader ? 78 : 56
+      let resumeY = firstCaptureY + 47
+      let firstCardY = resumeY + (resume.isHidden ? 8 : 37)
+      let graphHeight: CGFloat = 110
+      let cardWidth = stacked ? contentWidth : floor((contentWidth - gap) / 2)
+      let columnRows: CGFloat = stacked ? 4 : 2
+      let cardHeight = min(178, max(142, floor((viewport - firstCardY - graphHeight - gap * columnRows - 20) / columnRows)))
+      let graphY = firstCardY + columnRows * (cardHeight + gap)
+      let contentHeight = graphY + graphHeight + 20
       document.frame = NSRect(x: 0, y: 0, width: width, height: max(viewport, contentHeight))
-      appTitle.frame = NSRect(x: x, y: 16, width: max(100, contentWidth - 280), height: 26)
+      // Every outside border uses the same content edges; the title, capture
+      // text, continuation and card icons use the matching 16pt inner guide.
+      let inset: CGFloat = 16
+      appTitle.frame = NSRect(x: x + inset - 2, y: 17, width: max(1, contentWidth - (compactHeader ? 64 : 280)), height: 26)
       settings.frame = NSRect(x: x + contentWidth - 32, y: 10, width: 32, height: 32)
-      search.frame = NSRect(x: x + contentWidth - 272, y: 12, width: 228, height: 28)
-      capture.frame = NSRect(x: x, y: 56 + topBreath, width: max(1, contentWidth - 52), height: 40)
-      captureButton.frame = NSRect(x: x + contentWidth - 44, y: 56 + topBreath, width: 44, height: 40)
-      resume.frame = NSRect(x: x, y: 103 + topBreath, width: contentWidth, height: 30)
-      notesCard.frame = NSRect(x: x, y: 140 + topBreath, width: contentWidth, height: cardHeight)
-      taskBoardCard.frame = NSRect(x: x, y: 140 + topBreath + cardHeight + gap, width: cardWidth, height: cardHeight)
-      planCard.frame = NSRect(x: stacked ? x : x + cardWidth + gap,
-        y: 140 + topBreath + cardHeight + gap + (stacked ? cardHeight + gap : 0), width: cardWidth, height: cardHeight)
+      search.frame = compactHeader
+        ? NSRect(x: x, y: 46, width: contentWidth, height: 26)
+        : NSRect(x: x + contentWidth - 272, y: 12, width: 228, height: 28)
+      captureSurface.frame = NSRect(x: x, y: firstCaptureY, width: max(1, contentWidth - 52), height: 40)
+      capture.frame = NSRect(x: x + inset - 2, y: firstCaptureY + 9, width: max(1, contentWidth - 52 - 2 * inset + 2), height: 24)
+      captureButton.frame = NSRect(x: x + contentWidth - 44, y: firstCaptureY, width: 44, height: 40)
+      resume.frame = NSRect(x: x + inset - 12, y: resumeY, width: max(1, contentWidth - inset + 12), height: 30)
+      for (index, card) in [notesCard, boardsCard, planCard, taskBoardCard].enumerated() {
+        let row = stacked ? index : index / 2
+        let column = stacked ? 0 : index % 2
+        card.frame = NSRect(x: x + CGFloat(column) * (cardWidth + gap),
+          y: firstCardY + CGFloat(row) * (cardHeight + gap),
+          width: column == 0 ? cardWidth : contentWidth - cardWidth - gap, height: cardHeight)
+      }
+      connectionsCard.frame = NSRect(x: x, y: graphY, width: contentWidth, height: graphHeight)
     }
     scroll.reflectScrolledClipView(scroll.contentView)
   }
@@ -763,7 +837,7 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
   func refresh(root: URL, notes: [NoteNode], recent: [String], currentURL: URL?,
                plan: [NativeHomePlanPreview], indexLoading: Bool = false,
                indexError: String? = nil, forceSketchRefresh: Bool = false, hasDraft: Bool = false,
-               planError: String? = nil, planLoading: Bool = false) {
+               planError: String? = nil, planLoading: Bool = false, dateBoard: [DateBoardCard]? = nil) {
     let changedRoot = activeRoot != root
     if changedRoot {
       connectionGraph = nil; connectionCurrentURL = nil; connectionSourceURL = nil
@@ -779,6 +853,7 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
       updateSketchCard(); sketchTable.reloadData()
     }
     var files: [HomeNotePreview] = []
+    var boardFiles: [HomeNotePreview] = []
     var sketchEntries: [HomeSketchEntry] = []
     func append(_ nodes: [NoteNode]) {
       for node in nodes {
@@ -788,18 +863,24 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
           let snippet = body.components(separatedBy: .newlines).first {
             !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
           } ?? ""
-          files.append(HomeNotePreview(url: node.url, snippet: snippet, modified: node.modifiedAt ?? .distantPast))
+          let entry = HomeNotePreview(url: node.url, snippet: snippet, modified: node.modifiedAt ?? .distantPast)
+          if node.documentKind == .board { boardFiles.append(entry) } else { files.append(entry) }
           if let id = node.sketchID { sketchEntries.append(HomeSketchEntry(url: node.url, id: id)) }
         }
       }
     }
     append(notes)
-    let byURL = Dictionary(files.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+    let byURL = Dictionary((files + boardFiles).map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
     let recentSet = recent.compactMap { byURL[root.appendingPathComponent($0)] }
-    var displayed: [HomeNotePreview] = recentSet
     let recentURLs = Set(recentSet.map(\.url))
-    displayed.append(contentsOf: files.filter { !recentURLs.contains($0.url) }.sorted { $0.modified > $1.modified })
-    resumeURL = currentURL.flatMap { byURL[$0]?.url } ?? displayed.first?.url
+    func ordered(_ entries: [HomeNotePreview]) -> [HomeNotePreview] {
+      let urls = Set(entries.map(\.url))
+      return recentSet.filter { urls.contains($0.url) }
+        + entries.filter { !recentURLs.contains($0.url) }.sorted { $0.modified > $1.modified }
+    }
+    let displayed = ordered(files)
+    let displayedBoards = ordered(boardFiles)
+    resumeURL = currentURL.flatMap { byURL[$0]?.url } ?? ordered(files + boardFiles).first?.url
     resumeCurrent = currentURL != nil || hasDraft
     if let currentURL { resume.title = "Продолжить «\(currentURL.deletingPathExtension().lastPathComponent)»  ›" }
     else if hasDraft { resume.title = "Продолжить черновик  ›" }
@@ -819,13 +900,21 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
       planCard.lines = planLoading ? [plan.isEmpty ? "Загрузка плана…" : "Обновление плана…"] + rows :
         rows.isEmpty ? ["Нет ближайших дел", "Открыть план дня"] : rows
     }
-    // The Notes scope now uses the same indexed sketch IDs. Do not start a
-    // separate scan/thumbnail render for a landing direction that no longer exists.
+    if let dateBoard {
+      let rows = DateBoardCountdown.upcoming(dateBoard).prefix(3).map { "\($0.label) · \($0.card.text)" }
+      taskBoardCard.lines = rows.isEmpty ? [dateBoard.isEmpty ? "Нет карточек" : "\(dateBoard.count) карточек", "Открыть полотно дат"] : rows
+    } else { taskBoardCard.lines = ["Открыть полотно дат"] }
+    // Use only the already-indexed canvas IDs; never fabricate a preview or
+    // render another live canvas on the landing screen.
+    boardsCard.lines = displayedBoards.isEmpty
+      ? [indexError != nil ? "Не удалось прочитать библиотеку" : indexLoading ? "Загрузка досок…" : "Нет отдельных досок", "Открыть доски"]
+      : displayedBoards.prefix(3).map { $0.name }
     sketchResult.entries = sketchEntries
     sketchResult.thumbnail = nil; sketchResult.thumbnailName = nil; sketchResult.thumbnailObjectCount = nil
     sketchResult.errors = 0
     scanInProgress = false
     updateSketchCard(); sketchTable.reloadData()
+    needsLayout = true
   }
   private func updateSketchCard() {
     sketchState.stringValue = sketchResult.entries.isEmpty ? "Здесь появятся наброски заметок." : "\(sketchResult.entries.count) набросков"
@@ -847,6 +936,8 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
   }
   @objc private func openSettings() { _ = onAction(.settings) }
   @objc private func openNotes() { _ = onAction(.notes) }
+  @objc private func openBoards() { _ = onAction(.openBoardScope) }
+  @objc private func openMap() { _ = onAction(.openMap) }
   @objc private func openPlan() { _ = onAction(.plan) }
   @objc private func openTaskBoard() { _ = onAction(.taskBoard) }
   @objc private func continueNote() {
@@ -858,13 +949,14 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
   func enableConnectionMap() { connectionMap.showsEdges = true }
   func refreshConnections(graph: NoteLinkGraph?, currentURL: URL?, loading: Bool = false, error: String? = nil) {
     connectionGraph = graph
-    connectionsCard.isEnabled = graph != nil && error == nil && !loading
+    // The persisted maps have their own route; the derived Markdown graph
+    // is not a preview of these maps and must never disable their entry.
     if let error {
-      connectionsCard.lines = ["Не удалось прочитать связи"]
-      connectionsCard.toolTip = error
+      connectionSummaryLines = ["Не удалось прочитать связи"]
+      connectionState.toolTip = error
     } else {
-      connectionsCard.toolTip = nil
-      if loading { connectionsCard.lines = ["Загрузка связей…"] }
+      connectionState.toolTip = nil
+      if loading { connectionSummaryLines = ["Загрузка связей…"] }
       else if let graph {
         let preferred = graph.links.filter { $0.source == currentURL || $0.target == currentURL }
         let preview = preferred.isEmpty ? graph.links : preferred
@@ -876,8 +968,8 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
             lines.append("Недоступные ссылки: \(unavailable.count)")
           }
         }
-        connectionsCard.lines = lines.isEmpty ? ["Связей пока нет", "Вставить ссылку на заметку"] : lines
-      } else { connectionsCard.lines = ["Связи недоступны"] }
+        connectionSummaryLines = lines.isEmpty ? ["Связей пока нет", "Вставить ссылку на заметку"] : lines
+      } else { connectionSummaryLines = ["Связи недоступны"] }
     }
     let nodes = graph?.nodes ?? []
     let current = currentURL?.standardizedFileURL

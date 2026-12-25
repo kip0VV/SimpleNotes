@@ -2,14 +2,15 @@ import Cocoa
 
 /// Navigation only changes the index presentation, never the active editor/draft.
 enum NativeLibraryScope: Equatable {
-  case all, recent, favorites, sketches, folder(String)
+  case all, recent, favorites, boards, sketches, folder(String)
 
   var title: String {
     switch self {
     case .all: return "Все заметки"
     case .recent: return "Недавние"
     case .favorites: return "Избранное"
-    case .sketches: return "Наброски"
+    case .boards: return "Доски"
+    case .sketches: return "Заметки с набросками"
     case .folder(let path): return path.isEmpty ? "Без папки" : (path as NSString).lastPathComponent
     }
   }
@@ -19,6 +20,7 @@ enum NativeLibraryScope: Equatable {
     case .all: return "all"
     case .recent: return "recent"
     case .favorites: return "favorites"
+    case .boards: return "boards"
     case .sketches: return "sketches"
     case .folder(let path): return "folder:" + path
     }
@@ -28,6 +30,7 @@ enum NativeLibraryScope: Equatable {
     switch persisted {
     case "recent": self = .recent
     case "favorites": self = .favorites
+    case "boards": self = .boards
     case "sketches": self = .sketches
     case let value? where value.hasPrefix("folder:"):
       let path = String(value.dropFirst(7))
@@ -79,6 +82,7 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
   var onShowFolders: (() -> Void)?
   private weak var unifiedLibrary: NSView?
   private let scopePicker = ModernButton()
+  private weak var createButton: ModernButton?
   private let feedback = NSTextField(labelWithString: "")
   private var feedbackHeight: NSLayoutConstraint?
   // Set by the current-generation index completion, rather than operationCount
@@ -221,6 +225,7 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
       return button
     }
     let plus = icon("plus", "Новая заметка", "libraryNewNote", target: app, action: #selector(NotesApp.newNote))
+    createButton = plus
     let commands = icon("arrow.up.arrow.down", "Сортировка и действия библиотеки", "libraryListActions", target: self, action: #selector(showListActions(_:)))
     scopePicker.role = .plain
     scopePicker.alignment = .left
@@ -295,6 +300,8 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
 
   func refreshLibraryChrome() {
     guard unifiedLibrary != nil else { return }
+    let createLabel = scope == .boards ? "Новая доска" : "Новая заметка"
+    createButton?.setAccessibilityLabel(createLabel); createButton?.toolTip = createLabel
     let fullTitle = { if case .folder(let path) = scope, !path.isEmpty { return path }; return scope.title }()
     let title = scope.title
     let font = scopePicker.font ?? NSFont.systemFont(ofSize: 13, weight: .medium)
@@ -332,7 +339,7 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     else if app.searchStatus.stringValue.hasPrefix("Обновлено") { notices.append(app.searchStatus.stringValue) }
     if !app.groupingStatus.stringValue.isEmpty { notices.append(app.groupingStatus.stringValue) }
     if app.tree.isEmpty && !scanning && !pendingSearch && app.manualRefreshStarted == nil && !hasError {
-      notices.append(app.searchQuery.isEmpty ? (scope == .favorites ? "Нет избранных заметок" : scope == .recent ? "Нет недавних заметок" : scope == .sketches ? "Нет заметок с набросками" : "Пока нет заметок") : "Ничего не найдено")
+      notices.append(app.searchQuery.isEmpty ? (scope == .favorites ? "Нет избранных заметок" : scope == .recent ? "Нет недавних заметок" : scope == .boards ? "Пока нет досок" : scope == .sketches ? "Нет заметок с набросками" : "Пока нет заметок") : "Ничего не найдено")
     }
     let message = notices.joined(separator: " · ")
     if feedback.stringValue != message {
@@ -386,7 +393,25 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     return menu
   }
   @objc private func createRootNote() { selectScope(.folder("")); app.newNote() }
-  @objc private func chooseScope(_ item: NSMenuItem) { selectScope(NativeLibraryScope(persisted: item.representedObject as? String)) }
+  @objc private func chooseScope(_ item: NSMenuItem) {
+    selectUserScope(NativeLibraryScope(persisted: item.representedObject as? String))
+  }
+  // User-facing document-kind changes need the root's save/draft guard and
+  // editor route. Programmatic selectScope remains a pure list-selection API.
+  private func selectUserScope(_ value: NativeLibraryScope) {
+    switch value {
+    case .boards: app.showBoardsFromLibrary()
+    case .all: app.showNotesFromLibrary()
+    case .folder, .sketches:
+      if app.isBoardWorkspaceActive {
+        _ = app.showNotesFromLibrary(scope: value)
+      } else {
+        selectScope(value)
+      }
+    case .recent, .favorites: selectScope(value)
+    }
+    syncSelection()
+  }
   @objc private func toggleFolderTree() {
     if let workspace = app.floatingWorkspace {
       workspace.setVisible("folders", !workspace.isVisible("folders"))
@@ -397,7 +422,7 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
   }
   @objc private func showScopeMenu(_ sender: NSButton) {
     let menu = NSMenu(title: "Область библиотеки")
-    for value in [NativeLibraryScope.all, .recent, .favorites, .sketches] { menu.addItem(scopeItem(value)) }
+    for value in [NativeLibraryScope.all, .recent, .favorites, .boards, .sketches] { menu.addItem(scopeItem(value)) }
     menu.addItem(.separator())
     let folders = NSMenuItem(title: "Выбрать папку…", action: nil, keyEquivalent: "")
     folders.submenu = folderMenu(); menu.addItem(folders)
@@ -559,10 +584,11 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     let flat = flatten(nodes)
     let selected: [NoteNode]
     switch scope {
-    case .all: selected = flat
+    case .all: selected = flat.filter { $0.documentKind == .note }
     case .folder(let path):
-      selected = flat.filter { app.relativePath($0.url.deletingLastPathComponent()) == path }
-    case .sketches: selected = flat.filter { $0.sketchID != nil }
+      selected = flat.filter { $0.documentKind == .note && app.relativePath($0.url.deletingLastPathComponent()) == path }
+    case .boards: selected = flat.filter { $0.documentKind == .board }
+    case .sketches: selected = flat.filter { $0.documentKind == .note && $0.sketchID != nil }
     case .favorites:
       let paths = Set(app.favoritePaths)
       selected = flat.filter { paths.contains(app.relativePath($0.url)) }
@@ -621,7 +647,7 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     guard !refreshing, navigationOutline.selectedRow >= 0,
       let item = navigationOutline.item(atRow: navigationOutline.selectedRow) as? Item else { return }
     switch item.kind {
-    case .scope(let scope): selectScope(scope)
+    case .scope(let scope): selectUserScope(scope)
     case .section(let section): selectSection(section)
     case .heading: break
     }
@@ -642,6 +668,7 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
       case .all: symbol = "doc.on.doc"
       case .recent: symbol = "clock"
       case .favorites: symbol = "star"
+      case .boards: symbol = "rectangle.on.rectangle"
       case .sketches: symbol = "pencil.and.outline"
       case .folder: symbol = "folder"
       }
@@ -841,7 +868,7 @@ extension NotesApp {
     let cell = NSTableCellView()
     let title = node.url.deletingPathExtension().lastPathComponent
     let path = relativePath(node.url.deletingLastPathComponent())
-    let preview = node.snippet.isEmpty ? NativeLibraryRowText.preview(body: node.searchBody, title: title) : node.snippet
+    let preview = node.documentKind == .board ? "Доска" : (node.snippet.isEmpty ? NativeLibraryRowText.preview(body: node.searchBody, title: title) : node.snippet)
     let parent = path.isEmpty ? "Без папки" : path
     // Dates aid scanning in a chronological list; otherwise give the preview
     // the whole row. Recent history stores paths, not last-open timestamps,
@@ -878,7 +905,7 @@ extension NotesApp {
     metadata.textColor = NativeLibraryRowText.muted
     let icon = NSImageView()
     let excluded = groupingExclusions.contains(relativePath(node.url))
-    icon.image = NSImage(systemSymbolName: isPinned ? "pin" : excluded ? "hand.raised" : "doc.text", accessibilityDescription: nil)
+    icon.image = NSImage(systemSymbolName: isPinned ? "pin" : excluded ? "hand.raised" : node.documentKind == .board ? "rectangle.on.rectangle" : "doc.text", accessibilityDescription: nil)
     icon.contentTintColor = noteColor ?? NativeLibraryRowText.muted
     let star = isFavorite(node.url) ? favoriteButton(for: node.url) : nil
     cell.toolTip = [title, parent, dateMetadata].compactMap { $0 }.joined(separator: " — ")

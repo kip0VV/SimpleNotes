@@ -715,9 +715,12 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   // the board store. It does not change the workspace tab group or saved layout.
   func presentWidgetBoard(_ controller: DateBoardController) -> Bool {
     guard let board = controller.window else { return false }
-    if windowTabs.showMemberFromWidget(board) { return true }
+    windowTabs.separateForUtilityWidget(board)
     guard let panel = embedded["board"] else { return false }
-    guard app.window.attachedSheet == nil || boardOutForWidget else { return true }
+    if app.window.attachedSheet != nil && !boardOutForWidget {
+      deferUtilityWidgetUntilSheetEnds { [weak self] in self?.app.showDateBoardFromWidget() }
+      return true
+    }
     if !boardOutForWidget {
       let body = panel.body
       let pins = panel.constraints.filter { $0.firstItem === body || $0.secondItem === body }
@@ -742,7 +745,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
         self.layout()
       }
     }
-    if standardLayout { layout() }
+    installStandalonePlanningReturn(.board, window: board)
+    refreshExternalPlanningPage()
     if board.isMiniaturized { board.deminiaturize(nil) }
     controller.showWindow(nil)
     board.makeKeyAndOrderFront(nil)
@@ -750,7 +754,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     return true
   }
   func openIndependentPanel(_ id: String) {
-    guard (!locked || restoringDockSnapshot || (standardLayout && !dock.tabs.contains(id))), !(id == "board" && boardOutForWidget), let view = embedded[id], let window = hostedController(id)?.window,
+    guard (!locked || fullPlanningSection?.rawValue == id || restoringDockSnapshot || (standardLayout && !dock.tabs.contains(id))), !(id == "board" && boardOutForWidget), let view = embedded[id], let window = hostedController(id)?.window,
       app.window.attachedSheet == nil else { return }
     if id == "board" { app.dateBoardController?.setHostedInWorkspace(false) }
     if id == "reminders" { app.remindersController?.setHostedInWorkspace(false) }
@@ -784,8 +788,9 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   }
   @objc private func returnToWorkspace(_ sender: NSButton) {
     guard let window = sender.window, window.attachedSheet == nil,
-      let id = ["board", "reminders"].first(where: { hostedController($0)?.window === window }),
-      embed(id) != nil else { return }
+      let id = ["board", "reminders"].first(where: { hostedController($0)?.window === window }) else { return }
+    if id == "board" { _ = showFullPlanning(.board); return }
+    guard embed(id) != nil else { return }
     forgetDetachedPanel(id)
     if standardLayout { addDockTab(id) }
     else { _ = presentEmbedded(id) }
@@ -1005,9 +1010,20 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     panel(old.active).isHidden = false
     rebuildRail()
   }
+  private func noteOnlyGroup(_ original: PanelGroup) -> PanelGroup? {
+    var saved = original
+    saved.members.removeAll { $0 == "board" || $0 == "today" }
+    if saved.members.count < 2 {
+      for id in saved.members { frames[id] = saved.originals[id] ?? frames[id] }
+      return nil
+    }
+    if !saved.members.contains(saved.active) { saved.active = saved.members[0] }
+    return saved
+  }
   private func restoreGroup() {
     guard let data = app.defaults.data(forKey: "workspacePanelGroup"),
-          let saved = try? JSONDecoder().decode(PanelGroup.self, from: data),
+          let original = try? JSONDecoder().decode(PanelGroup.self, from: data),
+          let saved = noteOnlyGroup(original),
           saved.members.count >= 2, Set(saved.members).count == saved.members.count,
           saved.members.contains(saved.active),
           saved.members.allSatisfy({ frames[$0] != nil && saved.originals[$0] != nil }),
@@ -1032,6 +1048,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   let canvasDragHandle = WorkspacePanelHeader()
   var canvasBoard: FreeCanvasView?
   var canvasBoardID: UUID?
+  var boardUnavailableView: NSView?
   var suspendedCanvas: SuspendedNoteCanvas?
   // Stable layout uses independent state; never overwrite saved floating layouts.
   var standardLayout: Bool { app.defaults.object(forKey: "standardWorkspaceLayout") as? Bool ?? true }
@@ -1051,6 +1068,17 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   private static let dockRadius = ModernPalette.panelRadius
   private static let dockHeaderHeight: CGFloat = 38
   private(set) var isHomeVisible = false
+  private(set) var fullPlanningSection: NativePlanningWorkspace.Section?
+  private let fullPlanningShell = NSView()
+  private let fullPlanningBody = NSView()
+  private let fullPlanningTitle = NSTextField(labelWithString: "")
+  private let fullPlanningMenu = ModernButton.menuTrigger("Действия планирования", target: nil, action: nil)
+  private var fullPlanningChromeInstalled = false
+  private var prePlanningVisibleViews: [NSView] = []
+  private(set) weak var planningReturnResponder: NSResponder?
+  var fullPlanningFrame: NSRect { fullPlanningShell.frame }
+  var fullPlanningIsVisible: Bool { fullPlanningSection != nil && !fullPlanningShell.isHidden && !isHomeVisible }
+  var isFullPlanningVisible: Bool { fullPlanningIsVisible }
   private var preHomeVisibleViews: [NSView] = []
   var auxiliaryHeaderFrame: NSRect { auxiliaryDrag.convert(auxiliaryDrag.bounds, to: host) }
   var auxiliarySurfaceFrame: NSRect { auxiliaryShell.frame }
@@ -1060,6 +1088,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   /// live editor/preview, mutate saved layout, or hide auxiliary windows.
   func setHomeVisible(_ visible: Bool) {
     guard visible != isHomeVisible else { return }
+    if visible { leaveFullPlanning() }
     isHomeVisible = visible
     cancelPanelTransition(); clearDockPreview(); cancelJoin()
     if visible {
@@ -1112,8 +1141,9 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   private var standardInspector = false
   private var standardInspectorOverlayRequested = false
   private var standardPlanningContent = false
-  var isStandardPlanningVisible: Bool { false } // The editor is never replaced by planning in a docked workspace.
+  var isStandardPlanningVisible: Bool { fullPlanningIsVisible }
   var isPlanningInputFocused: Bool {
+    if fullPlanningIsVisible { return true }
     guard standardLayout, standardPlanningContent, let responder = app.window.firstResponder else { return false }
     let candidate = (responder as? NSTextView).flatMap { $0.isFieldEditor ? $0.delegate as? NSView : nil } ?? responder as? NSView
     guard let candidate else { return false }
@@ -1146,7 +1176,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   private var maximized: [String: WorkspacePanelFrame] = [:]
   private var timer: Timer?
   private var activationMonitor: Any?
-  deinit { if let observer = transitionAccessibilityObserver { NSWorkspace.shared.notificationCenter.removeObserver(observer) }; if let monitor = activationMonitor { NSEvent.removeMonitor(monitor) }; timer?.invalidate(); for observer in detachedCloseObservers.values { NotificationCenter.default.removeObserver(observer) }; for observer in detachedFrameObservers.values.flatMap({ $0 }) { NotificationCenter.default.removeObserver(observer) } }
+  deinit { if let observer = pendingUtilitySheetObserver { NotificationCenter.default.removeObserver(observer) }; if let observer = transitionAccessibilityObserver { NSWorkspace.shared.notificationCenter.removeObserver(observer) }; if let monitor = activationMonitor { NSEvent.removeMonitor(monitor) }; timer?.invalidate(); for observer in detachedCloseObservers.values { NotificationCenter.default.removeObserver(observer) }; for observer in detachedFrameObservers.values.flatMap({ $0 }) { NotificationCenter.default.removeObserver(observer) } }
   func activatePanel(containing view: NSView) {
     guard !standardLayout else { return }
     var current: NSView? = view
@@ -1184,6 +1214,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   private var framesBeforeQuick: [String: WorkspacePanelFrame]?
   private var keepInspectorHeightAfterQuick = false
   func beginQuickWorkspace() {
+    leaveFullPlanning()
     if !standardLayout { framesBeforeQuick = frames }
   }
   func endQuickWorkspace() {
@@ -1355,6 +1386,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   func updateContextFormatting() { contextFormat?.update() }
   func refreshNoteBoardAvailability() { nativeEditorChrome?.refresh(forceRead: true) }
   func recordActiveNote() {
+    leaveFullPlanning()
     beginPanelTransition(); defer { endPanelTransition() }
     if !app.quickMode { keepInspectorHeightAfterQuick = false }
     if standardLayout, standardInstalled {
@@ -1433,8 +1465,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     add("На полотно дат…", #selector(NotesApp.addCurrentNoteToDateBoard))
     let inspector = NSMenuItem(title: "Оглавление", action: #selector(toggleInspector), keyEquivalent: "")
     inspector.target = self; more.menu?.addItem(inspector)
-    let boardAction = NSMenuItem(title: "Добавить набросок", action: #selector(showFreeCanvas), keyEquivalent: "")
-    boardAction.target = self; more.menu?.addItem(boardAction)
+    let boardAction = NSMenuItem(title: "Создать доску…", action: #selector(NotesApp.showNoteBoardFromMenu), keyEquivalent: "")
+    boardAction.target = app; more.menu?.addItem(boardAction)
 
     more.menu?.addItem(.separator())
     add("История изменений…", #selector(NotesApp.showNoteHistory))
@@ -1495,6 +1527,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     ("reminders", "Напоминания"),
     ("fullTools", "Полная панель редактора")] }
   func isVisible(_ id: String) -> Bool {
+    if id == "board" { return fullPlanningSection == .board || app.dateBoardController?.window?.isVisible == true || windowTabs.contains(app.dateBoardController?.window) }
+    if id == "today" { return fullPlanningSection == .today || app.dateBoardController?.existingDayPlanWindow?.isVisible == true }
     if standardLayout && standardInstalled && !app.quickMode {
       switch id {
       case "sidebar": return !sidebar.isHidden
@@ -1527,12 +1561,22 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       if item.action == #selector(restoreStandardWorkspace) { item.state = standardLayout ? .on : .off }
       if item.action == #selector(showDetachedWorkspace) { item.state = standardLayout ? .off : .on }
       if item.action == #selector(showFreeCanvas) { item.state = canvasBoard == nil ? .off : .on }
-      if item.action == #selector(showRegularNote) { item.state = canvasBoard == nil ? .on : .off }
+      if item.action == #selector(showRegularNote) {
+        item.state = canvasBoard == nil && app.currentDocumentKind != .board ? .on : .off
+        item.isEnabled = app.currentDocumentKind != .board
+      }
+      if [#selector(NotesApp.toggleReadableNoteWidth), #selector(NotesApp.toggleReadingFocus),
+          #selector(NotesApp.showPDFSettings)].contains(item.action) {
+        item.isEnabled = app.currentDocumentKind != .board
+      }
       if let id = item.representedObject as? String {
         if id == "editor" && item.action == #selector(togglePanel(_:)) {
           item.title = standardLayout ? "Фокус на заметке" : "Заметка"
           item.state = standardLayout ? .off : (isVisible(id) ? .on : .off)
         } else if item.action == #selector(NotesApp.performNoteAction(_:)) {
+          if ["preview", "editor", "readingFocus", "noteFind"].contains(id) {
+            item.isEnabled = app.currentDocumentKind != .board
+          }
           switch id {
           case "preview": item.state = app.mode.selectedSegment == 1 && canvasBoard == nil ? .on : .off
           case "editor": item.state = app.mode.selectedSegment == 0 && canvasBoard == nil ? .on : .off
@@ -1547,11 +1591,17 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     }
   }
   func refreshControls() {
-    let readingActive = canvasBoard == nil && app.mode.selectedSegment == 1
+    let boardOnly = (app.currentDocumentKind == .board || isEmptyBoardScopeVisible) && !app.quickMode
+    let readingActive = !boardOnly && canvasBoard == nil && app.mode.selectedSegment == 1
+    read.isHidden = boardOnly
+    for case let button as NSButton in main.controls.arrangedSubviews
+      where button.action == #selector(NotesApp.toggleNoteFind) {
+      button.isHidden = boardOnly
+    }
+    main.label.stringValue = isEmptyBoardScopeVisible ? "Доска" : (app.selectedTopicPath.isEmpty ? (boardOnly ? "Доска" : "Заметка") : app.selectedTopicPath)
     read.title = readingActive ? "Редактировать" : "Чтение"
     read.setAccessibilityLabel(read.title)
     read.image = NSImage(systemSymbolName: readingActive ? "square.and.pencil" : "book", accessibilityDescription: nil)
-    main.label.stringValue = app.selectedTopicPath.isEmpty ? "Заметка" : app.selectedTopicPath
     let reading = app.mode.selectedSegment == 1 && !app.quickMode
     app.titleField.isHidden = reading
     titleDivider.isHidden = !compact || reading || app.quickMode
@@ -1604,7 +1654,10 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     menuNeedsUpdate(menu)
     if menu === more.menu {
       for item in menu.items {
-        if item.action == #selector(showFreeCanvas) { item.title = nativeEditorChrome?.boardCommandTitle ?? "Добавить набросок" }
+        if item.action == #selector(NotesApp.showNoteBoardFromMenu) {
+          item.title = app.currentDocumentKind == .board ? "Открыть доску" : (nativeEditorChrome?.boardCommandTitle ?? "Создать доску…")
+          item.state = canvasBoard == nil ? .off : .on
+        }
         if item.action == #selector(NotesApp.toggleReadableNoteWidth) { item.state = app.readableNoteWidth ? .on : .off }
       }
     }
@@ -1626,6 +1679,15 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     setVisible(id, !isVisible(id))
   }
   func setVisible(_ id: String, _ visible: Bool) {
+    if id == "board" || id == "today", let section = NativePlanningWorkspace.Section(rawValue: id) {
+      if visible { _ = showFullPlanning(section) }
+      else if fullPlanningSection == section { app.showHome() }
+      else if id == "board" { app.dateBoardController?.close() }
+      else { app.dateBoardController?.sharedDayPlanController().close() }
+      return
+    }
+    if id == "reminders" && fullPlanningSection != nil { if visible { _ = openAuxiliaryIndependently(id) } else { app.remindersController?.close() }; return }
+    leaveFullPlanning()
     revealWorkAreaIfNeeded()
     if app.quickMode { app.expandQuickNote() }
     if app.readingFocus.isActive { app.leaveReadingFocus() }
@@ -1783,12 +1845,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     main.isHidden = !visible.contains("editor")
     app.defaults.set(main.isHidden, forKey: "workspaceEditorHidden")
     if visible.contains("info") { showTool("info", visible: true) } else { toolsPanel.isHidden = true }
-    for id in Self.embeddable {
-      if visible.contains(id) {
-        if embed(id) != nil { embeddedVisible.insert(id) }
-      } else { hideEmbedded(id) }
-    }
-    if let savedGroup = saved.group, savedGroup.members.count >= 2,
+    embeddedVisible.remove("board")
+    if let original = saved.group, let savedGroup = noteOnlyGroup(original), savedGroup.members.count >= 2,
       savedGroup.members.contains(savedGroup.active),
       savedGroup.members.allSatisfy({ id in panels.contains(where: { $0.0 == id }) }) { group = savedGroup }
     app.defaults.set(visible.contains("fullTools"), forKey: "workspaceFullTools")
@@ -1835,9 +1893,9 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       }
     }
     main.isHidden = app.defaults.bool(forKey: "workspaceEditorHidden")
-    for id in app.defaults.stringArray(forKey: "workspaceEmbeddedPanels") ?? [] where Self.embeddable.contains(id) {
-      if embed(id) != nil { embeddedVisible.insert(id) }
-    }
+    // Old planning panels are no longer restored beside the editor. Their
+    // independent window/controller and saved frame remain available.
+    embeddedVisible.remove("board")
     restoreGroup()
     layout(); applyCompactChrome()
   }
@@ -1855,17 +1913,25 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     app.defaults.set(embeddedVisible.sorted(), forKey: "workspaceEmbeddedPanels")
   }
   func updateEditorChrome() {
+    let boardOnly = (app.currentDocumentKind == .board || isEmptyBoardScopeVisible) && !app.quickMode
     let boardVisible = canvasBoard != nil && !app.quickMode
     main.header.isHidden = app.quickMode
-    main.body.isHidden = boardVisible
-    if boardVisible { main.toolTip = nil }
+    main.body.isHidden = boardVisible || boardOnly
+    boardUnavailableView?.isHidden = !boardOnly || boardVisible
+    if boardVisible || boardOnly { main.toolTip = nil }
+    read.isHidden = boardOnly
+    for case let button as NSButton in main.controls.arrangedSubviews
+      where button.action == #selector(NotesApp.toggleNoteFind) {
+      button.isHidden = boardOnly
+    }
     canvasDragHandle.isLocked = locked
     canvasDragHandle.isHidden = true // The visible note header is the drag handle.
     canvasBoard?.isHidden = !boardVisible
     canvasBoard?.usesNativeNoteNavigation = standardLayout
+    canvasBoard?.allowsReturnToNote = !boardOnly
     nativeEditorChrome?.refresh()
     main.contentTop.constant = app.quickMode ? 0 : 42
-    if main.showingCanvas != boardVisible { main.showingCanvas = boardVisible }
+    if main.showingCanvas != (boardVisible || boardOnly) { main.showingCanvas = boardVisible || boardOnly }
     if railOnCanvas != shouldOverlayRailOnCanvas { rebuildRail() }
   }
 
@@ -1873,6 +1939,10 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     guard !adjusting, !app.readingFocus.isActive, !isHomeVisible else { return }
     adjusting = true; defer { adjusting = false }
     let quick = app.quickMode
+    if fullPlanningSection != nil {
+      if quick { leaveFullPlanning() }
+      else { layoutFullPlanning(); return }
+    }
     if quick && !isQuick { main.isHidden = false; toolsBeforeQuick = !toolsPanel.isHidden; toolsPanel.isHidden = true }
     if !quick && isQuick { main.isHidden = app.defaults.bool(forKey: "workspaceEditorHidden"); toolsPanel.isHidden = !toolsBeforeQuick }
     if isQuick != quick {
@@ -1893,7 +1963,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       return
     }
     navigationToggle?.isHidden = true; notesToggle?.isHidden = true
-    auxiliaryShell.isHidden = true; libraryDivider.isHidden = true; auxiliaryDivider.isHidden = true
+    fullPlanningShell.isHidden = true; auxiliaryShell.isHidden = true; libraryDivider.isHidden = true; auxiliaryDivider.isHidden = true
     main.grip.isHidden = quick
     main.resizeEnabled = !quick; sidebar.resizeEnabled = !quick
     main.header.stablePosition = false; sidebar.header.stablePosition = false
@@ -2021,6 +2091,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   @objc func showDetachedWorkspace() { revealWorkAreaIfNeeded(); setStandardLayout(false) }
 
   func setStandardLayout(_ enabled: Bool) {
+    leaveFullPlanning()
     if enabled != standardLayout { cancelPanelTransition(); clearDockPreview() }
     guard standardInstalled else { return }
     app.leaveReadingFocus()
@@ -2091,6 +2162,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
 
   @discardableResult
   func showStandardPlanning(_ section: NativePlanningWorkspace.Section, day: String? = nil) -> Bool {
+    if section == .today || section == .board { return showFullPlanning(section, day: day) }
+    if fullPlanningSection != nil { return openAuxiliaryIndependently("reminders") }
     revealWorkAreaIfNeeded()
     beginPanelTransition(); defer { endPanelTransition() }
     guard standardLayout && standardInstalled else { return false }
@@ -2112,23 +2185,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     if !dock.tabs.contains(id) { dock.tabs.append(id) }
     dock.active = id
     auxiliaryOverlayRequested = true
-    if standardPlanning == nil {
-      let planning = NativePlanningWorkspace(app: app)
-      planning.identifier = NSUserInterfaceItemIdentifier("standardPlanningWorkspace")
-      planning.translatesAutoresizingMaskIntoConstraints = true
-      planning.autoresizingMask = []
-      planning.onLayoutChange = { [weak self] in
-        if let self, self.standardPlanningContent, let section = self.standardPlanning?.section {
-          let id = section.rawValue
-          if self.dock.active != id && self.dock.tabs.contains(id) {
-            self.dock.active = id; self.persistDock()
-          }
-        }
-        self?.layout()
-      }
-      host.addSubview(planning)
-      standardPlanning = planning
-    }
+    _ = ensurePlanningWorkspace()
     standardPlanningContent = true
     app.defaults.set(section.rawValue, forKey: "standardPlanningSection")
     standardFocus = false; standardOverlay = .none
@@ -2142,6 +2199,173 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     return true
   }
 
+  private func ensurePlanningWorkspace() -> NativePlanningWorkspace {
+    if let standardPlanning { return standardPlanning }
+    let planning = NativePlanningWorkspace(app: app)
+    planning.identifier = NSUserInterfaceItemIdentifier("standardPlanningWorkspace")
+    planning.translatesAutoresizingMaskIntoConstraints = true
+    planning.autoresizingMask = []
+    planning.onLayoutChange = { [weak self] in self?.layout() }
+    host.addSubview(planning); standardPlanning = planning
+    return planning
+  }
+  private func installFullPlanningChrome() {
+    guard !fullPlanningChromeInstalled else { return }
+    fullPlanningChromeInstalled = true
+    fullPlanningShell.wantsLayer = true; fullPlanningShell.layer?.cornerRadius = Self.dockRadius
+    fullPlanningShell.layer?.masksToBounds = true
+    fullPlanningShell.identifier = NSUserInterfaceItemIdentifier("fullPlanningWorkspace")
+    fullPlanningShell.translatesAutoresizingMaskIntoConstraints = true; fullPlanningShell.isHidden = true
+    fullPlanningBody.identifier = NSUserInterfaceItemIdentifier("fullPlanningBody")
+    fullPlanningBody.translatesAutoresizingMaskIntoConstraints = false
+    fullPlanningTitle.font = .systemFont(ofSize: 15, weight: .semibold)
+    fullPlanningTitle.identifier = NSUserInterfaceItemIdentifier("fullPlanningTitle")
+    fullPlanningTitle.lineBreakMode = .byTruncatingTail
+    fullPlanningMenu.target = self; fullPlanningMenu.action = #selector(showFullPlanningMenu(_:))
+    fullPlanningMenu.identifier = NSUserInterfaceItemIdentifier("fullPlanningMenu")
+    let header = NSStackView(views: [fullPlanningTitle, NSView(), fullPlanningMenu])
+    header.orientation = .horizontal; header.spacing = 8; header.alignment = .centerY
+    header.edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 12)
+    header.translatesAutoresizingMaskIntoConstraints = false
+    fullPlanningShell.addSubview(header); fullPlanningShell.addSubview(fullPlanningBody); host.addSubview(fullPlanningShell)
+    NSLayoutConstraint.activate([
+      header.topAnchor.constraint(equalTo: fullPlanningShell.topAnchor), header.leadingAnchor.constraint(equalTo: fullPlanningShell.leadingAnchor),
+      header.trailingAnchor.constraint(equalTo: fullPlanningShell.trailingAnchor), header.heightAnchor.constraint(equalToConstant: 42),
+      fullPlanningBody.topAnchor.constraint(equalTo: header.bottomAnchor), fullPlanningBody.leadingAnchor.constraint(equalTo: fullPlanningShell.leadingAnchor),
+      fullPlanningBody.trailingAnchor.constraint(equalTo: fullPlanningShell.trailingAnchor), fullPlanningBody.bottomAnchor.constraint(equalTo: fullPlanningShell.bottomAnchor),
+    ])
+  }
+  /// Explicit Home/menu navigation to a full-size planning surface. No new
+  /// model, no alteration of the saved notes/dock arrangement, and no note save.
+  @discardableResult
+  func showFullPlanning(_ section: NativePlanningWorkspace.Section, day: String? = nil) -> Bool {
+    guard standardInstalled, section == .board || section == .today else { return false }
+    revealWorkAreaIfNeeded()
+    if app.quickMode { app.expandQuickNote() }
+    guard !app.quickMode else { return false }
+    app.leaveReadingFocus()
+    if app.window.attachedSheet != nil { return false }
+    cancelPanelTransition(); clearDockPreview(); cancelJoin()
+    if fullPlanningSection == nil {
+      var views: [NSView] = [main, sidebar, toolsPanel, auxiliaryShell, libraryDivider, auxiliaryDivider, rail]
+      views.append(contentsOf: embedded.values.map { $0 as NSView })
+      if let navigation = standardNavigation, navigation.superview === host { views.append(navigation) }
+      prePlanningVisibleViews = views.filter { $0.superview === host && !$0.isHidden }
+      let responder = app.window.firstResponder
+      // AppKit field editors are reused; retain the actual control rather
+      // than an editor that may be reassigned to the planner or Home.
+      if let field = [app.titleField, app.searchField, app.noteFindField].first(where: { $0.currentEditor() === responder }) {
+        planningReturnResponder = field
+      } else { planningReturnResponder = responder }
+      prePlanningVisibleViews.forEach { $0.isHidden = true }
+      app.window.makeFirstResponder(nil)
+    }
+    // Explicit opening from Home or a returning window reclaims the original
+    // board. A widget-only route never calls this method.
+    if section == .board, boardOutForWidget, let window = app.dateBoardController?.window, window.attachedSheet == nil { window.close() }
+    if section == .board, embedded["board"] == nil, !boardOutForWidget { _ = embed("board") }
+    if let existing = detachedWindow(section.rawValue), existing.attachedSheet == nil { forgetDetachedPanel(section.rawValue) }
+    installFullPlanningChrome()
+    let planning = ensurePlanningWorkspace()
+    planning.setActive(false)
+    fullPlanningSection = section
+    standardPlanningContent = true
+    fullPlanningTitle.stringValue = section == .board ? "Полотно дат" : "План на день"
+    planning.show(section, day: day)
+    if section == .board { app.dateBoardController?.reloadLibrary() }
+    layout()
+    app.showWindow()
+    return true
+  }
+  func leaveFullPlanning() {
+    guard fullPlanningSection != nil else { return }
+    fullPlanningSection = nil
+    fullPlanningShell.isHidden = true
+    standardPlanning?.setActive(false); standardPlanningContent = false
+    prePlanningVisibleViews.forEach { $0.isHidden = false }; prePlanningVisibleViews.removeAll()
+    if let planning = standardPlanning, planning.superview === fullPlanningBody { planning.isHidden = true }
+    embedded["board"]?.isHidden = true
+    if !standardLayout { restoreFloatingDockContents() }
+    layout()
+    if let responder = planningReturnResponder { app.window.makeFirstResponder(responder) }
+    planningReturnResponder = nil
+  }
+  private func layoutFullPlanning() {
+    guard let section = fullPlanningSection, let planning = standardPlanning else { return }
+    let gap = Self.dockInset
+    fullPlanningShell.frame = host.bounds.insetBy(dx: gap, dy: gap)
+    fullPlanningShell.layer?.backgroundColor = ModernPalette.surface.cgColor
+    fullPlanningShell.layer?.borderColor = ModernPalette.line.cgColor
+    fullPlanningShell.layer?.borderWidth = 0.5
+    fullPlanningTitle.textColor = ModernPalette.text
+    for view in [main, sidebar, toolsPanel, auxiliaryShell, libraryDivider, auxiliaryDivider, rail] as [NSView] { view.isHidden = true }
+    if let nav = standardNavigation, nav.superview === host { nav.isHidden = true }
+    for (id, panel) in embedded where id != section.rawValue { panel.isHidden = true }
+    titlebarGear?.isHidden = true; notesToggle?.isHidden = true; navigationToggle?.isHidden = true
+    app.sideHandle.isHidden = true
+    fullPlanningShell.isHidden = false; host.addSubview(fullPlanningShell, positioned: .above, relativeTo: nil)
+    fullPlanningShell.layoutSubtreeIfNeeded()
+    mountDockView(planning, in: fullPlanningBody); planning.setActive(true); planning.isHidden = false
+    if section == .today {
+      planning.refreshDayPlanHost()
+    } else {
+      let controller = hostedController("board")
+      let external = boardOutForWidget || (embedded["board"] == nil && (controller?.window?.isVisible == true || controller?.window?.isMiniaturized == true || controller?.window?.attachedSheet != nil))
+      if !external, let panel = embed("board") {
+        planning.setExternalPanel(nil)
+        app.dateBoardController?.setHostedInWorkspace(true)
+        mountDockContent(panel, in: fullPlanningBody); panel.isHidden = false
+        fullPlanningBody.addSubview(panel, positioned: .above, relativeTo: planning)
+        fullPlanningBody.layoutSubtreeIfNeeded()
+        if panel.body.bounds.size != lastBoardHostSize { lastBoardHostSize = panel.body.bounds.size; app.dateBoardController?.refreshHostedLayout() }
+      } else {
+        embedded["board"]?.isHidden = true; planning.setExternalPanel("board")
+      }
+    }
+    host.layoutSubtreeIfNeeded()
+  }
+  @objc private func showFullPlanningMenu(_ sender: NSButton) {
+    let menu = NSMenu(title: "Действия планирования")
+    let item = NSMenuItem(title: "Вынести в отдельное окно", action: #selector(detachFullPlanning), keyEquivalent: "")
+    item.target = self; menu.addItem(item)
+    ModernDropdown.present(menu: menu, anchor: sender)
+  }
+  @objc func detachFullPlanning() {
+    guard let section = fullPlanningSection, app.window.attachedSheet == nil else { return }
+    if section == .today {
+      guard let controller = app.dateBoardController?.sharedDayPlanController(), controller.restoreStandalone(), let window = controller.window else { return }
+      installStandalonePlanningReturn(.today, window: window)
+      app.showHome()
+      app.dateBoardController?.presentDayPlan(day: nil)
+    } else {
+      guard let window = app.dateBoardController?.window else { return }
+      if !boardOutForWidget, embedded["board"] != nil { openIndependentPanel("board") }
+      guard boardOutForWidget || embedded["board"] == nil else { return }
+      installStandalonePlanningReturn(.board, window: window)
+      app.showHome(); window.makeKeyAndOrderFront(nil)
+    }
+  }
+  /// Widget routes may ask for a titlebar return action, but never activate or
+  /// open the main window on their own. Re-evaluate only an already-open page.
+  func installStandalonePlanningReturn(_ section: NativePlanningWorkspace.Section, window: NSWindow) {
+    installRedockAccessory(window, action: section == .today ? #selector(returnDayPlanToWorkspace(_:)) : #selector(returnToWorkspace(_:)))
+    if let accessory = window.titlebarAccessoryViewControllers.first(where: { $0.view.identifier?.rawValue == "redockWorkspacePanel" }), let button = accessory.view as? NSButton {
+      button.setAccessibilityLabel("Вернуть в основное окно"); button.toolTip = "Вернуть в основное окно"
+    }
+  }
+  func refreshExternalPlanningPage() { if fullPlanningSection != nil && !isHomeVisible { layout() } }
+  private var pendingUtilitySheetObserver: NSObjectProtocol?
+  /// Don't steal a live editing sheet. Last requested utility opens in its
+  /// independent window when the existing sheet safely ends, without revealing main.
+  func deferUtilityWidgetUntilSheetEnds(_ action: @escaping () -> Void) {
+    if let observer = pendingUtilitySheetObserver { NotificationCenter.default.removeObserver(observer) }
+    pendingUtilitySheetObserver = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification,
+      object: app.window, queue: .main) { [weak self] _ in
+        guard let self else { return }
+        if let observer = self.pendingUtilitySheetObserver { NotificationCenter.default.removeObserver(observer); self.pendingUtilitySheetObserver = nil }
+        DispatchQueue.main.async(execute: action)
+      }
+  }
   private func persistDock() {
     guard standardLayout, !app.quickMode, !restoringDockSnapshot else { return }
     dock.libraryVisible = standardShowList
@@ -2155,8 +2379,10 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     if let data = try? JSONEncoder().encode(dock) { app.defaults.set(data, forKey: "dockedWorkspaceLayoutV2") }
   }
   private func restoreDockTabs() {
-    let allowed = ["today", "board", "reminders", "info", "folders"]
-    let desired = dock.detached ?? [:]
+    let allowed = ["reminders", "info", "folders"]
+    // Older named note layouts may contain full planning windows. Keep their
+    // separately autosaved window frames, but don't reopen planning on Notes startup.
+    let desired = (dock.detached ?? [:]).filter { allowed.contains($0.key) }
     dock.tabs = dock.tabs.filter { allowed.contains($0) && desired[$0] == nil }
     reconcileDetachedPanels(desired)
     if let id = dock.active, dock.tabs.contains(id) { activateDockTab(id) }
@@ -2165,6 +2391,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   }
   private func activateDockTab(_ id: String) {
     beginPanelTransition(); defer { endPanelTransition() }
+    if id == "today" || id == "board", let section = NativePlanningWorkspace.Section(rawValue: id) { _ = showFullPlanning(section); return }
     if !dock.tabs.isEmpty && !dock.tabs.contains(id) { _ = openAuxiliaryIndependently(id); return }
     standardFocus = false; auxiliaryOverlayRequested = true
     if id == "info" || id == "folders" {
@@ -2469,7 +2696,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       }
       choose.submenu = tabs; menu.addItem(choose)
     }
-    let addable = ["today", "board", "reminders", "info", "folders"].filter { !dock.tabs.contains($0) }
+    let addable = ["reminders", "info", "folders"].filter { !dock.tabs.contains($0) }
     if !addable.isEmpty {
       menu.addItem(.separator())
       let groupItem = NSMenuItem(title: "Добавить вкладку…", action: nil, keyEquivalent: "")
@@ -2494,7 +2721,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   /// Explicit grouping, also used by the titlebar redock accessory. Ordinary
   /// View/Plan commands never append a new panel to an occupied dock.
   func addDockTab(_ id: String) {
-    guard standardLayout, ["today", "board", "reminders", "info", "folders"].contains(id) else { return }
+    if id == "today" || id == "board", let section = NativePlanningWorkspace.Section(rawValue: id) { _ = showFullPlanning(section); return }
+    guard standardLayout, ["reminders", "info", "folders"].contains(id) else { return }
     revealWorkAreaIfNeeded()
     if detachedDockTabs.contains(id) {
       guard detachedWindow(id)?.attachedSheet == nil else { return }
@@ -2524,9 +2752,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   }
   @objc private func returnDayPlanToWorkspace(_ sender: NSButton) {
     guard sender.window?.attachedSheet == nil else { return }
-    if !standardLayout { setStandardLayout(true) }
     forgetDetachedPanel("today")
-    addDockTab("today")
+    _ = showFullPlanning(.today)
   }
   private func observeDetachedClose(_ id: String, window: NSWindow) {
     if let previous = detachedCloseObservers.removeValue(forKey: id) { NotificationCenter.default.removeObserver(previous) }
@@ -2686,39 +2913,42 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     return edge == "bottom" ? NSRect(x: content.minX, y: content.minY, width: content.width, height: bottom)
       : NSRect(x: edge == "left" ? content.minX : content.maxX - side, y: content.minY, width: side, height: content.height)
   }
-  private func mountDockContent(_ panel: WorkspacePanelView) {
-    if panel.superview !== auxiliaryBody {
+  private func mountDockContent(_ panel: WorkspacePanelView, in target: NSView? = nil) {
+    let body = target ?? auxiliaryBody
+    if panel.superview !== body {
       NSLayoutConstraint.deactivate(panel.layoutConstraints)
-      panel.removeFromSuperview(); auxiliaryBody.addSubview(panel)
-      panel.layoutConstraints = [panel.leadingAnchor.constraint(equalTo: auxiliaryBody.leadingAnchor),
-        panel.topAnchor.constraint(equalTo: auxiliaryBody.topAnchor), panel.trailingAnchor.constraint(equalTo: auxiliaryBody.trailingAnchor),
-        panel.bottomAnchor.constraint(equalTo: auxiliaryBody.bottomAnchor)]
+      panel.removeFromSuperview(); body.addSubview(panel)
+      panel.layoutConstraints = [panel.leadingAnchor.constraint(equalTo: body.leadingAnchor),
+        panel.topAnchor.constraint(equalTo: body.topAnchor), panel.trailingAnchor.constraint(equalTo: body.trailingAnchor),
+        panel.bottomAnchor.constraint(equalTo: body.bottomAnchor)]
       NSLayoutConstraint.activate(panel.layoutConstraints)
     }
     panel.header.isHidden = true; panel.contentTop.constant = 0
     panel.grip.isHidden = true; panel.resizeEnabled = false
     panel.layer?.cornerRadius = 0; panel.layer?.borderWidth = 0
   }
-  private func mountDockView(_ view: NSView) {
-    if view.superview !== auxiliaryBody { view.removeFromSuperview(); auxiliaryBody.addSubview(view) }
+  private func mountDockView(_ view: NSView, in target: NSView? = nil) {
+    let body = target ?? auxiliaryBody
+    if view.superview !== body { view.removeFromSuperview(); body.addSubview(view) }
     view.translatesAutoresizingMaskIntoConstraints = true
-    view.autoresizingMask = [.width, .height]; view.frame = auxiliaryBody.bounds
+    view.autoresizingMask = [.width, .height]; view.frame = body.bounds
   }
   private func restoreFloatingDockContents() {
-    for (_, panel) in panels where panel.superview === auxiliaryBody {
+    for (_, panel) in panels where panel.superview === auxiliaryBody || panel.superview === fullPlanningBody {
       NSLayoutConstraint.deactivate(panel.layoutConstraints); panel.removeFromSuperview(); host.addSubview(panel)
       panel.layoutConstraints = [panel.leadingAnchor.constraint(equalTo: host.leadingAnchor),
         panel.topAnchor.constraint(equalTo: host.topAnchor), panel.widthAnchor.constraint(equalToConstant: 500),
         panel.heightAnchor.constraint(equalToConstant: 440)]
       NSLayoutConstraint.activate(panel.layoutConstraints)
     }
-    for view in [standardNavigation as NSView?, standardPlanning as NSView?].compactMap({ $0 }) where view.superview === auxiliaryBody {
+    for view in [standardNavigation as NSView?, standardPlanning as NSView?].compactMap({ $0 }) where view.superview === auxiliaryBody || view.superview === fullPlanningBody {
       view.removeFromSuperview(); host.addSubview(view); view.autoresizingMask = []; view.isHidden = true
     }
   }
   private func layoutStandardWorkspace() {
     let width = host.bounds.width, height = host.bounds.height, gap = Self.dockInset
     guard width > 0, height > 0 else { return }
+    fullPlanningShell.isHidden = true
     let layout = dockGeometry(width: width, height: height)
     let showsList = layout.showsList
     let listOverlay = !standardFocus && standardOverlay == .notes && !showsList
@@ -2813,6 +3043,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     c[0].constant = frame.x; c[1].constant = frame.y; c[2].constant = frame.width; c[3].constant = frame.height
   }
   func setSidebarVisible(_ visible: Bool) {
+    leaveFullPlanning()
     revealWorkAreaIfNeeded()
     beginPanelTransition(); defer { endPanelTransition() }
     if standardLayout && standardInstalled {
@@ -3189,6 +3420,18 @@ final class WorkspaceWindowTabs: NSObject {
   @objc private func closing(_ notification: Notification) {
     guard let window = notification.object as? NSWindow, contains(window) else { return }
     separate(window, closing: true)
+  }
+  /// An external widget opens its own window, not a tab that would order the
+  /// main window forward or disturb its visible/hidden state.
+  func separateForUtilityWidget(_ window: NSWindow) {
+    guard contains(window), !changing else { return }
+    hideStrip(); members.removeAll { $0 === window }
+    if let frame = originals.removeValue(forKey: ObjectIdentifier(window)) { window.setFrame(frame, display: false) }
+    if members.count <= 1 {
+      for other in members { if let frame = originals.removeValue(forKey: ObjectIdentifier(other)) { other.setFrame(frame, display: false) } }
+      members.removeAll(); active = nil
+    } else if active === window { active = members.first(where: { $0.isVisible }) }
+    refreshStrip()
   }
   func separate(_ window: NSWindow, closing: Bool) {
     guard !changing, contains(window), let active else { return }

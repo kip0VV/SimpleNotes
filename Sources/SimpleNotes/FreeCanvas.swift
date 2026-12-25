@@ -304,10 +304,13 @@ struct FreeCanvasStore {
     }
     return id
   }
-  func load(_ id: UUID) throws -> FreeCanvasDocument {
+  func load(_ id: UUID, requirePersisted: Bool = false) throws -> FreeCanvasDocument {
     let bytes: Data
     do { bytes = try Data(contentsOf: file(id)) }
     catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
+      if requirePersisted {
+        throw NSError(domain: "SimpleNotes.Canvas", code: 3, userInfo: [NSLocalizedDescriptionKey: "Файл рисунка доски не найден. Исходная заметка не изменена."])
+      }
       return FreeCanvasDocument()
     }
     let document = try JSONDecoder().decode(FreeCanvasDocument.self, from: bytes)
@@ -355,12 +358,14 @@ struct FreeCanvasStore {
   func loadImageData(_ id: UUID) -> Data? { try? Data(contentsOf: imageFile(id), options: [.mappedIfSafe]) }
 
   func exportNote(_ note: URL, id: UUID, to directory: URL) throws -> URL {
-    let document = try load(id)
+    let raw = try Data(contentsOf: note)
+    let boardOnly = String(data: raw, encoding: .utf8).map(NoteLinkIdentity.documentKind(from:)) == .board
+    let document = try load(id, requirePersisted: boardOnly)
     let manager = FileManager.default
     let staged = directory.appendingPathComponent(".simplenotes-export-" + UUID().uuidString)
     try manager.createDirectory(at: staged, withIntermediateDirectories: false)
     defer { try? manager.removeItem(at: staged) }
-    try Data(contentsOf: note).write(to: staged.appendingPathComponent("Заметка." + note.pathExtension))
+    try raw.write(to: staged.appendingPathComponent((boardOnly ? "Доска." : "Заметка.") + note.pathExtension))
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     try encoder.encode(document).write(to: staged.appendingPathComponent("Полотно.json"))
@@ -377,7 +382,7 @@ struct FreeCanvasStore {
     var number = 1
     while true {
       let suffix = number == 1 ? "" : " (\(number))"
-      let destination = directory.appendingPathComponent(name + " — заметка и полотно" + suffix)
+      let destination = directory.appendingPathComponent(name + (boardOnly ? " — доска" : " — заметка и полотно") + suffix)
       do {
         try SafeNoteWrite.moveExclusively(staged, to: destination)
         return destination
@@ -421,6 +426,19 @@ extension FloatingWorkspace {
   }
 
   func showSavedCanvasMode(for note: URL?) {
+    if !app.quickMode, app.currentDocumentKind == .board, let note, note == app.currentURL {
+      do {
+        guard let id = try FreeCanvasStore.id(for: note) else {
+          showBoardUnavailable("Не найден идентификатор рисунка доски. Данные не изменены.")
+          return
+        }
+        if canvasBoard != nil, canvasBoardID == id { updateEditorChrome(); return }
+        openCanvas(id)
+      } catch {
+        showBoardUnavailable(error.localizedDescription)
+      }
+      return
+    }
     let id: UUID? = note.flatMap { try? FreeCanvasStore.id(for: $0) }
     guard !app.quickMode, let id,
       app.defaults.bool(forKey: canvasPreference(id, "visible")) else {
@@ -440,9 +458,18 @@ extension FloatingWorkspace {
     openCanvas(id)
   }
 
-  @objc func showFreeCanvas() {
+  @objc func showFreeCanvas() { showFreeCanvas(allowCreatingBoard: false) }
+
+  /// Only the explicit New Board route may initialize a pure board. An
+  /// existing board with missing files must never be replaced by an empty one.
+  func createCanvasForBoard() {
+    guard app.currentDocumentKind == .board else { return }
+    showFreeCanvas(allowCreatingBoard: true)
+  }
+
+  private func showFreeCanvas(allowCreatingBoard: Bool) {
     if app.quickMode { app.expandQuickNote() }
-    guard !app.quickMode else { return }
+    guard !app.quickMode, !isEmptyBoardScopeVisible || allowCreatingBoard else { return }
     // A quick-note write can still be publishing/renaming the same file
     // after explicit expansion. Do not bind a board xattr to its old URL.
     guard !app.saveInProgress else { app.status.stringValue = "Дождись завершения сохранения…"; return }
@@ -455,8 +482,28 @@ extension FloatingWorkspace {
       guard app.saveCurrent() else { return }
     }
     guard let note = app.currentURL else { return }
+    let boardOnly = app.currentDocumentKind == .board
+    if boardOnly && !allowCreatingBoard {
+      showSavedCanvasMode(for: note)
+      setVisible("editor", true)
+      return
+    }
     do {
-      let id = try FreeCanvasStore(root: app.root).ensureID(for: note)
+      let store = FreeCanvasStore(root: app.root)
+      let existing = try FreeCanvasStore.id(for: note)
+      let id = try store.ensureID(for: note)
+      if boardOnly {
+        // The root may already have published a new note with its fresh
+        // canvas UUID. Initialize only a genuinely missing JSON during this
+        // explicit creation action; never replace a corrupt or existing one.
+        if existing == nil { try store.save(FreeCanvasDocument(), id: id) }
+        else {
+          do { _ = try store.load(id, requirePersisted: true) }
+          catch let error as NSError where error.domain == "SimpleNotes.Canvas" && error.code == 3 {
+            try store.save(FreeCanvasDocument(), id: id)
+          }
+        }
+      }
       // A freshly created sketch appears in the current Notes filter at once;
       // subsequent index refreshes also read the persisted xattr.
       if let node = app.findNode(note, in: app.allNotes) { node.sketchID = id }
@@ -464,7 +511,92 @@ extension FloatingWorkspace {
       app.defaults.set(true, forKey: canvasPreference(id, "visible"))
       setVisible("editor", true)
       openCanvas(id)
-    } catch { app.showError("Не удалось открыть набросок: " + error.localizedDescription) }
+    } catch {
+      if boardOnly { showBoardUnavailable(error.localizedDescription) }
+      else { app.showError("Не удалось открыть набросок: " + error.localizedDescription) }
+    }
+  }
+
+  var isEmptyBoardScopeVisible: Bool {
+    boardUnavailableView?.identifier?.rawValue == "emptyBoardScope"
+  }
+
+  /// Browsing the empty Board section is not creation. Retain the old
+  /// document and its suspended canvas undo/viewport until the user chooses
+  /// another note or explicitly creates a board.
+  func showEmptyBoardScope() {
+    closeCanvas(preserveCurrentNote: true)
+    let create = ModernButton(title: "Создать доску", target: self, action: #selector(createFromEmptyBoardScope))
+    create.role = .primary
+    create.identifier = NSUserInterfaceItemIdentifier("emptyBoardCreate")
+    create.setAccessibilityIdentifier("emptyBoardCreate")
+    installBoardPlaceholder(identifier: "emptyBoardScope", iconName: "square.on.square",
+      titleText: "Пока нет досок", detail: "Создай чистое полотно для рисунков, схем и заметок от руки.",
+      actions: [create], warning: false)
+    app.window.makeFirstResponder(create)
+  }
+
+  func hideEmptyBoardScope() {
+    guard isEmptyBoardScopeVisible else { return }
+    boardUnavailableView?.removeFromSuperview()
+    boardUnavailableView = nil
+    updateEditorChrome()
+  }
+
+  @objc private func createFromEmptyBoardScope() { _ = app.createBoardNote() }
+
+  private func showBoardUnavailable(_ detail: String) {
+    closeCanvas()
+    let retry = ModernButton(title: "Повторить", target: self, action: #selector(retryUnavailableBoard))
+    retry.identifier = NSUserInterfaceItemIdentifier("pureBoardRetry")
+    let reveal = ModernButton(title: "Показать файл", target: self, action: #selector(revealUnavailableBoard))
+    installBoardPlaceholder(identifier: "pureBoardUnavailable", iconName: "exclamationmark.triangle",
+      titleText: "Доска недоступна", detail: detail, actions: [retry, reveal], warning: true)
+    app.window.makeFirstResponder(retry)
+  }
+
+  private func installBoardPlaceholder(identifier: String, iconName: String, titleText: String,
+                                       detail: String, actions buttons: [ModernButton], warning: Bool) {
+    let placeholder = NSView()
+    placeholder.wantsLayer = true
+    placeholder.layer?.backgroundColor = ModernPalette.canvas.cgColor
+    placeholder.identifier = NSUserInterfaceItemIdentifier(identifier)
+    let icon = NSImageView(image: NSImage(systemSymbolName: iconName, accessibilityDescription: nil) ?? NSImage())
+    icon.contentTintColor = warning ? .systemOrange : ModernPalette.accent
+    let title = NSTextField(labelWithString: titleText)
+    title.font = .systemFont(ofSize: 17, weight: .semibold)
+    title.alignment = .center
+    let message = NSTextField(wrappingLabelWithString: detail)
+    message.font = .systemFont(ofSize: 12)
+    message.textColor = .secondaryLabelColor
+    message.alignment = .center
+    let actions = NSStackView(views: buttons); actions.orientation = .horizontal; actions.spacing = 8
+    let stack = NSStackView(views: [icon, title, message, actions])
+    stack.orientation = .vertical; stack.alignment = .centerX; stack.spacing = 10
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    placeholder.addSubview(stack)
+    placeholder.translatesAutoresizingMaskIntoConstraints = false
+    main.addSubview(placeholder, positioned: .above, relativeTo: main.body)
+    NSLayoutConstraint.activate([
+      placeholder.topAnchor.constraint(equalTo: main.body.topAnchor),
+      placeholder.bottomAnchor.constraint(equalTo: main.body.bottomAnchor),
+      placeholder.leadingAnchor.constraint(equalTo: main.body.leadingAnchor),
+      placeholder.trailingAnchor.constraint(equalTo: main.body.trailingAnchor),
+      stack.centerXAnchor.constraint(equalTo: placeholder.centerXAnchor),
+      stack.centerYAnchor.constraint(equalTo: placeholder.centerYAnchor),
+      stack.leadingAnchor.constraint(greaterThanOrEqualTo: placeholder.leadingAnchor, constant: 22),
+      stack.trailingAnchor.constraint(lessThanOrEqualTo: placeholder.trailingAnchor, constant: -22),
+      message.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
+      icon.widthAnchor.constraint(equalToConstant: 28),
+      icon.heightAnchor.constraint(equalToConstant: 28),
+    ])
+    boardUnavailableView = placeholder
+    updateEditorChrome()
+  }
+
+  @objc private func retryUnavailableBoard() { showSavedCanvasMode(for: app.currentURL) }
+  @objc private func revealUnavailableBoard() {
+    if let note = app.currentURL { NSWorkspace.shared.activateFileViewerSelecting([note]) }
   }
 
   @objc func exportFreeCanvasNote() {
@@ -479,7 +611,7 @@ extension FloatingWorkspace {
       guard app.saveCurrent(preservingExistingFile: true) else { return }
     }
     let panel = NSOpenPanel()
-    panel.title = "Куда сохранить заметку и набросок?"
+    panel.title = app.currentDocumentKind == .board ? "Куда сохранить доску?" : "Куда сохранить заметку и набросок?"
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
     panel.canCreateDirectories = true
@@ -493,6 +625,10 @@ extension FloatingWorkspace {
   }
 
   @objc func showRegularNote() {
+    guard app.currentDocumentKind != .board, !isEmptyBoardScopeVisible else {
+      canvasBoard?.focusCanvas()
+      return
+    }
     if isStandardPlanningVisible { recordActiveNote() }
     let id = canvasBoardID
     if let id { app.defaults.set(false, forKey: canvasPreference(id, "visible")) }
@@ -514,7 +650,7 @@ extension FloatingWorkspace {
     do {
       let document: FreeCanvasDocument
       if let pending = unsavedCanvasDocuments[store.root]?[id] { document = pending }
-      else { document = try store.load(id) }
+      else { document = try store.load(id, requirePersisted: app.currentDocumentKind == .board) }
       // Do not replay an old view over a canvas that has changed on disk.
       // When it is unchanged, reuse the exact surface, not a loaded copy.
       if let saved, saved.root == store.root, saved.id == id,
@@ -554,8 +690,11 @@ extension FloatingWorkspace {
       board.onBlankDoubleClick = { [weak self] in self?.maximize("editor") }
       installCanvas(board, id: id)
     } catch {
-      app.defaults.set(false, forKey: canvasPreference(id, "visible"))
-      app.showError("Не удалось прочитать набросок: " + error.localizedDescription)
+      if app.currentDocumentKind == .board { showBoardUnavailable(error.localizedDescription) }
+      else {
+        app.defaults.set(false, forKey: canvasPreference(id, "visible"))
+        app.showError("Не удалось прочитать набросок: " + error.localizedDescription)
+      }
     }
   }
 
@@ -598,6 +737,8 @@ extension FloatingWorkspace {
   }
 
   func closeCanvas(preserveCurrentNote: Bool = false) {
+    boardUnavailableView?.removeFromSuperview()
+    boardUnavailableView = nil
     if !preserveCurrentNote { suspendedCanvas = nil }
     guard let exiting = canvasBoard else {
       canvasBoardID = nil

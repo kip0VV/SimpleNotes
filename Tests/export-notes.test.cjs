@@ -155,6 +155,31 @@ test('portable identity strips exactly the reserved trailing marker and separato
   assert.deepEqual(splitIdentity(`${body}\n${marker(other)}`), {body, id: other});
 });
 
+test('paired board metadata is hidden without removing prose, authored markers, or source bytes', t => {
+  const type = '<!-- simplenotes:type=board -->';
+  for (const body of ['', 'Название\n29.11.2026 12:00\nТема — Учёба\n', 'ordinary prose', 'строка\r\n']) {
+    const newline = body.includes('\r\n') ? '\r\n' : '\n';
+    const raw = [body, type, marker(uuid), ''].join(newline);
+    assert.deepEqual(splitIdentity(raw), {body, id: uuid});
+  }
+  for (const raw of [type, `${type}\n\n${marker(other)}\n`, `\`\`\`md\n${type}\n${marker(other)}`, `${type}\n${marker(uuid)}\n${marker(other)}`]) {
+    const expected = raw === `${type}\n\n${marker(other)}\n` ? {body: `${type}\n`, id: other} : {body: raw, id: null};
+    assert.deepEqual(splitIdentity(raw), expected);
+  }
+  const authored = `\`\`\`md\n${type}\n${marker(other)}\n\`\`\``;
+  assert.deepEqual(splitIdentity(`${authored}\n${type}\n${marker(uuid)}`), {body: authored, id: uuid});
+  const {input, output} = fixture(t);
+  const raw = `Visible external prose\n${type}\n${marker(uuid)}\n`;
+  fs.writeFileSync(path.join(input, 'board.md'), raw);
+  fs.writeFileSync(path.join(input, 'source.md'), `[Board](${link(uuid)})\n\n${authored}`);
+  exportNotes(input, output);
+  const html = fs.readFileSync(path.join(output, 'index.html'), 'utf8');
+  assert.match(html, /Visible external prose/);
+  assert.match(html, /href="#note-1">Board/);
+  assert.equal((html.match(/simplenotes:type=board/g) || []).length, 1);
+  assert.equal(fs.readFileSync(path.join(input, 'board.md'), 'utf8'), raw);
+});
+
 test('portable link route rejects path, fragments, credentials, duplicate or invalid parameters', () => {
   assert.equal(noteIdFromLink(link(other.toLowerCase())), other);
   for (const href of [

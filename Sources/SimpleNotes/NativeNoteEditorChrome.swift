@@ -57,19 +57,23 @@ final class NativeNoteEditorChrome: NSStackView {
       }
     }
     let hasBoard = availability == .present
-    modes.isHidden = !hasBoard
+    modes.isHidden = !hasBoard || app.currentDocumentKind == .board || workspace.isEmptyBoardScopeVisible
     // The menu owns the add/open action. Do not reserve header width until
     // the note actually has a board. The workspace owns wrapper visibility.
     modes.selectedSegment = workspace.canvasBoard == nil ? 0 : 1
     modes.selectedSegmentBezelColor = ModernPalette.selection
   }
 
+  /// An unreadable identity must be surfaced as an open error rather than
+  /// silently allocating a new canvas or implying the note has no sketch.
+  var hasExistingSketch: Bool { availability != .absent }
+
   var boardCommandTitle: String {
-    availability == .absent ? "Добавить набросок" : "Открыть набросок"
+    hasExistingSketch ? "Открыть набросок" : "Создать доску…"
   }
 
   @objc private func selectMode(_ sender: NSSegmentedControl) {
-    guard let workspace else { return }
+    guard let workspace, workspace.app.currentDocumentKind != .board else { return }
     if sender.selectedSegment == 1 { workspace.showFreeCanvas() }
     else if workspace.canvasBoard != nil { workspace.showRegularNote() }
     // If Save/board opening was cancelled or failed, show the actual state.
@@ -87,6 +91,10 @@ extension NotesApp {
   }
 
   func setNoteReading(_ reading: Bool) {
+    guard currentDocumentKind != .board, floatingWorkspace?.isEmptyBoardScopeVisible != true else {
+      floatingWorkspace?.canvasBoard?.focusCanvas()
+      return
+    }
     if isHomeVisible { showWorkArea() }
     if readingFocus.isActive {
       if reading { return }

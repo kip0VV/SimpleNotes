@@ -1,11 +1,16 @@
 import Foundation
 import JavaScriptCore
 
+/// Only explicitly created board documents use this type; older notes with
+/// attached sketch xattrs remain text notes and retain their original content.
+enum NoteDocumentKind: String, Codable, Equatable { case note, board }
+
 /// Identity is portable Markdown metadata, not a path or a filesystem xattr.
 /// Only an explicit link insertion writes an ID. Reading/indexing never does.
 enum NoteLinkIdentity {
   private static let prefix = "<!-- simplenotes:id="
   private static let suffix = " -->"
+  private static let boardMarker = "<!-- simplenotes:type=board -->"
   private static let allowedExtensions = Set(["md", "markdown", "txt"])
 
   private static func invalid(_ message: String) -> NSError {
@@ -45,7 +50,12 @@ enum NoteLinkIdentity {
   /// Our writer adds a separate newline delimiter so removing it restores the
   /// original text exactly, including whether the original ended in a newline.
   static func split(_ content: String) throws -> (body: String, id: UUID?) {
-    guard content.contains(prefix) else { return (content, nil) }
+    let parsed = try splitMetadata(content)
+    return (parsed.body, parsed.id)
+  }
+
+  private static func splitMetadata(_ content: String) throws -> (body: String, id: UUID?, declaredKind: NoteDocumentKind) {
+    guard content.contains(prefix) else { return (content, nil, .note) }
     let scanned = markersOutsideCode(content)
     guard scanned.lines.count <= 1 else { throw invalid("В заметке несколько идентификаторов связи.") }
     let source = content as NSString
@@ -57,7 +67,7 @@ enum NoteLinkIdentity {
     let previous = source.range(of: "\n", options: .backwards, range: NSRange(location: 0, length: end))
     let start = previous.location == NSNotFound ? 0 : previous.location + previous.length
     let line = source.substring(with: NSRange(location: start, length: end - start))
-    guard line.hasPrefix(prefix), !scanned.openFence, scanned.lines.last == line else { return (content, nil) }
+    guard line.hasPrefix(prefix), !scanned.openFence, scanned.lines.last == line else { return (content, nil, .note) }
     guard line.hasSuffix(suffix), line.count == prefix.count + 36 + suffix.count,
       let id = UUID(uuidString: String(line.dropFirst(prefix.count).dropLast(suffix.count))) else {
       throw invalid("Некорректный идентификатор связи в конце заметки.")
@@ -67,7 +77,56 @@ enum NoteLinkIdentity {
       bodyEnd = previous.location
       if bodyEnd > 0, source.character(at: bodyEnd - 1) == 13 { bodyEnd -= 1 }
     }
-    return (source.substring(to: bodyEnd), id)
+    let body = source.substring(to: bodyEnd)
+    // The type line is reserved only immediately before the valid terminal ID.
+    // The same newline delimiter rule recovers the prior body exactly. A lone
+    // marker in user content, an incomplete pair or a code example isn't a type.
+    let preceding = body as NSString
+    let typeBreak = preceding.range(of: "\n", options: .backwards)
+    let typeStart = typeBreak.location == NSNotFound ? 0 : typeBreak.location + typeBreak.length
+    if preceding.substring(from: typeStart) == boardMarker {
+      var beforeType = typeStart
+      if typeBreak.location != NSNotFound {
+        beforeType = typeBreak.location
+        if beforeType > 0, preceding.character(at: beforeType - 1) == 13 { beforeType -= 1 }
+      }
+      return (preceding.substring(to: beforeType), id, .board)
+    }
+    return (body, id, .note)
+  }
+
+  private static func hasEmptyVisibleBody(_ content: String) -> Bool {
+    let normalized = content.replacingOccurrences(of: "\r\n", with: "\n")
+    let lines = normalized.components(separatedBy: "\n")
+    let body = NoteMetadata.hasHeader(lines)
+      ? lines.dropFirst(lines[3].isEmpty ? 4 : 3).joined(separator: "\n") : normalized
+    return body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  /// A paired board marker is a declaration, but if an external editor adds
+  /// any prose, it must stay visible and be editable as a note. Never hide it.
+  static func documentKind(from content: String) -> NoteDocumentKind {
+    guard let parsed = try? splitMetadata(content), parsed.declaredKind == .board,
+      hasEmptyVisibleBody(parsed.body) else { return .note }
+    return .board
+  }
+  static func declaredDocumentKind(from content: String) -> NoteDocumentKind {
+    (try? splitMetadata(content))?.declaredKind ?? .note
+  }
+
+  static func attachBoard(_ id: UUID, to bodyWithHeader: String) throws -> String {
+    let parsed = try splitMetadata(bodyWithHeader)
+    if let existing = parsed.id {
+      guard parsed.declaredKind == .board, existing == id, hasEmptyVisibleBody(parsed.body) else {
+        throw invalid("Нельзя автоматически превращать существующую заметку в доску.")
+      }
+      return bodyWithHeader
+    }
+    guard hasEmptyVisibleBody(parsed.body) else { throw invalid("Нельзя скрыть текст заметки при создании доски.") }
+    let newline = bodyWithHeader.hasSuffix("\r") || bodyWithHeader.contains("\r\n") ? "\r\n" : "\n"
+    let result = bodyWithHeader + newline + boardMarker + newline + prefix + id.uuidString + suffix + newline
+    guard documentKind(from: result) == .board else { throw invalid("Не удалось записать тип доски.") }
+    return result
   }
 
   /// Invalid files may claim several IDs. Do not select a different note with
@@ -98,6 +157,11 @@ enum NoteLinkIdentity {
     let newline = content.hasSuffix("\r") || content.contains("\r\n") ? "\r\n" : "\n"
     let result = content + newline + prefix + id.uuidString + suffix + newline
     guard try read(from: result) == id else { throw invalid("Не удалось записать идентификатор заметки.") }
+    // Ordinary ID assignment must not make an authored terminal type-marker
+    // example into metadata just by appending an adjacent identity line.
+    guard declaredDocumentKind(from: result) == .note else {
+      throw invalid("Последняя строка совпадает со служебной меткой доски. Перенеси её в блок кода или добавь пустую строку.")
+    }
     return result
   }
 
@@ -163,7 +227,10 @@ enum NoteLinkIdentity {
       } else if values.isRegularFile == true, top || allowedExtensions.contains(item.pathExtension.lowercased()) {
         let raw = try String(contentsOf: item, encoding: .utf8)
         let body = try strip(from: raw)
-        if body != raw { try Data(body.utf8).write(to: item, options: .atomic) }
+        // An app-created duplicate of a board is another usable board, with a
+        // fresh document UUID. Ordinary text duplicates remain unassigned.
+        let copy = documentKind(from: raw) == .board ? try attachBoard(UUID(), to: body) : body
+        if copy != raw { try Data(copy.utf8).write(to: item, options: .atomic) }
       }
     }
     try stripTree(url, top: true)

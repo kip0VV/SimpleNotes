@@ -52,6 +52,7 @@ enum ConnectionsMapExport {
         (try? NoteLinkIdentity.read(from: raw)) == id else {
         missing.append(id); continue
       }
+      let boardOnly = NoteLinkIdentity.documentKind(from: raw) == .board
       // Snapshot the sketch identity before copying the real note. If it
       // changes during export, report instead of attaching unrelated assets.
       let originalCanvasID: UUID?
@@ -70,7 +71,7 @@ enum ConnectionsMapExport {
           guard copiedID == nil || copiedID == canvasID else { throw ConnectionsMapError.conflict }
           if copiedID == nil { try FreeCanvasStore.setID(canvasID, on: target) }
           let original = FreeCanvasStore(root: root), exported = FreeCanvasStore(root: stage)
-          let canvas = try original.load(canvasID)
+          let canvas = try original.load(canvasID, requirePersisted: boardOnly)
           try exported.save(canvas, id: canvasID)
           let folder = stage.appendingPathComponent(".simplenotes-canvases/images", isDirectory: true)
           var imageIDs = Set<UUID>()
@@ -82,6 +83,8 @@ enum ConnectionsMapExport {
               if !fm.fileExists(atPath: asset.path) { try bytes.write(to: asset, options: .withoutOverwriting) }
             } else { warnings.append("Нет изображения \(imageID.uuidString), заметка «\(source.lastPathComponent)».") }
           }
+        } else if boardOnly {
+          warnings.append("Не найден рисунок доски «" + source.lastPathComponent + "». Файл доски сохранён, полотно недоступно.")
         }
       } catch {
         warnings.append("Не удалось полностью экспортировать набросок «\(source.lastPathComponent)»: \(error.localizedDescription)")
@@ -130,6 +133,8 @@ enum ConnectionsMapExport {
 struct ConnectionsMapCardPresentation {
   let title: String
   let available: Bool
+  var kind: NoteDocumentKind = .note
+  var kindLabel: String { kind == .board ? "Доска" : "Заметка" }
 }
 
 final class ConnectionsMapCanvas: NSView {
@@ -185,7 +190,8 @@ final class ConnectionsMapCanvas: NSView {
   func selectEdge(_ id: UUID?) { selectedEdge = id; selectedCard = nil; updateSelection() }
   private func updateSelection() {
     setAccessibilityValue(selectedCard.flatMap { card in document.cards.first { $0.id == card } }
-      .flatMap { presentation[$0.noteID]?.title } ?? (selectedEdge != nil ? "Соединение" : "Нет выделения"))
+      .flatMap { card in presentation[card.noteID].map { $0.title + " · " + $0.kindLabel } }
+      ?? (selectedEdge != nil ? "Соединение" : "Нет выделения"))
     onSelection?(); needsDisplay = true
   }
   func worldPoint(_ point: CGPoint) -> CGPoint {
@@ -383,7 +389,7 @@ final class ConnectionsMapCanvas: NSView {
       let titleRect = CGRect(x: rect.minX+padding, y: rect.minY+max(2, 12*viewport.zoom),
         width: max(1, rect.width-2*padding), height: max(1, 20*viewport.zoom))
       (info.title as NSString).draw(in: titleRect, withAttributes: [.font: titleFont, .foregroundColor: ModernPalette.text, .paragraphStyle: paragraph])
-      let detail = info.available ? "Заметка" : "Не найдена · …" + String(card.noteID.uuidString.suffix(8))
+      let detail = info.available ? info.kindLabel : "Не найдена · …" + String(card.noteID.uuidString.suffix(8))
       (detail as NSString).draw(in: CGRect(x: titleRect.minX, y: titleRect.maxY+2, width: titleRect.width,
         height: max(1, 15*viewport.zoom)), withAttributes: [.font: detailsFont,
         .foregroundColor: info.available ? ModernPalette.muted : NSColor.systemOrange, .paragraphStyle: paragraph])
@@ -475,7 +481,7 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
     top.orientation = .horizontal; top.spacing = 4; top.alignment = .centerY
     top.identifier = NSUserInterfaceItemIdentifier("connectionsMapTopBar")
     top.setAccessibilityElement(false)
-    let add = button("Добавить заметку",id:"connectionsMapAdd",symbol:"plus",action:#selector(pickNote),role:.primary)
+    let add = button("Добавить на карту",id:"connectionsMapAdd",symbol:"plus",action:#selector(pickNote),role:.primary)
     let connect = button("Соединить",id:"connectionsMapConnect",symbol:"point.topleft.down.to.point.bottomright.curvepath",action:#selector(beginConnection))
     let open = button("Открыть",id:"connectionsMapOpen",action:#selector(openSelected))
     let delete = button("Убрать карточку",id:"connectionsMapDelete",action:#selector(removeSelected))
@@ -678,8 +684,11 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
     let ids = Set(session?.document.cards.map(\.noteID) ?? [])
     var info = reResolve ? [:] : presentationCache.filter { ids.contains($0.key) }
     for card in session?.document.cards ?? [] where info[card.noteID] == nil {
-      if let url=resolve(card.noteID), NoteLinkIdentity.containedRegularNote(url,root:root) {
-        info[card.noteID]=ConnectionsMapCardPresentation(title:url.deletingPathExtension().lastPathComponent,available:true)
+      if let url=resolve(card.noteID), NoteLinkIdentity.containedRegularNote(url,root:root),
+        let raw = try? String(contentsOf: url, encoding: .utf8),
+        (try? NoteLinkIdentity.read(from: raw)) == card.noteID {
+        info[card.noteID]=ConnectionsMapCardPresentation(title:url.deletingPathExtension().lastPathComponent,
+          available:true,kind:NoteLinkIdentity.documentKind(from:raw))
       } else {
         info[card.noteID]=ConnectionsMapCardPresentation(title:"Недоступная заметка",available:false)
       }
@@ -721,7 +730,7 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
   }
   @objc private func pickNote() {
     guard session != nil,!stale, let window,picker==nil else { return }
-    let picker=NativeNoteLinkPicker(owner:window,candidates:candidates(),current:nil,root:root,title:"Добавить заметку на карту",confirmTitle:"Добавить",emptyTitle:"В библиотеке пока нет заметок") { [weak self] url in
+    let picker=NativeNoteLinkPicker(owner:window,candidates:candidates(),current:nil,root:root,title:"Добавить документ на карту",confirmTitle:"Добавить",emptyTitle:"В библиотеке пока нет документов") { [weak self] url in
       guard let self else{return}; self.picker=nil
       if let url { _=self.addNote(url) }
     }

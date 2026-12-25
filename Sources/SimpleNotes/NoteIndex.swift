@@ -8,6 +8,7 @@ struct CachedNoteBody {
   let generation: NSObject?
   let body: String
   var noteID: UUID? = nil
+  var documentKind: NoteDocumentKind = .note
   var conflictingNoteIDs: Set<UUID> = []
   var identityIssue: String? = nil
 }
@@ -81,6 +82,7 @@ struct NoteIndexScanner {
         {
           node.searchBody = cached.body
           node.noteID = cached.noteID
+          node.documentKind = cached.documentKind
           node.conflictingNoteIDs = cached.conflictingNoteIDs
           if let issue = cached.identityIssue { issues.append("\(url.lastPathComponent): " + issue) }
         } else {
@@ -90,6 +92,7 @@ struct NoteIndexScanner {
           do {
             let parsed = try NoteLinkIdentity.split(raw)
             content = parsed.body; node.noteID = parsed.id
+            node.documentKind = NoteLinkIdentity.documentKind(from: raw)
           } catch {
             node.conflictingNoteIDs = NoteLinkIdentity.conflictingIDs(in: raw)
             identityIssue = error.localizedDescription
@@ -102,7 +105,7 @@ struct NoteIndexScanner {
           cache[url] = CachedNoteBody(
             modified: values.contentModificationDate,
             size: values.fileSize, changed: values.attributeModificationDate, identity: identity,
-            generation: generation, body: node.searchBody, noteID: node.noteID,
+            generation: generation, body: node.searchBody, noteID: node.noteID, documentKind: node.documentKind,
             conflictingNoteIDs: node.conflictingNoteIDs, identityIssue: identityIssue)
         }
         return node

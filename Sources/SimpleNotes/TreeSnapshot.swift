@@ -15,6 +15,7 @@ extension NotesApp {
         children: node.children.map(rebased), isFolder: node.isFolder)
       copy.searchBody = node.searchBody
       copy.noteID = node.noteID
+      copy.documentKind = node.documentKind
       copy.sketchID = node.sketchID
       copy.conflictingNoteIDs = node.conflictingNoteIDs
       copy.modifiedAt = node.modifiedAt

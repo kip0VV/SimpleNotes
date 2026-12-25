@@ -133,7 +133,7 @@ extension NotesApp {
     insertionActionsMenu = insertion
     insertion.delegate = self
     addShortcutItems(["link", "tasks"], to: insertion)
-    addMenuCommand("Добавить набросок", #selector(showNoteBoardFromMenu), to: insertion)
+    addMenuCommand("Создать доску…", #selector(showNoteBoardFromMenu), to: insertion)
     addMenuCommand("Ссылка на заметку…", #selector(showNoteLinkPickerFromMenu), to: insertion)
     let insertItem = NSMenuItem(title: "Вставка", action: nil, keyEquivalent: "")
     insertItem.submenu = insertion
@@ -235,7 +235,21 @@ extension NotesApp {
   }
 
   @objc func showDayPlanFromMenu() { showDayPlan(day: nil) }
-  @objc func showNoteBoardFromMenu() { showWorkArea(); floatingWorkspace?.showFreeCanvas() }
+  @objc func showNoteBoardFromMenu() {
+    if isBoardWorkspaceActive && floatingWorkspace?.isEmptyBoardScopeVisible == true {
+      _ = createBoardNote(); return
+    }
+    if currentDocumentKind == .board { showWorkArea(); floatingWorkspace?.showFreeCanvas(); return }
+    if let url = currentURL {
+      do {
+        if try FreeCanvasStore.id(for: url) != nil { showWorkArea(); floatingWorkspace?.showFreeCanvas(); return }
+      } catch {
+        // A damaged legacy sketch must be opened/reported, never replaced.
+        showWorkArea(); floatingWorkspace?.showFreeCanvas(); return
+      }
+    }
+    _ = createBoardNote()
+  }
   @objc func exportNoteBoardFromMenu() { floatingWorkspace?.exportFreeCanvasNote() }
 
   func installActionKeyMonitor() {
@@ -421,6 +435,14 @@ extension NotesApp {
     guard let id = sender.representedObject as? String,
       let action = noteActions.first(where: { $0.id == id })
     else { return }
+    if let workspace = floatingWorkspace, workspace.isFullPlanningVisible {
+      if ["search", "editor", "preview", "readingFocus", "noteFind", "new"].contains(id) { showWorkArea() }
+      else if action.formatTag != nil || ["save", "rename", "duplicate", "trash", "reminder", "cancelReminder", "noteToDateBoard", "actions", "folder", "noteFindNext", "noteFindPrevious", "zoomIn", "zoomOut", "zoomReset"].contains(id) { return }
+    }
+    if isBoardWorkspaceActive {
+      if action.formatTag != nil || ["preview", "editor", "readingFocus", "noteFind", "noteFindNext", "noteFindPrevious"].contains(id) { return }
+      if floatingWorkspace?.isEmptyBoardScopeVisible == true && ["save", "rename", "duplicate", "trash", "reminder", "cancelReminder", "noteToDateBoard", "actions", "folder"].contains(id) { return }
+    }
     if isHomeVisible && !["new", "refresh", "theme", "dates", "notifications", "autoHide"].contains(id) { showWorkArea() }
     if readingFocus.isActive && !["readingFocus", "preview", "editor", "save", "zoomIn", "zoomOut", "zoomReset",
       "noteFindNext", "noteFindPrevious", "dates", "theme", "refresh"].contains(id) {

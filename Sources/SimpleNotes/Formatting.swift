@@ -37,12 +37,14 @@ extension NotesApp {
   }
 
   @objc func formatText(_ sender: NSControl) {
+    guard !isBoardWorkspaceActive, floatingWorkspace?.isFullPlanningVisible != true else { return }
     let tag = (sender as? NSPopUpButton)?.selectedItem?.tag ?? sender.tag
     guard tag > 0 else { return }
     formatText(tag, range: editor.selectedRange())
   }
 
   func formatText(_ tag: Int, range original: NSRange) {
+    guard !isBoardWorkspaceActive, floatingWorkspace?.isFullPlanningVisible != true else { return }
     if mode.selectedSegment != 0 { mode.selectedSegment = 0; changeMode() }
     let text = editor.string as NSString
     var range = original

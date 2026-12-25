@@ -346,4 +346,44 @@ let narrowWrap = renderedLabelHeight(longTitle, width: 220)
 try check(normalWrap > single * 5 && narrowWrap > normalWrap, "long task wraps more in a narrow column")
 let oneLongWord = renderedLabelHeight(String(repeating: "д", count: 160), width: 220)
 try check(oneLongWord > single * 2, "one unbroken word fits by wrapping without pushing out the pencil")
+// Real SwiftUI task rows at standalone minimum and narrow dock widths.
+let geometry = temporary.appendingPathComponent("RowGeometry")
+try manager.createDirectory(at: geometry, withIntermediateDirectories: true)
+let geometryTasks = [
+  DayPlanTask(day: today, text: "Короткое", time: "07:00"),
+  DayPlanTask(day: today, text: "Проверка длинной строки, которая должна переноситься, не вытесняя кнопки справа", time: "08:00"),
+  DayPlanTask(day: today, text: "Без времени"),
+  DayPlanTask(day: today, text: "Другой текст без времени, длинный и требующий нескольких строк")
+]
+try store.save(geometryTasks, library: geometry)
+app.root = geometry
+let geometryController = app.dateBoardController!.sharedDayPlanController()
+app.dateBoardController!.presentDayPlan(day: today)
+let geometryWindow = geometryController.window!
+geometryWindow.setContentSize(NSSize(width: 450, height: 390))
+RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+let geometryView = geometryWindow.contentView!
+try check(abs(geometryView.bounds.width - 450) < 1, "standalone task rows at minimum window width")
+let dockWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 450, height: 390),
+  styleMask: [.titled, .closable], backing: .buffered, defer: false)
+let dock = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 390))
+dockWindow.contentView!.addSubview(dock)
+dock.translatesAutoresizingMaskIntoConstraints = false
+NSLayoutConstraint.activate([
+  dock.leadingAnchor.constraint(equalTo: dockWindow.contentView!.leadingAnchor),
+  dock.topAnchor.constraint(equalTo: dockWindow.contentView!.topAnchor),
+  dock.widthAnchor.constraint(equalToConstant: 280),
+  dock.heightAnchor.constraint(equalToConstant: 390)
+])
+try check(geometryController.host(in: dock), "actual day plan host moves to narrow dock")
+dockWindow.orderFront(nil)
+dockWindow.contentView!.layoutSubtreeIfNeeded()
+geometryController.setHostedActive(true)
+RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+NSLog("DayPlan geometry: dock=\(dock.bounds), host=\(geometryView.bounds), parent=\(geometryView.superview === dock)")
+try check(abs(dock.bounds.width - 280) < 1 && abs(geometryView.bounds.width - 280) < 1 && geometryView.superview === dock,
+  "same native SwiftUI task rows fit 280pt dock")
+geometryController.setHostedActive(false)
+try check(geometryController.restoreStandalone(), "narrow dock returns to standalone")
+dockWindow.orderOut(nil)
 print("PASS: \(passed) Day Plan checks")

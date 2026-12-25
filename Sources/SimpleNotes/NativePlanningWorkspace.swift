@@ -115,15 +115,20 @@ final class NativePlanningWorkspace: NSView {
   /// FloatingWorkspace retains ownership of borrowed and independent panels.
   /// This calm state never creates a second controller or steals a live view.
   func setExternalPanel(_ id: String?) {
-    let matchingID = id == showingEmbeddedPanelID ? id : nil
+    let matchingID = isActive && id == section.rawValue ? id : nil
     let window: NSWindow?
     switch matchingID {
+    case "today": window = app.dateBoardController?.existingDayPlanWindow
     case "board": window = app.dateBoardController?.window
     case "reminders": window = app.remindersController?.window
     default: window = nil
     }
     externalNotice.isHidden = matchingID == nil || window == nil
-    if matchingID == "board" {
+    if matchingID == "today" {
+      todayHost.isHidden = true
+      externalMessage.stringValue = "План дня открыт в отдельном окне"
+      externalButton.setAccessibilityLabel("Показать окно плана дня")
+    } else if matchingID == "board" {
       externalMessage.stringValue = "Полотно дат открыто в отдельном окне"
       externalButton.setAccessibilityLabel("Показать окно полотна дат")
     } else if matchingID == "reminders" {
@@ -147,7 +152,7 @@ final class NativePlanningWorkspace: NSView {
   }
 
   @objc private func focusExternalPanel() {
-    guard isActive, externalPanelID == showingEmbeddedPanelID, let window = externalWindow else { return }
+    guard isActive, externalPanelID == section.rawValue, let window = externalWindow else { return }
     if app.floatingWorkspace?.windowTabs.showMemberFromWidget(window) == true { return }
     if window.isMiniaturized { window.deminiaturize(nil) }
     guard window.isVisible || window.attachedSheet != nil else { onLayoutChange?(); return }
@@ -223,10 +228,23 @@ final class NativePlanningWorkspace: NSView {
     return controller
   }
 
+  /// Called after a widget borrows the live Today view into its independent
+  /// window and when that window closes. Never steal the visible widget pane.
+  func refreshDayPlanHost() {
+    guard isActive, section == .today else { return }
+    let controller = controller()
+    if !controller.isHostedInWorkspace, let window = controller.window,
+       window.isVisible || window.isMiniaturized || window.attachedSheet != nil {
+      setExternalPanel("today"); return
+    }
+    if !controller.isHostedInWorkspace { setExternalPanel(nil); mountToday(day: nil, reload: true) }
+    else { setExternalPanel(nil); todayHost.isHidden = false }
+  }
+
   private func mountToday(day: String?, reload: Bool) {
     let controller = controller()
     if let day, let date = DayPlanCalendar.date(for: day) { controller.model.date = date }
-    guard controller.host(in: todayHost) else {
+    guard controller.host(in: todayHost, fullWorkspace: true) else {
       todayHost.isHidden = true
       unavailable.isHidden = false
       controller.window?.makeKeyAndOrderFront(nil)
