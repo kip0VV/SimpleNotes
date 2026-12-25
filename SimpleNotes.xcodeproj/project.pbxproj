@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D12391D6484DFA470251C198 /* Sources/SimpleNotes/NativePlanningWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7548D48B3A20F540B6AEA1EF /* Sources/SimpleNotes/NativePlanningWorkspace.swift */; };
+		0B0B0269F067F1EBB037C4B5 /* Sources/SimpleNotes/NativeNoteEditorChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3A71D700FE07668DD7E6B6D /* Sources/SimpleNotes/NativeNoteEditorChrome.swift */; };
+		4205CC4360BD49733FE13AED /* Sources/SimpleNotes/NativeLibraryNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 339DAE3CDBC325FB8D0D34D8 /* Sources/SimpleNotes/NativeLibraryNavigation.swift */; };
 		EC733F170BBC3FCE171F5673 /* Sources/SimpleNotes/DayPlanWidgetIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5910FFBF18AF2A79FEAE4A79 /* Sources/SimpleNotes/DayPlanWidgetIntents.swift */; };
 		A5415D7376963CF5C4784BEB /* Sources/SimpleNotes/DayPlanWidgetIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5910FFBF18AF2A79FEAE4A79 /* Sources/SimpleNotes/DayPlanWidgetIntents.swift */; };
 		FCA4CA5E0000000000000012 /* Sources/SimpleNotes/FreeCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCA4CA5E0000000000000002 /* Sources/SimpleNotes/FreeCanvasView.swift */; };
@@ -106,6 +109,9 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		7548D48B3A20F540B6AEA1EF /* Sources/SimpleNotes/NativePlanningWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NativePlanningWorkspace.swift; sourceTree = "<group>"; };
+		D3A71D700FE07668DD7E6B6D /* Sources/SimpleNotes/NativeNoteEditorChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NativeNoteEditorChrome.swift; sourceTree = "<group>"; };
+		339DAE3CDBC325FB8D0D34D8 /* Sources/SimpleNotes/NativeLibraryNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/NativeLibraryNavigation.swift; sourceTree = "<group>"; };
 		5910FFBF18AF2A79FEAE4A79 /* Sources/SimpleNotes/DayPlanWidgetIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/DayPlanWidgetIntents.swift; sourceTree = "<group>"; };
 		FCA4CA5E0000000000000002 /* Sources/SimpleNotes/FreeCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/FreeCanvasView.swift; sourceTree = "<group>"; };
 		FCA4CA5E0000000000000001 /* Sources/SimpleNotes/FreeCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SimpleNotes/FreeCanvas.swift; sourceTree = "<group>"; };
@@ -225,6 +231,9 @@
 				67CEE8645FF49605C8093942 /* Sources/SimpleNotes/NoteVersionHistory.swift */,
 				DE0FAAC6BD107A142EDC2748 /* Sources/SimpleNotes/NoteZoom.swift */,
 				FBB02DF6CA9B50B55489C51C /* Sources/SimpleNotes/NotesApp.swift */,
+				7548D48B3A20F540B6AEA1EF /* Sources/SimpleNotes/NativePlanningWorkspace.swift */,
+				D3A71D700FE07668DD7E6B6D /* Sources/SimpleNotes/NativeNoteEditorChrome.swift */,
+				339DAE3CDBC325FB8D0D34D8 /* Sources/SimpleNotes/NativeLibraryNavigation.swift */,
 				2D09F9A74450C831CE1CD424 /* Sources/SimpleNotes/NotesLibraryActions.swift */,
 				A2A9EE0689259BF45EA87150 /* Sources/SimpleNotes/NotesSettingsController.swift */,
 				E0292FE67E940EC31CCFAE9C /* Sources/SimpleNotes/PreviewLoading.swift */,
@@ -413,6 +422,9 @@
 				1BC449E114F5E41A4A5CF765 /* Sources/SimpleNotes/NoteVersionHistory.swift in Sources */,
 				4E896D1FA48BA51F2DA0000B /* Sources/SimpleNotes/NoteZoom.swift in Sources */,
 				AE1F4CD1039F7A33E8CCDD8E /* Sources/SimpleNotes/NotesApp.swift in Sources */,
+				D12391D6484DFA470251C198 /* Sources/SimpleNotes/NativePlanningWorkspace.swift in Sources */,
+				0B0B0269F067F1EBB037C4B5 /* Sources/SimpleNotes/NativeNoteEditorChrome.swift in Sources */,
+				4205CC4360BD49733FE13AED /* Sources/SimpleNotes/NativeLibraryNavigation.swift in Sources */,
 				DC5703B5C72ECB5B586419F8 /* Sources/SimpleNotes/NotesLibraryActions.swift in Sources */,
 				9A5C87BAE5C442D448E3A8B5 /* Sources/SimpleNotes/NotesSettingsController.swift in Sources */,
 				D46FDB0F5F90DC914473BC1B /* Sources/SimpleNotes/PreviewLoading.swift in Sources */,

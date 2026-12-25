@@ -7,6 +7,8 @@ final class NoteNode: NSObject {
   let noteCount: Int
   var searchBody = ""
   var snippet = ""
+  var modifiedAt: Date?
+  var createdAt: Date?
   init(url: URL, children: [NoteNode] = [], isFolder: Bool = false, count: Int? = nil) {
     self.url = url
     self.children = children

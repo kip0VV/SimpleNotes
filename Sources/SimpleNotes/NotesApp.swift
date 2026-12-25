@@ -55,6 +55,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   let dateBoardButton = ModernButton(title: "Полотно дат", target: nil, action: nil)
   var notesActionsMenu: NSMenu?
   var floatingWorkspace: FloatingWorkspace?
+  var nativeLibraryNavigation: NativeLibraryNavigation?
+  var stableLibraryLegacyControls: [NSView] = []
+  var stableLibraryCollapse: [NSLayoutConstraint] = []
   var workspaceFormattingBar: NSView?
   var workspaceFormattingHeight: NSLayoutConstraint?
   var workspaceQuietViews: [NSView] = []
@@ -508,6 +511,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     floatingWorkspace?.showSavedCanvasMode(for: currentURL)
     floatingWorkspace?.layout()
     refreshCalendarControls()
+    if pendingCalendarNoteURL == nil && !pendingQuickNote && pendingRegularWindow {
+      floatingWorkspace?.restoreStandardDestination()
+    }
     if let link = pendingCalendarNoteURL {
       pendingCalendarNoteURL = nil
       if Self.isUtilityWidgetLink(link) { pendingRegularWindow = false }
@@ -535,7 +541,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   private func publishDateWidgets() {
     guard defaults.bool(forKey: "widgetEnabled"), WidgetBoardBridge.available else { return }
     // Never leave a snapshot from the previous library visible if the new one cannot be read.
-    WidgetBoardBridge.publish((try? DateBoardStore(defaults: defaults).load(root)) ?? [])
+    WidgetBoardBridge.publish((try? DateBoardStore(defaults: defaults).load(root)) ?? [], library: root)
     do { try DateDayPlanStore(defaults: defaults).publish(root) }
     catch { WidgetBoardBridge.publishDayPlan([], library: root) }
   }
@@ -579,6 +585,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       return
     }
     guard root != oldRoot else { return }
+    floatingWorkspace?.closeCanvas()
+    // Invalidate snapshots before publishing the replacement library.
+    WidgetBoardBridge.clearSnapshots()
     dateBoardController?.close()
     storeLibraryState(at: oldRoot)
     restoreLibraryState(at: root)
@@ -608,6 +617,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     mode.selectedSegment = 0
     changeMode()
     persistDraft()
+    floatingWorkspace?.showSavedCanvasMode(for: currentURL)
+    floatingWorkspace?.recordActiveNote()
     status.stringValue = "Выбрана папка — " + root.lastPathComponent
   }
 
@@ -687,7 +698,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   func handleHover(_ point: NSPoint, in outer: NSView) {
     // The full canvas shares the window edge with the library hot zone.
     // While drawing, keep the library under explicit user control.
-    guard floatingWorkspace?.canvasBoard == nil else { cancelSidebarHover(); return }
+    guard floatingWorkspace?.canvasBoard == nil, floatingWorkspace?.standardLayout != true else { cancelSidebarHover(); return }
     guard !sidebarResizeActive, floatingWorkspace?.groupedPanels.contains("sidebar") != true else { return }
     guard !quickMode, !readingFocus.isActive, !menuTracking, Date() >= suppressHoverUntil else { return }
     if menuVisible && Date() < manualRevealUntil { return }
@@ -720,7 +731,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     cancelSidebarHover()
     // On the canvas, only commands that explicitly show or hide the library
     // may change its visibility. This also covers non-hover callbacks.
-    guard !automatic || floatingWorkspace?.canvasBoard == nil else { return }
+    guard !automatic || (floatingWorkspace?.canvasBoard == nil && floatingWorkspace?.standardLayout != true) else { return }
     if let workspace = floatingWorkspace, !quickMode, !readingFocus.isActive { workspace.setSidebarVisible(visible); return }
     guard !quickMode, !readingFocus.isActive else { return }
     animationGeneration += 1
@@ -765,6 +776,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     defaults.set(!showDates, forKey: "showDates")
     status.stringValue =
       showDates && !noteDate.isEmpty ? "\(noteDate)" : "Готово"
+    if nativeLibraryRowsActive { outline.reloadData(); synchronizeLibrarySelection() }
     if mode.selectedSegment == 1 { renderMarkdown() }
   }
   @objc func changeTheme(_ sender: NSMenuItem) {
@@ -786,10 +798,14 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     updateReadingFocusButton()
     applyModernChrome()
     floatingWorkspace?.applyStyle()
+    // Row attributed colors are resolved on creation; never leave old-theme
+    // text visible while an indexed refresh is still running.
+    if nativeLibraryRowsActive { applySearch() }
     if startupComplete { publishDateWidgets() }
   }
   func windowDidResize(_ notification: Notification) {
     floatingWorkspace?.layout()
+    guard floatingWorkspace?.standardLayout != true else { return }
     guard !quickMode, !readingFocus.isActive, sidebarWidth != nil, headerHeight != nil else { return }
     setMenuVisible(menuVisible)
     applyHeaderScale(CGFloat(defaults.object(forKey: "headerScale") as? Double ?? 1))
@@ -990,10 +1006,11 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   }
 
   @objc func saveNote() {
-    if let workspace = floatingWorkspace, let board = workspace.canvasBoard, !quickMode {
-      board.finishEditing()
+    if let workspace = floatingWorkspace, !quickMode {
+      workspace.canvasBoard?.finishEditing()
       guard workspace.flushPendingCanvases() else {
-        board.showSaveStatus("Изменено · не сохранено")
+        status.stringValue = "Доска не сохранена"
+        workspace.canvasBoard?.showSaveStatus("Изменено · не сохранено")
         return
       }
     }
@@ -1172,6 +1189,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     label.font = .systemFont(ofSize: 16, weight: .semibold)
     let boardShortcut = ModernButton(title: "Полотно дат", target: self, action: #selector(showDateBoard))
     boardShortcut.role = .secondary
+    stableLibraryLegacyControls = [boardShortcut]
+    stableLibraryCollapse = [boardShortcut.heightAnchor.constraint(equalToConstant: 0)]
     boardShortcut.image = NSImage(systemSymbolName: "calendar", accessibilityDescription: nil)
     boardShortcut.imagePosition = .imageLeading
     let newButton = ModernButton(title: "Новая заметка", target: self, action: #selector(newNote))
@@ -1275,6 +1294,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     ])
   }
   @objc func refreshLibrary() {
+    floatingWorkspace?.refreshNoteBoardAvailability()
     clearManualRefreshFeedback()
     refreshOpenNoteFromDisk(force: true)
     manualRefreshStarted = Date()
@@ -1314,7 +1334,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       let token = self.manualRefreshFeedbackToken
       DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
         guard let self, self.manualRefreshFeedbackToken == token else { return }
-        self.clearManualRefreshFeedback()
+        if succeeded { self.clearManualRefreshFeedback() }
         self.floatingWorkspace?.refreshControls()
       }
     }
@@ -1443,10 +1463,10 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       }
       let notes = nodes.filter { !$0.isFolder }
       let rows = notes.enumerated().map { index, node in
-        let dates = sort == .modified || sort == .added
+        let dates = !nativeLibraryRowsActive && (sort == .modified || sort == .added)
           ? try? FileManager.default.attributesOfItem(atPath: node.url.path) : nil
         return (node: node, index: index, path: relativePath(node.url),
-          modified: dates?[.modificationDate] as? Date ?? .distantPast, added: dates?[.creationDate] as? Date ?? .distantPast)
+          modified: node.modifiedAt ?? dates?[.modificationDate] as? Date ?? .distantPast, added: node.createdAt ?? dates?[.creationDate] as? Date ?? .distantPast)
       }.sorted { lhs, rhs in
         sort.precedes(lhs.path, rhs.path, lhs.modified, rhs.modified,
           lhs.added, rhs.added, lhs.index, rhs.index, priorities)
@@ -1462,9 +1482,22 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       return pinned + siblings
     }
     tree = arranged(filter(allNotes))
+    if nativeLibraryRowsActive, let nav = nativeLibraryNavigation {
+      tree = nav.visibleNotes(from: tree)
+      count = tree.count
+    }
+    nativeLibraryNavigation?.refresh()
     searchStatus.stringValue =
       favoritesOnly ? "Избранное — \(count)" :
       query.isEmpty ? "" : (count == 0 ? "Ничего не найдено" : "Найдено заметок — \(count)")
+    if nativeLibraryRowsActive, query.isEmpty, count == 0, indexQueue.operationCount == 0 {
+      switch nativeLibraryNavigation?.scope {
+      case .favorites?: searchStatus.stringValue = "Нет избранных заметок"
+      case .recent?: searchStatus.stringValue = "Нет недавних заметок"
+      default: searchStatus.stringValue = "Пока нет заметок"
+      }
+    }
+    searchField.placeholderString = nativeLibraryRowsActive ? "Поиск заметок" : "Поиск по всем заметкам"
     if !indexIssues.isEmpty {
       searchStatus.stringValue += " · Не прочитано: \(indexIssues.count)"
       searchStatus.toolTip = indexIssues.joined(separator: "\n")
@@ -1481,7 +1514,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       }
     }
     let selection = IndexSet(
-      selectedURLs.compactMap { url in
+      (nativeLibraryRowsActive ? currentURL.map { [$0] } ?? [] : selectedURLs).compactMap { url in
         guard let node = findNode(url, in: tree) else { return nil }
         let row = outline.row(forItem: node)
         return row >= 0 ? row : nil
@@ -1537,6 +1570,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     _ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
     proposedChildIndex index: Int
   ) -> NSDragOperation {
+    if nativeLibraryRowsActive { return item == nil ? validateNativeLibraryDrop(info, childIndex: index) : [] }
     guard searchQuery.isEmpty, let source = draggedURL(info) else { return [] }
     if !NSEvent.modifierFlags.contains(.option) {
       let parentURL = source.deletingLastPathComponent()
@@ -1587,6 +1621,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   func outlineView(
     _ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int
   ) -> Bool {
+    if nativeLibraryRowsActive { return item == nil && acceptNativeLibraryDrop(info, childIndex: index) }
     guard searchQuery.isEmpty, var source = draggedURL(info) else { return false }
     let parentNode = item as? NoteNode
     guard item == nil || parentNode?.isFolder == true else { return false }
@@ -1677,6 +1712,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   }
   func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
     guard let node = item as? NoteNode else { return 32 }
+    if nativeLibraryRowsActive && !node.isFolder { return nativeLibraryNoteRowHeight(node) }
     return node.snippet.isEmpty ? 32 : 76
   }
   func highlighted(_ text: String, font: NSFont, color: NSColor) -> NSAttributedString {
@@ -1708,6 +1744,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     -> NSView?
   {
     guard let node = item as? NoteNode else { return nil }
+    if nativeLibraryRowsActive && !node.isFolder { return nativeLibraryNoteRow(node) }
     let cell = NSTableCellView()
     let field = NSTextField(
       labelWithString: node.isFolder
@@ -1851,6 +1888,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     remapCalendarLinks(from: source, to: target)
     remapReminders(from: source, to: target)
     remapGroupingExclusions(from: source, to: target)
+    nativeLibraryNavigation?.remapPaths(from: source, to: target)
     guard source != target else { return }
     var colors = itemColors
     let oldKey = relativePath(source)
@@ -1970,7 +2008,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       && target != node.url.deletingLastPathComponent()
     {
       let item = NSMenuItem(
-        title: target == root ? "SimpleNotes" : relativePath(target),
+        title: target == root ? "Без папки" : relativePath(target),
         action: #selector(contextMove(_:)), keyEquivalent: "")
       item.target = self
       item.representedObject = [
@@ -2132,13 +2170,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         throw CocoaError(.fileWriteFileExists)
       }
     }
-    let renamedContent: String?
-    if let title = newTitle {
-      renamedContent = contentWithTitle(
-        title, content: try String(contentsOf: source, encoding: .utf8))
-    } else {
-      renamedContent = nil
-    }
+    let originalContent = try newTitle.map { _ in try String(contentsOf: source, encoding: .utf8) }
+    let renamedContent = originalContent.flatMap { content in newTitle.map { contentWithTitle($0, content: content) } }
     if targetExists {
       let temporary = source.deletingLastPathComponent().appendingPathComponent(
         ".rename-" + UUID().uuidString)
@@ -2150,16 +2183,36 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     } else {
       try FileManager.default.moveItem(at: source, to: target)
     }
+    var rewritten = false
     do {
-      if let content = renamedContent, content != (try String(contentsOf: target, encoding: .utf8)) {
-        let baseline = try String(contentsOf: target, encoding: .utf8)
+      if let content = renamedContent, let baseline = originalContent, content != baseline {
         try SafeNoteWrite.replace(target, expected: baseline, content: content, root: root)
+        rewritten = true
       }
+      try NoteVersionHistory(root: root).remap(from: source, to: target)
     } catch {
-      try FileManager.default.moveItem(at: target, to: source)
-      throw error
+      let operationError = error
+      // Only remap preferences after both the file and its history succeeded.
+      // Keep externally edited content safe rather than rewriting the wrong version.
+      do {
+        if rewritten, let content = renamedContent, let baseline = originalContent {
+          try SafeNoteWrite.replace(target, expected: content, content: baseline, root: root)
+        }
+        if targetExists {
+          let temporary = source.deletingLastPathComponent().appendingPathComponent(".rename-" + UUID().uuidString)
+          try FileManager.default.moveItem(at: target, to: temporary)
+          do { try FileManager.default.moveItem(at: temporary, to: source) }
+          catch { try? FileManager.default.moveItem(at: temporary, to: target); throw error }
+        } else {
+          try FileManager.default.moveItem(at: target, to: source)
+        }
+      } catch {
+        throw NSError(domain: "SimpleNotes.Move", code: 1, userInfo: [
+          NSLocalizedDescriptionKey: "Не удалось завершить перенос или вернуть файл. Проверь «\(source.lastPathComponent)» и «\(target.lastPathComponent)» в Finder. \(operationError.localizedDescription); \(error.localizedDescription)"
+        ])
+      }
+      throw operationError
     }
-    try NoteVersionHistory(root: root).remap(from: source, to: target)
     remapColors(from: source, to: target)
     if let opened = currentURL, opened == source || opened.path.hasPrefix(source.path + "/") {
       let suffix = String(opened.path.dropFirst(source.path.count))
@@ -2269,6 +2322,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     } catch { showError(error.localizedDescription); return false }
   }
   func removeEntryPreferences(_ source: URL) {
+    nativeLibraryNavigation?.remapPaths(from: source, to: nil)
     removeCalendarLinks(in: source)
     cancelReminders(in: source)
     let excludedPath = relativePath(source)
@@ -2338,8 +2392,10 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     openNote(node.url)
   }
   func openNote(_ url: URL) {
+    defer { synchronizeLibrarySelection() }
     leaveReadingFocus()
     if url == currentURL, loadedContent != nil {
+      floatingWorkspace?.recordActiveNote()
       refreshOpenNoteFromDisk(force: true)
       recordRecent(url)
       revealSearchMatch()
@@ -2355,11 +2411,23 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       revealSearchMatch()
     } catch { showError(error.localizedDescription) }
   }
+  func synchronizeLibrarySelection() {
+    guard nativeLibraryRowsActive, !loadingTree else { return }
+    if nativeLibraryNavigation?.scope == .recent { applySearch(); return }
+    loadingTree = true
+    defer { loadingTree = false }
+    if let url = currentURL, let node = findNode(url, in: tree), outline.row(forItem: node) >= 0 {
+      let row = outline.row(forItem: node)
+      outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+      outline.scrollRowToVisible(row)
+    } else { outline.deselectAll(nil) }
+  }
   func revealSearchMatch() {
     guard !searchQuery.isEmpty else { return }
     let range = (editor.string as NSString).range(
       of: searchQuery, options: [.caseInsensitive, .diacriticInsensitive])
     guard range.location != NSNotFound else { return }
+    if floatingWorkspace?.canvasBoard != nil { floatingWorkspace?.showRegularNote() }
     mode.selectedSegment = 0
     changeMode()
     editor.setSelectedRange(range)
@@ -2409,10 +2477,16 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   @objc func newNote() {
     guard canLeaveNote() else { return }
     resetNoteForWriting()
+    if let folder = nativeLibraryNavigation?.creationFolder {
+      refreshTopics(select: folder)
+      persistDraft()
+    }
+    synchronizeLibrarySelection()
   }
 
   func resetNoteForWriting() {
     leaveReadingFocus()
+    floatingWorkspace?.closeCanvas()
     quickAutomaticTitle = false
     currentURL = nil
     loadedContent = nil
@@ -2425,6 +2499,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     changeMode()
     persistDraft()
     status.stringValue = "Новая заметка"
+    if floatingWorkspace?.standardLayout == true { floatingWorkspace?.recordActiveNote() }
     window.makeFirstResponder(titleField)
   }
   @objc func changeMode() {

@@ -60,7 +60,9 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     }
   }
   unowned let app: NotesApp
-  let widgetEnabled = NSButton(checkboxWithTitle: "Показывать данные SimpleNotes в виджетах macOS", target: nil, action: nil)
+  let widgetEnabled = NSButton(checkboxWithTitle: "Публиковать данные в виджетах macOS", target: nil, action: nil)
+  private let refreshWidgets = ModernButton(title: "Обновить виджеты", target: nil, action: nil)
+  private let widgetStatus = NSTextField(wrappingLabelWithString: "")
   let calendarIntegration = NSButton(checkboxWithTitle: "Разрешить интеграцию с Календарём", target: nil, action: nil)
   let calendarStatus = NSTextField(wrappingLabelWithString: "")
   var calendarAccessRequest: UUID?
@@ -76,6 +78,9 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   private func themePreview(_ index: Int) -> NSButton {
     let button = NSButton(title: ["Система", "Светлая", "Тёмная"][index], target: self, action: #selector(pickTheme(_:)))
     button.tag = index
+    button.setButtonType(.pushOnPushOff)
+    button.setAccessibilityLabel("Тема: " + button.title)
+    button.setAccessibilityIdentifier("settings.appearance.\(index)")
     button.isBordered = false
     button.imagePosition = .imageAbove
     button.font = .systemFont(ofSize: 11, weight: .medium)
@@ -149,8 +154,9 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
 
   init(app: NotesApp) {
     self.app = app
+    let initialSize = NSSize(width: 900, height: 650)
     let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 900, height: 650),
+      contentRect: NSRect(origin: .zero, size: initialSize),
       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     window.minSize = NSSize(width: 820, height: 560)
     window.title = "Настройки SimpleNotes"
@@ -161,11 +167,13 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     let tabs = NSTabView()
     workspaceTabs = tabs
     tabs.translatesAutoresizingMaskIntoConstraints = false
-    let contentView = NSView()
+    // Keep the window's original content view and its sized native frame.
+    let contentView = window.contentView!
+    let minimumContent = window.contentRect(forFrameRect: NSRect(origin: .zero, size: window.minSize)).size
+    window.contentMinSize = minimumContent
     contentView.wantsLayer = true
     contentView.layer?.backgroundColor = ModernPalette.surface.cgColor
     window.backgroundColor = ModernPalette.surface
-    window.contentView = contentView
     tabs.tabViewType = .noTabsNoBorder
     tabs.delegate = self
     navigation.orientation = .vertical
@@ -173,20 +181,28 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     navigation.translatesAutoresizingMaskIntoConstraints = false
     contentView.addSubview(navigation)
     tabs.wantsLayer = true
-    tabs.layer?.cornerRadius = 16
-    tabs.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.04).cgColor
+    tabs.layer?.backgroundColor = ModernPalette.canvas.cgColor
     contentView.addSubview(tabs)
+    let divider = NSBox()
+    divider.boxType = .separator
+    divider.translatesAutoresizingMaskIntoConstraints = false
+    contentView.addSubview(divider)
     NSLayoutConstraint.activate([
-      navigation.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
-      navigation.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 28),
-      navigation.widthAnchor.constraint(equalToConstant: 178),
-      tabs.leadingAnchor.constraint(equalTo: navigation.trailingAnchor, constant: 12),
-      tabs.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-      tabs.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 16),
-      tabs.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -16),
+      contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: minimumContent.height),
+      navigation.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
+      navigation.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 20),
+      navigation.widthAnchor.constraint(equalToConstant: 176),
+      divider.leadingAnchor.constraint(equalTo: navigation.trailingAnchor, constant: 12),
+      divider.widthAnchor.constraint(equalToConstant: 1),
+      divider.topAnchor.constraint(equalTo: contentView.topAnchor),
+      divider.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+      tabs.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
+      tabs.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+      tabs.topAnchor.constraint(equalTo: contentView.topAnchor),
+      tabs.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
     ])
-    func tab(_ title: String) -> NSStackView {
-      let item = NSTabViewItem(identifier: title)
+    func tab(_ title: String, identifier: String? = nil) -> NSStackView {
+      let item = NSTabViewItem(identifier: identifier ?? title)
       item.label = title
       let scroll = NSScrollView()
       scroll.hasVerticalScroller = true
@@ -213,24 +229,32 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       section.tag = tabs.numberOfTabViewItems
       section.role = .plain
       section.alignment = .left
-      let symbols = ["Общие": "gearshape", "Интеграции": "calendar", "Экспорт PDF": "doc",
-                     "Горячие клавиши": "keyboard", "Панели": "macwindow",
-                     "Свободное полотно": "scribble.variable"]
+      let symbols = ["Основные": "gearshape", "Редактор": "text.alignleft", "Планирование": "calendar",
+                     "Виджеты": "square.grid.2x2", "Экспорт PDF": "doc",
+                     "Горячие клавиши": "keyboard", "Панели": "macwindow"]
       section.image = NSImage(systemSymbolName: symbols[title] ?? "gearshape", accessibilityDescription: nil)
       section.imagePosition = .imageLeading
+      section.setAccessibilityLabel(title)
+      section.setAccessibilityIdentifier("settings.section." + (identifier ?? title))
       navigation.addArrangedSubview(section)
       section.widthAnchor.constraint(equalTo: navigation.widthAnchor).isActive = true
       section.heightAnchor.constraint(equalToConstant: 34).isActive = true
       tabs.addTabViewItem(item)
-      if title != "Панели" && title != "Экспорт PDF" {
+      if title != "Панели" {
         let heading = NSTextField(labelWithString: title)
         heading.font = .systemFont(ofSize: 20, weight: .semibold)
         stack.addArrangedSubview(heading)
-        stack.setCustomSpacing(22, after: heading)
+        stack.setCustomSpacing(16, after: heading)
       }
       return stack
     }
-    let stack = tab("Общие")
+    // Keep existing identifiers used by native menu actions and integration tests.
+    let stack = tab("Основные", identifier: "Общие")
+    let editorPage = tab("Редактор")
+    let planning = tab("Планирование")
+    let widget = tab("Виджеты", identifier: "Интеграции")
+    let keyboard = tab("Горячие клавиши")
+    let export = tab("Экспорт PDF")
     func section(_ title: String, in page: NSStackView) {
       let label = NSTextField(labelWithString: title)
       label.font = .systemFont(ofSize: 14, weight: .semibold)
@@ -238,11 +262,11 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       page.addArrangedSubview(label)
     }
     section("Оформление", in: stack)
-    func row(_ views: NSView...) {
-      let row = NSStackView(views: views)
-      row.spacing = 12
-      row.alignment = .centerY
-      stack.addArrangedSubview(row)
+    func row(in page: NSStackView, _ views: NSView...) {
+      let controls = NSStackView(views: views)
+      controls.spacing = 12
+      controls.alignment = .centerY
+      page.addArrangedSubview(controls)
     }
     func button(_ title: String, _ action: Selector) -> NSButton {
       ModernButton(title: title, target: self, action: action)
@@ -254,26 +278,27 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     let choices = NSStackView(views: previews)
     choices.spacing = 7
     stack.addArrangedSubview(choices)
-    row(button("Шрифт…", #selector(chooseFont)), button("Импорт стиля…", #selector(importStyle)),
+    section("Текст заметки", in: editorPage)
+    row(in: editorPage, button("Шрифт…", #selector(chooseFont)), button("Импорт стиля…", #selector(importStyle)),
       button("Сбросить стиль", #selector(resetStyle)))
     let datesRow = preferenceRow(dates)
-    stack.addArrangedSubview(datesRow)
-    datesRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    editorPage.addArrangedSubview(datesRow)
+    datesRow.widthAnchor.constraint(equalTo: editorPage.widthAnchor).isActive = true
     section("Библиотека", in: stack)
     let favoritesRow = preferenceRow(favoriteNotesFirst)
     stack.addArrangedSubview(favoritesRow)
     favoritesRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    section("Напоминания", in: stack)
+    section("Напоминания", in: planning)
     let notificationsRow = preferenceRow(notifications)
-    stack.addArrangedSubview(notificationsRow)
-    notificationsRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    planning.addArrangedSubview(notificationsRow)
+    notificationsRow.widthAnchor.constraint(equalTo: planning.widthAnchor).isActive = true
     section("Папка заметок", in: stack)
     folder.isSelectable = true
     folder.font = .systemFont(ofSize: 12)
     folder.textColor = .secondaryLabelColor
     stack.addArrangedSubview(folder)
     folder.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    row(
+    row(in: stack,
       button("Выбрать папку…", #selector(changeFolder)),
       button("Открыть в Finder", #selector(openFolder)),
       button("Папка выбранной темы", #selector(openTopic)))
@@ -281,22 +306,52 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       control.target = self
       control.action = #selector(toggle(_:))
     }
-    let widget = tab("Интеграции")
-    section("Виджет macOS", in: widget)
-    widgetEnabled.target = self; widgetEnabled.action = #selector(toggleWidget)
+    section("Доступ к данным", in: widget)
+    widgetEnabled.target = self
+    widgetEnabled.action = #selector(toggleWidget)
+    widgetEnabled.setAccessibilityIdentifier("settings.widgets.enabled")
     widget.addArrangedSubview(widgetEnabled)
-    let refreshWidgets = ModernButton(title: "Обновить виджеты", target: app, action: #selector(NotesApp.refreshDesktopWidgets))
+    refreshWidgets.target = self
+    refreshWidgets.action = #selector(requestWidgetRefresh)
     refreshWidgets.role = .secondary
+    refreshWidgets.setAccessibilityIdentifier("settings.widgets.refresh")
     widget.addArrangedSubview(refreshWidgets)
-    let widgetHint = NSTextField(wrappingLabelWithString: WidgetBoardBridge.available
-      ? "Добавь виджеты через «Изменить виджеты» в macOS."
-      : "В этой сборке нет виджетов.")
-    widgetHint.textColor = .secondaryLabelColor; widget.addArrangedSubview(widgetHint)
+    widgetStatus.textColor = .secondaryLabelColor
+    widget.addArrangedSubview(widgetStatus)
+    widgetStatus.widthAnchor.constraint(equalTo: widget.widthAnchor).isActive = true
+    section("Источник и оформление", in: widget)
+    let sources = [
+      ("calendar", "Список по датам", "Активные карточки полотна, по дате и приоритету"),
+      ("square.grid.2x2", "Полотно дат", "Карточки, их расположение, размер и оформление"),
+      ("star", "Избранные заметки", "Звёздочки из текущей библиотеки"),
+      ("checklist", "План на день", "Дела на сегодня или завтра, порядок, время и отметки")
+    ]
+    for (symbol, title, source) in sources {
+      let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
+      icon.contentTintColor = .secondaryLabelColor
+      icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
+      icon.setAccessibilityElement(false)
+      let heading = NSTextField(labelWithString: title)
+      heading.font = .systemFont(ofSize: 13, weight: .medium)
+      let detail = NSTextField(wrappingLabelWithString: source)
+      detail.textColor = .secondaryLabelColor
+      detail.font = .systemFont(ofSize: 12)
+      let labels = NSStackView(views: [heading, detail])
+      labels.orientation = .vertical
+      labels.alignment = .leading
+      labels.spacing = 3
+      detail.widthAnchor.constraint(lessThanOrEqualTo: labels.widthAnchor).isActive = true
+      let sourceRow = NSStackView(views: [icon, labels])
+      sourceRow.alignment = .top
+      sourceRow.spacing = 8
+      widget.addArrangedSubview(sourceRow)
+      sourceRow.widthAnchor.constraint(equalTo: widget.widthAnchor).isActive = true
+    }
+    let widgetHint = NSTextField(wrappingLabelWithString:
+      "Малый, средний и большой размеры выбираются в галерее macOS. Система определяет время обновления и режим окраски.")
+    widgetHint.textColor = .secondaryLabelColor
+    widget.addArrangedSubview(widgetHint)
     widgetHint.widthAnchor.constraint(equalTo: widget.widthAnchor).isActive = true
-    let export = tab("Экспорт PDF")
-    let exportHeading = NSTextField(labelWithString: "Экспорт в PDF")
-    exportHeading.font = .boldSystemFont(ofSize: 14)
-    export.addArrangedSubview(exportHeading)
     let exportHint = NSTextField(wrappingLabelWithString:
       "PDF открытой заметки включает несохранённые изменения.")
     export.addArrangedSubview(exportHint)
@@ -312,22 +367,20 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     pdfStatus.textColor = .secondaryLabelColor
     export.addArrangedSubview(pdfStatus)
     pdfStatus.widthAnchor.constraint(equalTo: export.widthAnchor).isActive = true
-    let keyboard = tab("Горячие клавиши")
+    section("Быстрая заметка", in: keyboard)
     let globalRow = NSStackView(views: [
-      NSTextField(labelWithString: "Быстрая заметка из любого приложения"),
+      NSTextField(labelWithString: "Из любого приложения"), NSView(),
       shortcut, button("Изменить…", #selector(changeShortcut)),
     ])
     shortcut.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
     shortcut.textColor = .secondaryLabelColor
     globalRow.spacing = 12
     keyboard.addArrangedSubview(globalRow)
+    globalRow.widthAnchor.constraint(equalTo: keyboard.widthAnchor).isActive = true
     var group = ""
     for action in app.noteActions {
       if action.group != group {
-        let heading = NSTextField(labelWithString: action.group)
-        heading.font = .boldSystemFont(ofSize: 14)
-        keyboard.addArrangedSubview(heading)
-        keyboard.setCustomSpacing(8, after: heading)
+        section(action.group, in: keyboard)
         group = action.group
       }
       let title = NSTextField(labelWithString: action.title)
@@ -340,6 +393,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       actionLabels[action.id] = label
       let edit = button("Изменить…", #selector(changeActionShortcut(_:)))
       edit.identifier = NSUserInterfaceItemIdentifier(action.id)
+      edit.setAccessibilityLabel("Изменить сочетание: " + action.title)
       let row = NSStackView(views: [title, NSView(), label, edit])
       row.spacing = 12
       keyboard.addArrangedSubview(row)
@@ -353,8 +407,8 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       panels.addArrangedSubview(controls)
       controls.widthAnchor.constraint(equalTo: panels.widthAnchor).isActive = true
     }
-    let canvas = tab("Свободное полотно")
-    section("Оформление", in: canvas)
+    let canvas = editorPage
+    section("Доска заметки", in: canvas)
     canvasBackground.addItems(withTitles: ["Как в приложении", "Светлый", "Тёмный", "Свой цвет"])
     for option in canvasGridOptions {
       if option.value == "sparse" || option.value == "squareSparse" {
@@ -381,7 +435,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       row.widthAnchor.constraint(equalTo: canvas.widthAnchor).isActive = true
     }
     refreshCanvasAppearance()
-    section("Горячие клавиши", in: canvas)
+    section("Инструменты доски", in: keyboard)
     canvasShortcutMode.addItems(withTitles: ["Переключать нажатием", "Выбирать удержанием"])
     canvasShortcutMode.item(at: 0)?.representedObject = FreeCanvasShortcutMode.toggle.rawValue
     canvasShortcutMode.item(at: 1)?.representedObject = FreeCanvasShortcutMode.hold.rawValue
@@ -393,8 +447,8 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     ])
     shortcutModeRow.orientation = .horizontal
     shortcutModeRow.spacing = 8
-    canvas.addArrangedSubview(shortcutModeRow)
-    shortcutModeRow.widthAnchor.constraint(equalTo: canvas.widthAnchor).isActive = true
+    keyboard.addArrangedSubview(shortcutModeRow)
+    shortcutModeRow.widthAnchor.constraint(equalTo: keyboard.widthAnchor).isActive = true
     for action in FreeCanvasShortcut.allCases {
       let title = NSTextField(labelWithString: action.title)
       let label = NSTextField(labelWithString: "")
@@ -408,36 +462,75 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       edit.setAccessibilityLabel("Изменить сочетание: " + action.title)
       let row = NSStackView(views: [title, NSView(), label, edit])
       row.spacing = 12
-      canvas.addArrangedSubview(row)
-      row.widthAnchor.constraint(equalTo: canvas.widthAnchor).isActive = true
+      keyboard.addArrangedSubview(row)
+      row.widthAnchor.constraint(equalTo: keyboard.widthAnchor).isActive = true
     }
-    canvas.addArrangedSubview(button("Вернуть стандартные клавиши полотна", #selector(resetCanvasShortcuts)))
+    keyboard.addArrangedSubview(button("Вернуть стандартные клавиши полотна", #selector(resetCanvasShortcuts)))
     canvasShortcutStatus.textColor = .secondaryLabelColor
-    canvas.addArrangedSubview(canvasShortcutStatus)
-    canvasShortcutStatus.widthAnchor.constraint(equalTo: canvas.widthAnchor).isActive = true
+    keyboard.addArrangedSubview(canvasShortcutStatus)
+    canvasShortcutStatus.widthAnchor.constraint(equalTo: keyboard.widthAnchor).isActive = true
     refreshCanvasShortcuts()
+    tabView(tabs, didSelect: tabs.selectedTabViewItem)
+    refreshWidgetSettings()
+    // Scroll views have no intrinsic height; restore the initial intended size
+    // after the full tab hierarchy is installed, without resetting on reopen.
+    window.setContentSize(initialSize)
+    window.center()
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
   @objc private func toggleWidget() {
-    app.defaults.set(widgetEnabled.state == .on, forKey: "widgetEnabled")
-    if widgetEnabled.state == .on {
-      if let cards = try? DateBoardStore(defaults: app.defaults).load(app.root) { WidgetBoardBridge.publish(cards) }
-      app.publishFavoriteNotes()
-      try? DateDayPlanStore(defaults: app.defaults).publish(app.root)
-    } else { WidgetBoardBridge.clearSnapshots() }
+    guard WidgetBoardBridge.available else { refreshWidgetSettings(); return }
+    let enabled = widgetEnabled.state == .on
+    app.defaults.set(enabled, forKey: "widgetEnabled")
+    if enabled {
+      app.refreshDesktopWidgets()
+    } else {
+      WidgetBoardBridge.clearSnapshots()
+    }
+    refreshWidgetSettings()
   }
+
+  @objc private func requestWidgetRefresh() {
+    guard WidgetBoardBridge.available && app.defaults.bool(forKey: "widgetEnabled") else {
+      refreshWidgetSettings()
+      return
+    }
+    app.refreshDesktopWidgets()
+    widgetStatus.stringValue = "Обновление запрошено. Время следующей отрисовки определяет macOS."
+  }
+
+  private func refreshWidgetSettings() {
+    let available = WidgetBoardBridge.available
+    let enabled = app.defaults.bool(forKey: "widgetEnabled")
+    widgetEnabled.isEnabled = available
+    widgetEnabled.state = enabled ? .on : .off
+    refreshWidgets.isEnabled = available && enabled
+    if !available {
+      widgetStatus.stringValue = "Виджеты недоступны в этой сборке или не подключено общее хранилище."
+    } else if enabled {
+      widgetStatus.stringValue = "Данные текущей библиотеки доступны виджетам. Добавь их через «Изменить виджеты» в macOS."
+    } else {
+      widgetStatus.stringValue = "Публикация отключена. macOS может не сразу перерисовать установленные виджеты."
+    }
+  }
+
   func refresh() {
-    widgetEnabled.isEnabled = WidgetBoardBridge.available
-    widgetEnabled.state = app.defaults.bool(forKey: "widgetEnabled") ? .on : .off
+    refreshWidgetSettings()
     theme.selectItem(
       at: ["system", "light", "dark"].firstIndex(
         of: app.defaults.string(forKey: "appearance") ?? "system") ?? 0)
     for button in previews {
-      button.layer?.borderColor = (button.tag == theme.indexOfSelectedItem ? ModernPalette.accent : ModernPalette.line).cgColor
+      let selected = button.tag == theme.indexOfSelectedItem
+      button.state = selected ? .on : .off
+      button.layer?.borderColor = (selected ? ModernPalette.accent : ModernPalette.line).cgColor
+      button.layer?.borderWidth = selected ? 2 : 1
     }
+    if let tabs = workspaceTabs { tabView(tabs, didSelect: tabs.selectedTabViewItem) }
+    window?.backgroundColor = ModernPalette.surface
     window?.contentView?.layer?.backgroundColor = ModernPalette.surface.cgColor
+    workspaceTabs?.layer?.backgroundColor = ModernPalette.canvas.cgColor
     dates.state = app.showDates ? .on : .off
     favoriteNotesFirst.state = app.prioritizeFavoriteNotes ? .on : .off
     notifications.state = app.notificationsEnabled ? .on : .off

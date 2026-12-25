@@ -52,13 +52,15 @@ struct NoteIndexScanner {
       do {
         let values = try url.resourceValues(forKeys: [
           .isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey,
-          .attributeModificationDateKey, .fileResourceIdentifierKey, .generationIdentifierKey,
+          .attributeModificationDateKey, .fileResourceIdentifierKey, .generationIdentifierKey, .creationDateKey,
         ])
         if values.isDirectory == true {
           return NoteNode(url: url, children: try nodes(in: url), isFolder: true)
         }
         visited.insert(url)
         let node = NoteNode(url: url)
+        node.modifiedAt = values.contentModificationDate
+        node.createdAt = values.creationDate
         let identity = values.fileResourceIdentifier as? NSObject
         let generation = values.generationIdentifier as? NSObject
         if values.contentModificationDate != nil, values.fileSize != nil, identity != nil,
@@ -97,7 +99,7 @@ func orderedNoteEntries(in folder: URL, root: URL, order: [String: [String]]) th
     at: folder,
     includingPropertiesForKeys: [
       .isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey,
-      .attributeModificationDateKey, .fileResourceIdentifierKey, .generationIdentifierKey,
+      .attributeModificationDateKey, .fileResourceIdentifierKey, .generationIdentifierKey, .creationDateKey,
     ],
     options: [.skipsHiddenFiles])
   let saved = order[String(folder.path.dropFirst(root.path.count + 1))] ?? []

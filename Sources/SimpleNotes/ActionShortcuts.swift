@@ -18,7 +18,8 @@ extension NotesApp {
       NoteAction(id: "save", title: "Сохранить заметку", group: "Заметки", key: "s"),
       NoteAction(
         id: "topic", title: "Новая папка", group: "Заметки", key: "n", modifiers: [.command, .shift]),
-      NoteAction(id: "search", title: "Поиск по всем заметкам", group: "Навигация"),
+      NoteAction(id: "search", title: "Поиск по всем заметкам", group: "Навигация", key: "o",
+        modifiers: [.command, .shift]),
       NoteAction(id: "refresh", title: "Обновить список", group: "Навигация", key: "r"),
       NoteAction(id: "noteFind", title: "Поиск в открытой заметке", group: "Навигация", key: "f"),
       NoteAction(id: "noteFindNext", title: "Следующее совпадение", group: "Навигация", key: "g"),
@@ -74,7 +75,15 @@ extension NotesApp {
     let saved = defaults.dictionary(forKey: "actionShortcuts") as? [String: [String: Any]] ?? [:]
     guard let binding = saved[action.id], let key = binding["key"] as? String,
       let modifiers = binding["modifiers"] as? UInt
-    else { return (action.key, action.modifiers) }
+    else {
+      // The new quick-open default must not steal an existing custom or global
+      // shortcut from an older installation. Keep it unbound on conflict.
+      if action.id == "search", !action.key.isEmpty,
+        shortcutConflict(key: action.key, modifiers: action.modifiers, excluding: action.id) != nil {
+        return ("", [])
+      }
+      return (action.key, action.modifiers)
+    }
     return (key, NSEvent.ModifierFlags(rawValue: modifiers))
   }
 
@@ -111,13 +120,18 @@ extension NotesApp {
         self.leaveReadingFocus()
         return nil
       }
+      if flags.isEmpty, self.nativeLibraryRowsActive, self.window.firstResponder === self.outline,
+        event.keyCode == 36 || event.keyCode == 76 {
+        self.openSelection()
+        return nil
+      }
       guard !flags.intersection([.command, .option, .control]).isEmpty else { return event }
       let character = Self.shortcutCharacter(keyCode: UInt32(event.keyCode))
       if let board = self.floatingWorkspace?.canvasBoard, board.hasFocus {
         if board.handleClipboardShortcut(event) { return nil }
         if character == "z", flags == [.command] || flags == [.command, .shift] { return event }
       }
-      if self.mode.selectedSegment == 1, character == "z",
+      if self.floatingWorkspace?.isStandardPlanningVisible != true, self.mode.selectedSegment == 1, character == "z",
         flags == [.command] || flags == [.command, .shift]
       {
         if flags.contains(.shift) {
@@ -282,6 +296,17 @@ extension NotesApp {
       "noteFindNext", "noteFindPrevious", "dates", "theme", "refresh"].contains(id) {
       leaveReadingFocus()
     }
+    if let workspace = floatingWorkspace, workspace.isStandardPlanningVisible {
+      if ["editor", "preview", "readingFocus", "noteFind"].contains(id) {
+        workspace.recordActiveNote()
+      } else if action.formatTag != nil || ["zoomIn", "zoomOut", "zoomReset", "rename",
+        "duplicate", "trash", "reminder", "cancelReminder", "noteFindNext", "noteFindPrevious",
+        "save", "noteToDateBoard", "actions", "folder"].contains(id) {
+        // Planning currently owns the visible content and the input focus.
+        // Never mutate/operate on a hidden note through its keyboard commands.
+        return
+      }
+    }
     if let workspace = floatingWorkspace, let board = workspace.canvasBoard {
       if ["zoomIn", "zoomOut", "zoomReset"].contains(id) {
         board.dispatchZoom(id)
@@ -310,6 +335,7 @@ extension NotesApp {
     case "noteFindNext": nextNoteMatch()
     case "noteFindPrevious": previousNoteMatch()
     case "search":
+      if nativeLibraryRowsActive { focusNativeLibrarySearch(); return }
       suppressHoverUntil = Date().addingTimeInterval(2)
       manualRevealUntil = Date().addingTimeInterval(2)
       setMenuVisible(true, animated: true)
@@ -322,7 +348,10 @@ extension NotesApp {
       mode.selectedSegment = 0
       changeMode()
       window.makeFirstResponder(editor)
-    case "recent": recentButton.performClick(nil)
+    case "recent":
+      if nativeLibraryRowsActive, let navigation = nativeLibraryNavigation {
+        navigation.selectScope(.recent)
+      } else { recentButton.performClick(nil) }
     case "refresh": refreshLibrary()
     case "folder": openFolder()
     case "dateBoard": showDateBoard()

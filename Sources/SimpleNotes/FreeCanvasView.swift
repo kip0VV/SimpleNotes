@@ -27,6 +27,19 @@ final class FreeCanvasView: NSView {
   private var currentQuickTool: FreeCanvasShortcut = .select
   private weak var paletteControl: NSButton?
   private let zoomLabel = NSButton(title: "100%", target: nil, action: nil)
+  private weak var returnToNoteButton: NSButton?
+  private var returnToNoteWidth: NSLayoutConstraint?
+  var usesNativeNoteNavigation = false {
+    didSet {
+      guard oldValue != usesNativeNoteNavigation, let button = returnToNoteButton else { return }
+      button.title = usesNativeNoteNavigation ? "Текст" : ""
+      button.font = .systemFont(ofSize: 12, weight: .medium)
+      button.imagePosition = usesNativeNoteNavigation ? .imageLeading : .imageOnly
+      button.setAccessibilityLabel(usesNativeNoteNavigation ? "Текст заметки" : "К заметке")
+      returnToNoteWidth?.constant = usesNativeNoteNavigation ? 66 : 31
+      tintCaption(button)
+    }
+  }
   private let lockAction = CanvasToolButton(frame: .zero)
   private weak var widthPreview: CanvasWidthPreview?
   private weak var lockPane: NSView?
@@ -119,6 +132,8 @@ final class FreeCanvasView: NSView {
     let returnToNote = iconButton("doc.text", "К заметке", #selector(returnToRegularNote),
                                   width: 31, height: 33, glyphSize: 13)
     returnToNote.identifier = NSUserInterfaceItemIdentifier("canvasReturnToNote")
+    returnToNoteButton = returnToNote
+    returnToNoteWidth = returnToNote.constraints.first { $0.firstAttribute == .width }
     zoom.addArrangedSubview(returnDivider)
     let save = iconButton("square.and.arrow.down", "Сохранить заметку", #selector(saveCurrentNote),
                           width: 31, height: 33, glyphSize: 13)
@@ -258,6 +273,7 @@ final class FreeCanvasView: NSView {
     subviews.filter { $0 !== surface }.forEach { apply($0) }
     saveStatus.textColor = iconInk
     tintCaption(zoomLabel)
+    if usesNativeNoteNavigation, let returnToNoteButton { tintCaption(returnToNoteButton) }
   }
 
   private func tintCaption(_ button: NSButton) {
@@ -274,6 +290,15 @@ final class FreeCanvasView: NSView {
   func applyLockSelection() -> Bool { surface.applyLockSelection() }
 
   func finishEditing() { surface.finishEditing() }
+  /// End active text editing and anchored controls before detaching the board.
+  /// Its own undo manager, object selection and viewport are retained.
+  func prepareForNavigation() {
+    finishEditing()
+    closeMoreTools()
+    shapePopover?.close()
+    palette?.close()
+  }
+  var documentSnapshot: FreeCanvasDocument { surface.documentSnapshot }
   var onBlankDoubleClick: (() -> Void)? {
     get { surface.onBlankDoubleClick }
     set { surface.onBlankDoubleClick = newValue }
@@ -756,6 +781,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
   }
 
   private var document: FreeCanvasDocument
+  var documentSnapshot: FreeCanvasDocument { document }
   private(set) var viewport: FreeCanvasViewport
   private let defaults: UserDefaults
   private let onChange: (FreeCanvasDocument) -> Void

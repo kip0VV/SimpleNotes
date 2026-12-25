@@ -32,6 +32,8 @@ extension NotesApp {
   @objc func toggleReadingFocus() {
     if readingFocus.isActive { leaveReadingFocus(); return }
     if quickMode { expandQuickNote() }
+    if floatingWorkspace?.isStandardPlanningVisible == true { floatingWorkspace?.recordActiveNote() }
+    if floatingWorkspace?.canvasBoard != nil { floatingWorkspace?.showRegularNote() }
     guard let host = window.contentView else { return }
     readingFocusPreviousMode = mode.selectedSegment
     mode.selectedSegment = 1

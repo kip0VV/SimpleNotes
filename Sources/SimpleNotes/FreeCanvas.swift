@@ -407,17 +407,32 @@ struct FreeCanvasStore {
   }
 }
 
+/// Retain at most the just-hidden board of the same note, never boards of the
+/// whole library. The live surface carries ephemeral undo/selection/viewport.
+struct SuspendedNoteCanvas {
+  let root: URL
+  let id: UUID
+  let board: FreeCanvasView
+}
+
 extension FloatingWorkspace {
   private func canvasPreference(_ id: UUID, _ suffix: String) -> String {
     "freeCanvas." + id.uuidString + "." + suffix
   }
 
   func showSavedCanvasMode(for note: URL?) {
-    guard !app.quickMode, let note,
-      let id = try? FreeCanvasStore.id(for: note),
+    let id: UUID? = note.flatMap { try? FreeCanvasStore.id(for: $0) }
+    guard !app.quickMode, let id,
       app.defaults.bool(forKey: canvasPreference(id, "visible")) else {
       let wasCanvas = canvasBoard != nil
-      closeCanvas()
+      // A save/rename may refresh the current URL while the user is still on
+      // its text. Keep undo only for this exact canvas identity and library.
+      if !app.quickMode, canvasBoard == nil,
+         let saved = suspendedCanvas, saved.root == app.root, saved.id == id {
+        updateEditorChrome()
+      } else {
+        closeCanvas()
+      }
       if wasCanvas, app.mode.selectedSegment == 0 { app.window.makeFirstResponder(app.editor) }
       return
     }
@@ -470,19 +485,37 @@ extension FloatingWorkspace {
   }
 
   @objc func showRegularNote() {
-    if let id = canvasBoardID { app.defaults.set(false, forKey: canvasPreference(id, "visible")) }
-    closeCanvas()
+    if isStandardPlanningVisible { recordActiveNote() }
+    let id = canvasBoardID
+    if let id { app.defaults.set(false, forKey: canvasPreference(id, "visible")) }
+    closeCanvas(preserveCurrentNote: true)
+    // Finishing inline text may fail to write the board. The pending copy is
+    // retained by the existing root/ID queue; the text view must not imply it
+    // is already safe on disk just because the canvas is no longer visible.
+    if let id, unsavedCanvasDocuments[app.root]?[id] != nil {
+      app.status.stringValue = "Доска не сохранена"
+    }
     if app.mode.selectedSegment == 0 { app.window.makeFirstResponder(app.editor) }
   }
 
   private func openCanvas(_ id: UUID) {
     if canvasBoard != nil, canvasBoardID == id { return }
+    let saved = suspendedCanvas
     closeCanvas()
     let store = FreeCanvasStore(root: app.root)
     do {
       let document: FreeCanvasDocument
       if let pending = unsavedCanvasDocuments[store.root]?[id] { document = pending }
       else { document = try store.load(id) }
+      // Do not replay an old view over a canvas that has changed on disk.
+      // When it is unchanged, reuse the exact surface, not a loaded copy.
+      if let saved, saved.root == store.root, saved.id == id,
+         saved.board.documentSnapshot == document {
+        let pending = unsavedCanvasDocuments[store.root]?[id] != nil
+        saved.board.showSaveStatus(pending || app.dirty ? "Изменено · не сохранено" : "")
+        installCanvas(saved.board, id: id)
+        return
+      }
       let viewport = app.defaults.data(forKey: canvasPreference(id, "viewport"))
         .flatMap { try? JSONDecoder().decode(FreeCanvasViewport.self, from: $0) } ?? FreeCanvasViewport()
       let board = FreeCanvasView(document: document, viewport: viewport, defaults: app.defaults,
@@ -511,27 +544,31 @@ extension FloatingWorkspace {
       board.onSaveNote = { [weak self] in self?.app.saveNote() }
       board.onReturnToNote = { [weak self] in self?.showRegularNote() }
       board.onBlankDoubleClick = { [weak self] in self?.maximize("editor") }
-      board.translatesAutoresizingMaskIntoConstraints = false
-      let body = main.body
-      // The note editor must be a hidden sibling, not a live view behind the canvas.
-      // Otherwise its tracking areas can still supply an I-beam over the board.
-      main.addSubview(board, positioned: .above, relativeTo: body)
-      NSLayoutConstraint.activate([
-        board.topAnchor.constraint(equalTo: body.topAnchor),
-        board.bottomAnchor.constraint(equalTo: body.bottomAnchor),
-        board.leadingAnchor.constraint(equalTo: body.leadingAnchor),
-        board.trailingAnchor.constraint(equalTo: body.trailingAnchor),
-      ])
-      app.cancelSidebarHover()
-      canvasBoard = board
-      canvasBoardID = id
-      updateEditorChrome()
-      activatePanel(containing: board)
-      board.focusCanvas()
+      installCanvas(board, id: id)
     } catch {
       app.defaults.set(false, forKey: canvasPreference(id, "visible"))
       app.showError("Не удалось прочитать полотно: " + error.localizedDescription)
     }
+  }
+
+  private func installCanvas(_ board: FreeCanvasView, id: UUID) {
+    board.translatesAutoresizingMaskIntoConstraints = false
+    let body = main.body
+    // The note editor must be a hidden sibling, not a live view behind the canvas.
+    // Otherwise its tracking areas can still supply an I-beam over the board.
+    main.addSubview(board, positioned: .above, relativeTo: body)
+    NSLayoutConstraint.activate([
+      board.topAnchor.constraint(equalTo: body.topAnchor),
+      board.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+      board.leadingAnchor.constraint(equalTo: body.leadingAnchor),
+      board.trailingAnchor.constraint(equalTo: body.trailingAnchor),
+    ])
+    app.cancelSidebarHover()
+    canvasBoard = board
+    canvasBoardID = id
+    updateEditorChrome()
+    activatePanel(containing: board)
+    board.focusCanvas()
   }
 
   func flushPendingCanvases() -> Bool {
@@ -552,13 +589,17 @@ extension FloatingWorkspace {
     return true
   }
 
-  func closeCanvas() {
+  func closeCanvas(preserveCurrentNote: Bool = false) {
+    if !preserveCurrentNote { suspendedCanvas = nil }
     guard let exiting = canvasBoard else {
       canvasBoardID = nil
       updateEditorChrome()
       return
     }
-    exiting.finishEditing()
+    exiting.prepareForNavigation()
+    if preserveCurrentNote, let id = canvasBoardID {
+      suspendedCanvas = SuspendedNoteCanvas(root: app.root, id: id, board: exiting)
+    }
     // Lay out the destination under the canvas before uncovering it.
     NSAnimationContext.runAnimationGroup { context in
       context.duration = 0

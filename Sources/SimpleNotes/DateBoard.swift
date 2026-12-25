@@ -115,7 +115,7 @@ final class DateBoardStore {
     var boards = defaults.dictionary(forKey: "dateBoards") as? [String: Data] ?? [:]
     boards[key(library)] = data
     defaults.set(boards, forKey: "dateBoards")
-    WidgetBoardBridge.publish(cards)
+    WidgetBoardBridge.publish(cards, library: library)
   }
   func remap(from source: String, to target: String, library: URL) throws {
     var cards = try load(library)
@@ -516,6 +516,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
   let canvas = DateBoardCanvas()
   let scroll = DateBoardScrollView()
   let zoomControls = NSStackView()
+  private let planButton = ModernButton(title: "План на день", target: nil, action: nil)
   private let zoomOut = ModernButton(title: "−", target: nil, action: nil)
   private let zoomValue = ModernButton(title: "100%", target: nil, action: nil)
   private let zoomIn = ModernButton(title: "+", target: nil, action: nil)
@@ -552,11 +553,11 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     add.setAccessibilityLabel("Добавить дату")
     let arrange = ModernButton(title: "Упорядочить", target: self, action: #selector(arrangeCards))
     arrange.role = .plain; arrange.toolTip = "Разложить карточки по датам под ширину окна"
-    let plan = ModernButton(title: "План на день", target: self, action: #selector(showDayPlan))
-    plan.image = NSImage(systemSymbolName: "checklist", accessibilityDescription: nil)
-    plan.imagePosition = .imageLeading; plan.role = .secondary
-    for button in [add, arrange, plan] { button.font = .systemFont(ofSize: 12) }
-    let toolbar = NSStackView(views: [add, arrange, plan, NSView()])
+    planButton.target = self; planButton.action = #selector(showDayPlan)
+    planButton.image = NSImage(systemSymbolName: "checklist", accessibilityDescription: nil)
+    planButton.imagePosition = .imageLeading; planButton.role = .secondary
+    for button in [add, arrange, planButton] { button.font = .systemFont(ofSize: 12) }
+    let toolbar = NSStackView(views: [add, arrange, planButton, NSView()])
     toolbar.spacing = 6
     todayLabel.font = .systemFont(ofSize: 11, weight: .semibold)
     todayLabel.textColor = .secondaryLabelColor
@@ -608,14 +609,23 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
   required init?(coder: NSCoder) { fatalError() }
   func reloadLibrary() {
     guard editor == nil else { return }
+    if library.standardizedFileURL != app.root.standardizedFileURL {
+      lastDeleted = nil
+    }
     library = app.root
-    lastDeleted = nil; undoDelete.isHidden = true
     try? DateDayPlanStore(defaults: app.defaults).publish(library)
     dayPlan?.model.reload()
     do {
-      cards = try store.load(library); loaded = true; render()
-      WidgetBoardBridge.publish(cards)
+      cards = try store.load(library); loaded = true
+      if let deleted = lastDeleted, cards.contains(where: { $0.id == deleted.id }) {
+        lastDeleted = nil
+      }
+      undoDelete.isHidden = lastDeleted == nil
+      render()
+      WidgetBoardBridge.publish(cards, library: library)
     } catch {
+      // Preserve same-library undo on a failed read, but don't offer it until loaded.
+      undoDelete.isHidden = true
       loaded = false; cards = []; render(); status.stringValue = error.localizedDescription
     }
   }
@@ -635,7 +645,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     refreshCountdown()
     canvas.subviews.forEach { $0.removeFromSuperview() }
     if cards.isEmpty {
-      let message = NSTextField(wrappingLabelWithString: "Здесь будут твои даты\n\nНажми «+ Дата», выбери день и напиши, что будет.\nКарточки можно двигать за дату.")
+      let message = NSTextField(wrappingLabelWithString: "Пока нет дат. Нажми «+ Дата», чтобы создать карточку.")
       message.font = .systemFont(ofSize: 14); message.textColor = .gray
       message.frame = NSRect(x: 24, y: 45, width: 260, height: 130); canvas.addSubview(message)
     }
@@ -812,15 +822,22 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
   private func performSave(_ updated: [DateBoardCard]) {
     do { try persist(updated) } catch { status.stringValue = error.localizedDescription }
   }
-  @objc func showDayPlan() { presentDayPlan(day: nil) }
+  @objc func showDayPlan() { app.showDayPlan() }
+  func sharedDayPlanController() -> DayPlanWindowController {
+    if let dayPlan { return dayPlan }
+    let controller = DayPlanWindowController(app: app)
+    dayPlan = controller
+    return controller
+  }
   func presentDayPlan(day: String?) {
-    if dayPlan == nil { dayPlan = DayPlanWindowController(app: app) }
-    dayPlan?.model.reload()
-    if let day, let date = DayPlanCalendar.date(for: day) { dayPlan?.model.date = date }
-    dayPlan?.window?.appearance = NSApp.appearance
-    dayPlan?.model.windowVisible = true
-    dayPlan?.showWindow(nil)
-    dayPlan?.window?.makeKeyAndOrderFront(nil)
+    let controller = sharedDayPlanController()
+    guard controller.restoreStandalone() else { return }
+    controller.model.reload()
+    if let day, let date = DayPlanCalendar.date(for: day) { controller.model.date = date }
+    controller.window?.appearance = NSApp.appearance
+    controller.model.windowVisible = true
+    controller.showWindow(nil)
+    controller.window?.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
   }
   @objc func addCard() {
@@ -890,6 +907,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     }
     if app.quickMode { app.expandQuickNote() }
     app.showWindow(); app.openNote(url)
+    if app.currentURL == url { app.floatingWorkspace?.recordActiveNote() }
   }
   func windowWillClose(_ notification: Notification) {
     let finish = didCloseWidgetWindow
@@ -897,6 +915,9 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     finish?()
   }
   func windowDidResize(_ notification: Notification) { refreshHostedLayout() }
+  /// The standard workspace already exposes Today in its main navigation.
+  /// A separately presented board must retain its own link to the day plan.
+  func setHostedInWorkspace(_ hosted: Bool) { planButton.isHidden = hosted }
   func refreshHostedLayout() {
     scroll.superview?.layoutSubtreeIfNeeded()
     scroll.tile()
@@ -927,6 +948,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
 extension NotesApp {
   @objc func showDayPlan() { showDayPlan(day: nil) }
   func showDayPlan(day: String?) {
+    if floatingWorkspace?.showStandardPlanning(.today, day: day) == true { return }
     if dateBoardController == nil { dateBoardController = DateBoardController(app: self) }
     dateBoardController?.presentDayPlan(day: day)
   }
@@ -942,6 +964,7 @@ extension NotesApp {
     NSApp.activate(ignoringOtherApps: true)
   }
   @objc func showDateBoard() {
+    if floatingWorkspace?.showStandardPlanning(.board) == true { return }
     if dateBoardController == nil { dateBoardController = DateBoardController(app: self) }
     dateBoardController?.reloadLibrary()
     defer { dateBoardController?.refreshHostedLayout() }
@@ -1052,15 +1075,19 @@ struct DayPlanTask: Codable, Equatable, Identifiable, DayPlanCarryItem {
 struct DateDayPlanStore {
   let defaults: UserDefaults
   private let storageKey = "simpleNotesDayPlans"
+  private let localCarryKey = "simpleNotesLocalDayPlanCarry"
   private let readCompletions: (URL) -> [UUID: WidgetBoardBridge.DayCompletion]
   private let readCarryDecisions: (URL) -> [DayPlanCarryDecision]
+  private let recordSharedCarry: (DayPlanCarryDecision, URL) throws -> Bool
 
   init(defaults: UserDefaults, readCompletions: @escaping (URL) -> [UUID: WidgetBoardBridge.DayCompletion] =
     WidgetBoardBridge.dayPlanCompletions(library:),
-    readCarryDecisions: @escaping (URL) -> [DayPlanCarryDecision] = WidgetBoardBridge.dayPlanCarryDecisions(library:)) {
+    readCarryDecisions: @escaping (URL) -> [DayPlanCarryDecision] = WidgetBoardBridge.dayPlanCarryDecisions(library:),
+    recordSharedCarry: @escaping (DayPlanCarryDecision, URL) throws -> Bool = WidgetBoardBridge.recordDayPlanCarryDecision(_:library:)) {
     self.defaults = defaults
     self.readCompletions = readCompletions
     self.readCarryDecisions = readCarryDecisions
+    self.recordSharedCarry = recordSharedCarry
   }
 
   private func key(_ library: URL) -> String { DateBoardStore(defaults: defaults).key(library) }
@@ -1083,8 +1110,61 @@ struct DateDayPlanStore {
     defaults.set(plans, forKey: storageKey)
   }
 
+  private func localCarry(_ library: URL) throws -> [DayPlanCarryDecision] {
+    guard let entry = defaults.dictionary(forKey: localCarryKey)?[key(library)] else { return [] }
+    guard let data = entry as? Data else {
+      throw NoteCalendarError.message("Не удалось прочитать решения о переносе. Сохранённые данные не изменены.")
+    }
+    let decisions = try JSONDecoder().decode([DayPlanCarryDecision].self, from: data)
+    guard Set(decisions.map(\.toDay)).count == decisions.count,
+      decisions.allSatisfy({ $0.fromDay < $0.toDay }) else {
+      throw NoteCalendarError.message("Не удалось прочитать решения о переносе. Сохранённые данные не изменены.")
+    }
+    return decisions
+  }
+
+  /// The app and widget use the same immutable decision when widget publishing is
+  /// enabled. Otherwise local decisions remain per-library and are reconciled
+  /// into the shared journal the next time it becomes available.
+  func carryDecisions(_ library: URL) throws -> [DayPlanCarryDecision] {
+    let local = try localCarry(library)
+    let initialShared = readCarryDecisions(library)
+    let existingDays = Set(initialShared.map(\.toDay))
+    for decision in local where !existingDays.contains(decision.toDay) {
+      // A failure to synchronize must never make the existing local plan unusable.
+      // False means publishing is unavailable; avoid retrying every old day.
+      if (try? recordSharedCarry(decision, library)) != true { break }
+    }
+    var byDay = Dictionary(uniqueKeysWithValues: local.map { ($0.toDay, $0) })
+    for decision in readCarryDecisions(library) { byDay[decision.toDay] = decision }
+    return byDay.values.sorted { $0.toDay < $1.toDay }
+  }
+
+  @discardableResult
+  func decideCarry(_ accept: Bool, library: URL, now: Date = Date()) throws -> [DayPlanTask] {
+    let tasks = try load(library)
+    guard let days = DayPlanCarry.days(at: now),
+      !(try carryDecisions(library)).contains(where: { $0.toDay == days.today }) else { return tasks }
+    let ids = DayPlanCarry.pendingIDs(tasks, yesterday: days.yesterday)
+    guard !ids.isEmpty else { return tasks }
+    let decision = DayPlanCarryDecision(id: UUID(), fromDay: days.yesterday, toDay: days.today,
+      taskIDs: accept ? ids : [])
+    if try !recordSharedCarry(decision, library) {
+      var journal = try localCarry(library)
+      guard !journal.contains(where: { $0.toDay == days.today }) else { return try load(library) }
+      journal.append(decision)
+      var entries = defaults.dictionary(forKey: localCarryKey) ?? [:]
+      entries[key(library)] = try JSONEncoder().encode(journal)
+      defaults.set(entries, forKey: localCarryKey)
+    }
+    // A widget may have won the race. Read the persisted answer, never assume
+    // this candidate was written; load applies completions before any move.
+    return try load(library)
+  }
+
   func load(_ library: URL) throws -> [DayPlanTask] {
     let saved = try read(library)
+    let decisions = try carryDecisions(library)
     guard !saved.isEmpty else { return [] }
     let completions = readCompletions(library)
     let completed = saved.map { task -> DayPlanTask in
@@ -1094,7 +1174,7 @@ struct DateDayPlanStore {
       updated.appliedWidgetCompletion = override.generation
       return updated
     }
-    let merged = DayPlanCarry.applied(readCarryDecisions(library), to: completed)
+    let merged = DayPlanCarry.applied(decisions, to: completed)
     if merged != saved {
       try write(merged, library: library)
       publishTasks(merged, library: library)
@@ -1148,6 +1228,7 @@ final class DayPlanModel: ObservableObject {
   @Published private(set) var ready = false
   @Published private(set) var tasks: [DayPlanTask] = []
   @Published private(set) var removed: DayPlanTask?
+  @Published private(set) var pendingCarryCount = 0
   var windowVisible = false
   private let store: DateDayPlanStore
   private var library: URL
@@ -1167,13 +1248,39 @@ final class DayPlanModel: ObservableObject {
     let updated = currentLibrary()
     if updated != library { removed = nil }
     library = updated
-    do { tasks = try store.load(library); ready = true; error = nil }
-    catch { tasks = []; ready = false; self.error = error.localizedDescription }
+    do {
+      tasks = try store.load(library); ready = true; error = nil
+      try updateCarryOffer()
+    } catch { tasks = []; ready = false; pendingCarryCount = 0; self.error = error.localizedDescription }
   }
 
   func refreshCompletions() {
-    guard ready, library == currentLibrary(), let latest = try? store.load(library), latest != tasks else { return }
-    tasks = latest
+    if library != currentLibrary() { reload(); return }
+    guard ready else { return }
+    do {
+      let latest = try store.load(library)
+      if latest != tasks { tasks = latest }
+      try updateCarryOffer()
+    } catch { self.error = error.localizedDescription }
+  }
+
+  private func updateCarryOffer(now: Date = Date()) throws {
+    let count: Int
+    if let dates = DayPlanCarry.days(at: now),
+       !(try store.carryDecisions(library)).contains(where: { $0.toDay == dates.today }) {
+      count = DayPlanCarry.pendingIDs(tasks, yesterday: dates.yesterday).count
+    } else { count = 0 }
+    if pendingCarryCount != count { pendingCarryCount = count }
+  }
+
+  func decideCarry(_ accept: Bool) {
+    guard ready, library == currentLibrary() else { reload(); return }
+    do {
+      let latest = try store.decideCarry(accept, library: library)
+      if latest != tasks { tasks = latest }
+      try updateCarryOffer()
+      error = nil
+    } catch { self.error = error.localizedDescription }
   }
 
   @discardableResult
@@ -1184,8 +1291,12 @@ final class DayPlanModel: ObservableObject {
       error = "Библиотека изменилась. Открой дело заново."
       return false
     }
-    do { tasks = try store.save(result, library: library, appCompletion: appCompletion); error = nil; return true }
-    catch { self.error = error.localizedDescription; return false }
+    do {
+      tasks = try store.save(result, library: library, appCompletion: appCompletion)
+      error = nil
+      try? updateCarryOffer()
+      return true
+    } catch { self.error = error.localizedDescription; return false }
   }
 
   @discardableResult
@@ -1375,11 +1486,12 @@ private struct DayPlanDateBar: View {
     return Button { select(day) } label: {
       VStack(spacing: 1) {
         Text(String(calendar.component(.day, from: day))).font(.system(size: 12, weight: selected || today ? .semibold : .regular))
-        Circle().fill(selected ? .white : accent).frame(width: 3, height: 3).opacity(hasTasks ? 1 : 0)
+        Circle().fill(selected ? Color(nsColor: ModernPalette.accentForeground) : accent)
+          .frame(width: 3, height: 3).opacity(hasTasks ? 1 : 0)
       }
       .frame(width: 30, height: 29)
       .background(selected ? accent : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 6))
-      .foregroundStyle(selected ? .white : Color.primary)
+      .foregroundStyle(selected ? Color(nsColor: ModernPalette.accentForeground) : Color.primary)
       .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(accent.opacity(today && !selected ? 0.6 : 0), lineWidth: 1) }
       .contentShape(Rectangle())
     }
@@ -1390,27 +1502,41 @@ private struct DayPlanDateBar: View {
   }
 }
 
+struct DayPlanUpcomingReminder: Identifiable, Equatable {
+  let path: String
+  let date: Date
+  var id: String { path }
+}
+
+/// Presentation state only; reminders and tasks retain their own models.
+private final class DayPlanWorkspacePresentation: ObservableObject {
+  @Published var embedded = false
+  @Published var reminders: [DayPlanUpcomingReminder] = []
+  var openReminder: ((String) -> Void)?
+}
+
 private struct DayPlanView: View {
   @ObservedObject var model: DayPlanModel
+  @ObservedObject var presentation: DayPlanWorkspacePresentation
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @FocusState private var entryFocused: Bool
   @State private var draft = ""
   @State private var editing: DayPlanTask?
   @State private var dragScope = UUID()
   private let completionRefresh = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
-  private let accent = Color(nsColor: ModernPalette.accent)
+  private var accent: Color { Color(nsColor: ModernPalette.accent) }
 
   var body: some View {
     let tasks = model.dayTasks
     let done = tasks.filter(\.completed).count
-    VStack(alignment: .leading, spacing: 16) {
-      VStack(alignment: .leading, spacing: 10) {
-        Text("План на день").font(.system(size: 24, weight: .semibold))
+    VStack(alignment: .leading, spacing: 12) {
+      VStack(alignment: .leading, spacing: 8) {
+        Text(presentation.embedded ? "Сегодня" : "План на день").font(.system(size: 24, weight: .semibold))
           .accessibilityAddTraits(.isHeader)
         DayPlanDateBar(date: $model.date, taskDays: Set(model.tasks.map(\.day)), accent: accent)
       }
       HStack(spacing: 10) {
-        TextField("Что хочешь сделать?", text: $draft)
+        TextField("Новое дело", text: $draft)
           .textFieldStyle(.roundedBorder)
           .focused($entryFocused).onSubmit(addDraft)
           .accessibilityLabel("Новое дело")
@@ -1422,28 +1548,32 @@ private struct DayPlanView: View {
         HStack(spacing: 12) {
           ProgressView(value: Double(done), total: Double(tasks.count))
             .tint(accent).accessibilityLabel("Прогресс на день")
-          if done == tasks.count {
-            Label("Всё сделано", systemImage: "sparkles")
-              .font(.subheadline.weight(.semibold)).foregroundStyle(accent)
-              .transition(.opacity.combined(with: .scale(scale: 0.94)))
-          } else {
-            Text("\(done) из \(tasks.count)")
-              .font(.subheadline.monospacedDigit().weight(.medium)).foregroundStyle(.secondary)
-          }
+          Text("\(done) из \(tasks.count)")
+            .font(.subheadline.monospacedDigit().weight(.medium)).foregroundStyle(.secondary)
         }
       }
-      if tasks.isEmpty {
-        VStack(spacing: 8) {
-          Image(systemName: "list.bullet.circle").font(.system(size: 28, weight: .light)).foregroundStyle(accent)
-          Text(Calendar.current.isDateInToday(model.date) ? "Запиши дела на сегодня" : "На этот день пока ничего нет")
-            .font(.headline)
-          Text("Можно сразу написать «9:30 Разобрать билеты» или добавить время потом.")
-            .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-      } else {
-        ScrollView {
-          LazyVStack(alignment: .leading, spacing: 5) {
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 6) {
+          if model.pendingCarryCount > 0 && DayPlanCalendar.calendar.isDateInToday(model.date) {
+            VStack(alignment: .leading, spacing: 7) {
+              Text("Незавершённые дела за вчера: \(model.pendingCarryCount)")
+                .font(.subheadline.weight(.medium))
+              HStack(spacing: 12) {
+                Button("Перенести на сегодня") { model.decideCarry(true) }
+                  .buttonStyle(.bordered).disabled(!model.ready)
+                Button("Оставить") { model.decideCarry(false) }
+                  .buttonStyle(.plain).foregroundStyle(.secondary).disabled(!model.ready)
+              }
+            }
+            .padding(.bottom, 8)
+            Divider()
+          }
+          if tasks.isEmpty {
+            Text("На этот день пока нет дел")
+              .font(.subheadline).foregroundStyle(.secondary)
+              .padding(.vertical, 12)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          } else {
             ForEach(Array(tasks.enumerated()), id: \.element.id) { index, task in
               DayPlanDropRow(task: task, scope: dragScope) { id in
                 model.moveUntimed(id, onto: task.id)
@@ -1461,6 +1591,37 @@ private struct DayPlanView: View {
               }
             }
           }
+          if presentation.embedded {
+            Divider().padding(.top, 12)
+            Text("Ближайшие напоминания")
+              .font(.system(size: 14, weight: .semibold))
+              .accessibilityAddTraits(.isHeader)
+              .padding(.vertical, 4)
+            if presentation.reminders.isEmpty {
+              Text("Нет ближайших напоминаний")
+                .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 4)
+            } else {
+              ForEach(presentation.reminders) { reminder in
+                Button { presentation.openReminder?(reminder.path) } label: {
+                  HStack(spacing: 8) {
+                    Image(systemName: "bell").foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                      Text(URL(fileURLWithPath: reminder.path).deletingPathExtension().lastPathComponent)
+                        .font(.subheadline).lineLimit(1)
+                      Text(DayPlanCalendar.label(reminder.date, template: "d MMM HH:mm"))
+                        .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                  }
+                  .padding(.vertical, 5).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Открыть заметку: \(URL(fileURLWithPath: reminder.path).deletingPathExtension().lastPathComponent)")
+                .accessibilityValue(DayPlanCalendar.label(reminder.date, template: "d MMM HH:mm"))
+              }
+            }
+          }
         }
       }
       if let error = model.error { Text(error).font(.caption).foregroundStyle(.red) }
@@ -1468,7 +1629,8 @@ private struct DayPlanView: View {
         HStack { Spacer(); Button("Вернуть удалённое") { model.undoRemove() }.buttonStyle(.link) }
       }
     }
-    .padding(20).frame(minWidth: 420, minHeight: 360)
+    .padding(20)
+    .frame(minWidth: presentation.embedded ? 0 : 420, minHeight: presentation.embedded ? 0 : 360)
     .sheet(item: $editing) { task in
       DayPlanEditSheet(task: task) { model.update($0) }
     }
@@ -1509,7 +1671,7 @@ private struct DayPlanView: View {
       }
     }
     .padding(.horizontal, 8).padding(.vertical, 5)
-    .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+    .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 6))
   }
 
   private func addDraft() {
@@ -1657,24 +1819,86 @@ private struct DayPlanEditSheet: View {
   }
 }
 
-private final class DayPlanWindowController: NSWindowController, NSWindowDelegate {
+final class DayPlanWindowController: NSWindowController, NSWindowDelegate {
   let model: DayPlanModel
+  private let presentation: DayPlanWorkspacePresentation
+  private let hosting: NSView
+  private weak var contentHost: NSView?
+  private var hostedPins: [NSLayoutConstraint] = []
+  private var hostedActive = false
+
   init(app: NotesApp) {
     let model = DayPlanModel(store: DateDayPlanStore(defaults: app.defaults), library: app.root) { [unowned app] in app.root }
     self.model = model
+    let presentation = DayPlanWorkspacePresentation()
+    self.presentation = presentation
+    let hosting = NSHostingView(rootView: DayPlanView(model: model, presentation: presentation))
+    self.hosting = hosting
     let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 510, height: 510),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     panel.title = "План на день · SimpleNotes"
     panel.minSize = NSSize(width: 450, height: 390)
     panel.isReleasedWhenClosed = false
     panel.appearance = NSApp.appearance
-    panel.contentView = NSHostingView(rootView: DayPlanView(model: model))
+    panel.contentView = hosting
     super.init(window: panel)
     panel.delegate = self
     panel.center()
     panel.setFrameAutosaveName("SimpleNotes.DayPlan")
   }
   required init?(coder: NSCoder) { fatalError() }
-  func windowWillClose(_ notification: Notification) { model.windowVisible = false }
+  /// Move the same live SwiftUI host between Today and the independent window:
+  /// draft entry, sheet state and observed model are not copied.
+  @discardableResult
+  func host(in target: NSView) -> Bool {
+    guard let window else { return false }
+    if contentHost === target && hosting.superview === target { return true }
+    guard window.attachedSheet == nil, hosting.window?.attachedSheet == nil else { return false }
+    window.orderOut(nil)
+    if window.contentView === hosting { window.contentView = NSView() }
+    NSLayoutConstraint.deactivate(hostedPins)
+    hosting.removeFromSuperview()
+    hosting.translatesAutoresizingMaskIntoConstraints = false
+    target.addSubview(hosting)
+    hostedPins = [hosting.leadingAnchor.constraint(equalTo: target.leadingAnchor),
+      hosting.trailingAnchor.constraint(equalTo: target.trailingAnchor),
+      hosting.topAnchor.constraint(equalTo: target.topAnchor),
+      hosting.bottomAnchor.constraint(equalTo: target.bottomAnchor)]
+    NSLayoutConstraint.activate(hostedPins)
+    contentHost = target
+    presentation.embedded = true
+    return true
+  }
+
+  @discardableResult
+  func restoreStandalone() -> Bool {
+    guard let window else { return false }
+    guard window.contentView !== hosting else { return true }
+    guard hosting.window?.attachedSheet == nil else { return false }
+    NSLayoutConstraint.deactivate(hostedPins)
+    hostedPins.removeAll()
+    hosting.removeFromSuperview()
+    hosting.translatesAutoresizingMaskIntoConstraints = true
+    window.contentView = hosting
+    contentHost = nil
+    hostedActive = false
+    presentation.embedded = false
+    presentation.reminders = []
+    presentation.openReminder = nil
+    return true
+  }
+
+  func setHostedActive(_ active: Bool) {
+    hostedActive = active && contentHost != nil
+    model.windowVisible = hostedActive || window?.isVisible == true
+    if hostedActive { model.refreshCompletions() }
+  }
+
+  func updateReminders(_ items: [DayPlanUpcomingReminder], open: @escaping (String) -> Void) {
+    if items != presentation.reminders { presentation.reminders = items }
+    presentation.openReminder = open
+  }
+
+  func windowWillClose(_ notification: Notification) { model.windowVisible = hostedActive }
   func windowDidBecomeKey(_ notification: Notification) { model.refreshCompletions() }
 }

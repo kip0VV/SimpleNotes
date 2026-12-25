@@ -9,8 +9,10 @@ enum ModernPalette {
   static var sidebar: NSColor { dark ? GraphitePalette.sidebar : color("#F0F1F4") }
   static var line: NSColor { dark ? color("#35353A") : color("#E3E5EA") }
   static var text: NSColor { dark ? color("#EEEEF0") : color("#242630") }
-  static var muted: NSColor { dark ? color("#A0A0AA") : color("#727580") }
+  static var muted: NSColor { dark ? color("#A0A0AA") : color("#656973") }
   static var accent: NSColor { UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? GraphitePalette.accent : color(dark ? "#9A85E8" : "#497FE0") }
+  // All supported accent fills are bright enough for a dark foreground in either theme.
+  static var accentForeground: NSColor { color("#141414") }
   static var selection: NSColor { accent.withAlphaComponent(dark ? 0.19 : 0.12) }
   static var hover: NSColor { dark ? NSColor.white.withAlphaComponent(0.055) : NSColor.black.withAlphaComponent(0.04) }
   static var canvasHex: String { dark ? (UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#211C18" : "#1C1C1F") : "#FFFFFF" }
@@ -24,12 +26,21 @@ final class ModernButton: NSButton {
   var showsSelection = false { didSet { needsDisplay = true } }
   private var hovering = false
 
+  // The button draws its own chrome, so supply AppKit with the matching focus
+  // silhouette. AppKit controls when a keyboard focus ring is shown.
+  override class var defaultFocusRingType: NSFocusRingType { .default }
+  override var focusRingMaskBounds: NSRect { bounds.insetBy(dx: 2, dy: 2) }
+  override func drawFocusRingMask() {
+    NSColor.black.setFill()
+    NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: 6, yRadius: 6).fill()
+  }
+
   static func menuTrigger(_ label: String, target: AnyObject?, action: Selector?) -> ModernButton {
     let button = ModernButton(title: "", target: target, action: action)
     button.role = .menu
     button.setButtonType(.momentaryChange)
     button.isBordered = false
-    button.focusRingType = .none
+    button.focusRingType = .default
     button.setAccessibilityLabel(label)
     button.toolTip = label
     return button
@@ -96,7 +107,7 @@ final class ModernButton: NSButton {
     background.setFill()
     NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 7, yRadius: 7).fill()
     let color: NSColor = !isEnabled ? ModernPalette.muted.withAlphaComponent(0.5)
-      : role == .primary ? .white : role == .danger ? .systemRed
+      : role == .primary ? ModernPalette.accentForeground : role == .danger ? .systemRed
       : role == .muted && !hasTransientHighlight ? ModernPalette.muted : ModernPalette.text
     let attributes: [NSAttributedString.Key: Any] = [.font: font ?? NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: color]
     let textSize = (displayTitle as NSString).size(withAttributes: attributes)
@@ -153,7 +164,7 @@ extension NotesApp {
     outline.rowHeight = 36
     titleField.isBordered = false
     titleField.drawsBackground = false
-    titleField.focusRingType = .none
+    titleField.focusRingType = .default
     titleField.layer?.borderWidth = 0
     titleField.textColor = ModernPalette.text
     editorScroll?.borderType = .noBorder
@@ -165,7 +176,7 @@ extension NotesApp {
     previewContainer.wantsLayer = true
     previewContainer.layer?.backgroundColor = editor.backgroundColor.cgColor
     preview?.underPageBackgroundColor = editor.backgroundColor
-    searchField.focusRingType = .none
+    searchField.focusRingType = .default
     searchField.bezelStyle = .roundedBezel
     searchField.backgroundColor = ModernPalette.surface
     searchField.textColor = ModernPalette.text

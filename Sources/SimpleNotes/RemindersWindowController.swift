@@ -20,6 +20,11 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   private let formatter = DateFormatter()
   private let day = DateFormatter()
   private let navigation = NSStackView()
+  private var hostedInWorkspace = false
+  private weak var sectionControls: NSStackView?
+  private weak var headerTitle: NSView?
+  private weak var headerBell: NSView?
+  private var folderWidth: NSLayoutConstraint?
   private weak var contentHost: NSView?
   private var lastHostedSize = NSSize.zero
   private let details = NSStackView()
@@ -46,7 +51,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   }
   private func surface(_ view: NSView, radius: CGFloat = 15) {
     view.wantsLayer = true
-    view.layer?.cornerRadius = radius
+    view.layer?.cornerRadius = min(6, radius)
     view.layer?.backgroundColor = ModernPalette.surface.cgColor
   }
   private func vertical(_ group: NSStackView, _ views: [NSView], padding: CGFloat = 14) {
@@ -93,8 +98,8 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     let bell = NSImageView(image: NSImage(systemSymbolName: "bell", accessibilityDescription: nil)!)
     bell.contentTintColor = ModernPalette.accent
     let title = NSStackView()
-    vertical(title, [label("Напоминания", 16, bold: true), label("Планы, о которых стоит вспомнить вовремя", 11)], padding: 0)
-    title.spacing = 3
+    vertical(title, [label("Напоминания", 16, bold: true)], padding: 0)
+    headerTitle = title; headerBell = bell
     let header = NSStackView(views: [bell, title, NSView(), search, add])
     header.spacing = 12
     header.edgeInsets = NSEdgeInsets(top: 8, left: 18, bottom: 8, right: 14)
@@ -112,6 +117,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     sort.target = self; sort.action = #selector(changeFilter); sort.isBordered = false
     sort.font = .systemFont(ofSize: 11); sort.setAccessibilityLabel("Сортировка напоминаний")
     let controls = NSStackView(views: [segments, NSView(), sort])
+    sectionControls = controls
     controls.spacing = 4
     controls.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
     surface(controls, radius: 12)
@@ -158,7 +164,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     preview.maximumNumberOfLines = 3; preview.lineBreakMode = .byTruncatingTail
     let summary = NSStackView()
     vertical(summary, [subject, preview], padding: 10)
-    summary.wantsLayer = true; summary.layer?.cornerRadius = 10; summary.layer?.backgroundColor = ModernPalette.sidebar.cgColor
+    summary.wantsLayer = true; summary.layer?.cornerRadius = 6; summary.layer?.backgroundColor = ModernPalette.sidebar.cgColor
     for field in [when, repeatLabel, location] {
       field.font = .systemFont(ofSize: 12); field.lineBreakMode = .byTruncatingMiddle
       field.textColor = ModernPalette.text
@@ -189,6 +195,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     let settings = button("Настройки", "gearshape", #selector(NotesApp.showSettings), target: app)
     for link in links + [settings] { link.alignment = .left }
     vertical(navigation, [label("SimpleNotes", 15, bold: true)] + links + [folders, NSView(), settings])
+    folderWidth = navigation.constraints.first { ($0.firstItem as? NSView) === folders && $0.firstAttribute == .width }
     navigation.widthAnchor.constraint(equalToConstant: 186).isActive = true
     surface(navigation)
     let root = NSStackView(views: [navigation, work])
@@ -265,6 +272,28 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   func refreshHostedLayout() {
     guard let size = contentHost?.bounds.size, size != lastHostedSize else { return }
     lastHostedSize = size
+    updateButtons()
+  }
+
+  /// In standard planning the outer workspace owns the section navigation.
+  /// Keep the folder filter available and preserve its selection when mounting
+  /// the same controller. Restore the original controls when detached.
+  func setHostedInWorkspace(_ hosted: Bool) {
+    guard hosted != hostedInWorkspace, let sectionControls else { return }
+    hostedInWorkspace = hosted
+    folderWidth?.isActive = false
+    if hosted {
+      navigation.removeArrangedSubview(folders); folders.removeFromSuperview()
+      sectionControls.insertArrangedSubview(folders, at: 1)
+      folderWidth = folders.widthAnchor.constraint(equalToConstant: 126)
+    } else {
+      sectionControls.removeArrangedSubview(folders); folders.removeFromSuperview()
+      navigation.insertArrangedSubview(folders, at: max(0, navigation.arrangedSubviews.count - 2))
+      folderWidth = folders.widthAnchor.constraint(equalTo: navigation.widthAnchor, constant: -28)
+    }
+    folderWidth?.isActive = true
+    headerTitle?.isHidden = hosted; headerBell?.isHidden = hosted
+    lastHostedSize = .zero
     updateButtons()
   }
   @objc func changeFilter() { applyFilter() }
@@ -399,11 +428,12 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   }
   private func updateButtons() {
     let size = contentHost?.bounds.size ?? .zero
-    navigation.isHidden = size.width < 960
-    if navigation.isHidden && folderScope != nil {
+    navigation.isHidden = hostedInWorkspace || size.width < 960
+    if navigation.isHidden && !hostedInWorkspace && folderScope != nil {
       folderScope = nil; applyFilter(); return
     }
     details.isHidden = detailsClosed || selectedReminder == nil || size.height < 395
+      || (hostedInWorkspace && size.width < 880)
     preview.isHidden = size.height < 550
     for button in [openButton, editButton, cancelButton] { button.isEnabled = selectedReminder != nil }
     guard let selected = selectedReminder else { return }

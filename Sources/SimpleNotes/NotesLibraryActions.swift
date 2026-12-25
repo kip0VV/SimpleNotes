@@ -79,18 +79,19 @@ extension NotesApp {
       !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." || $0.hasPrefix(".") }) else { return nil }
     let url = root.appendingPathComponent(path).standardizedFileURL
     let base = root.resolvingSymlinksInPath().path
-    guard url.pathExtension.lowercased() == "md",
+    guard ["md", "markdown", "txt"].contains(url.pathExtension.lowercased()),
       url.resolvingSymlinksInPath().path.hasPrefix(base + "/"),
       (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
     return url
   }
   func publishFavoriteNotes() {
     guard defaults.bool(forKey: "widgetEnabled") else { return }
+    let key = WidgetBoardBridge.libraryKey(root)
     let notes = favoritePaths.prefix(100).compactMap { path -> WidgetBoardBridge.FavoriteNote? in
       guard let url = validatedFavoriteURL(path) else { return nil }
-      return .init(id: path, title: url.deletingPathExtension().lastPathComponent)
+      return .init(id: path, title: url.deletingPathExtension().lastPathComponent, libraryKey: key)
     }
-    WidgetBoardBridge.publishFavorites(notes)
+    WidgetBoardBridge.publishFavorites(notes, library: root)
   }
   func remapFavoritePaths(from old: String, to new: String?) {
     guard !old.isEmpty else { return }
@@ -161,7 +162,7 @@ final class WorkspaceLibraryTrash: NSButton {
       appropriateFor: app.root, create: false) { NSWorkspace.shared.open(url) }
   }
   private func draggedNote(_ sender: NSDraggingInfo) -> URL? {
-    guard let url = app.draggedURL(sender), url.pathExtension.lowercased() == "md",
+    guard let url = app.draggedURL(sender),
       app.validatedFavoriteURL(app.relativePath(url)) != nil else { return nil }
     return url
   }
@@ -191,9 +192,14 @@ extension NotesApp {
     if readingFocus.isActive { leaveReadingFocus() }
     hoverTimer?.invalidate()
     showWindow()
-    if let workspace = floatingWorkspace { workspace.setVisible("sidebar", true) }
-    else { setMenuVisible(true) }
-    searchField.stringValue = favoritesOnly ? "is:favorite" : ""
-    applySearch()
+    if nativeLibraryRowsActive, let navigation = nativeLibraryNavigation {
+      navigation.selectScope(favoritesOnly ? .favorites : .all)
+      setMenuVisible(true)
+    } else {
+      if let workspace = floatingWorkspace { workspace.setVisible("sidebar", true) }
+      else { setMenuVisible(true) }
+      searchField.stringValue = favoritesOnly ? "is:favorite" : ""
+      applySearch()
+    }
   }
 }

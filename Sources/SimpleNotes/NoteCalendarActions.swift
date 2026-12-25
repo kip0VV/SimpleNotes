@@ -185,13 +185,23 @@ extension NotesApp {
       revealNotesSidebar(favoritesOnly: true)
       return
     case "favorite":
-      guard let path = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value,
-        favoritePaths.contains(path), let url = validatedFavoriteURL(path) else { return }
+      let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems
+      // A cached or pre-redesign widget timeline can outlive a library switch.
+      // A relative path alone cannot prove which library it came from.
+      guard items?.first(where: { $0.name == "library" })?.value == WidgetBoardBridge.libraryKey(root),
+        let path = items?.first(where: { $0.name == "id" })?.value,
+        favoritePaths.contains(path), let url = validatedFavoriteURL(path) else {
+        revealNotesSidebar(favoritesOnly: true)
+        return
+      }
       if quickMode { expandQuickNote() }
       if readingFocus.isActive { leaveReadingFocus() }
       floatingWorkspace?.setVisible("editor", true)
       showWindow()
       openNote(url)
+      if currentURL == url, nativeLibraryRowsActive {
+        nativeLibraryNavigation?.selectScope(.favorites)
+      }
       return
     default: break
     }

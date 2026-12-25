@@ -54,6 +54,8 @@ notes.defaults.set(true, forKey: "sidebarHidden")
 notes.defaults.set("light", forKey: "appearance")
 notes.pendingRegularWindow = true
 notes.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+// This suite verifies the existing detached board and legacy sidebar geometry.
+notes.floatingWorkspace?.setStandardLayout(false)
 spin(0.3)
 let appWindowCount = application.windows.count
 let actionCount = notes.notesActionsMenu!.numberOfItems

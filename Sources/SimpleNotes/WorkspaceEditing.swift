@@ -54,8 +54,27 @@ final class ContextFormatBar: NSView {
     NSLayoutConstraint.activate([row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
       row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), row.centerYAnchor.constraint(equalTo: centerYAnchor)])
     isHidden = true
+    applyStyle()
   }
   required init?(coder: NSCoder) { fatalError() }
+
+  // Layer colors are resolved CGColors rather than dynamic NSColors. Repaint
+  // the existing bar immediately on theme change; do not wait for selection or
+  // layout to change, and do not update activeRange/dismissal while restyling.
+  func applyStyle() {
+    layer?.backgroundColor = ModernPalette.surface.cgColor
+    layer?.borderColor = ModernPalette.line.cgColor
+    func repaint(_ view: NSView) {
+      view.needsDisplay = true
+      view.subviews.forEach(repaint)
+    }
+    repaint(self)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    applyStyle()
+  }
   @objc private func formatItem(_ item: NSMenuItem) {
     app.formatText(item.tag, range: activeRange)
   }
@@ -80,8 +99,6 @@ final class ContextFormatBar: NSView {
     heading.selectItem(at: min(6, hashes))
     if dismissed != selected { dismissed = nil }
     isHidden = dismissed != nil || !(selected.length > 0 || colored != nil || (hashes > 0 && hashes <= 6))
-    layer?.backgroundColor = ModernPalette.surface.cgColor
-    layer?.borderColor = ModernPalette.line.cgColor
   }
   @objc private func apply(_ sender: NSMenuItem) {
     let colors = ["orange", "blue", "green", "yellow", "pink", "purple"]

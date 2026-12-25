@@ -41,8 +41,15 @@ func runNoteFindChecks(notes: NotesApp) {
   precondition(notes.noteFindCount == 0 && notes.noteFindCounter.stringValue == "—")
   let find = notes.noteActions.first { $0.id == "noteFind" }!
   let library = notes.noteActions.first { $0.id == "search" }!
-  precondition(notes.actionBinding(find).0 == "f" && notes.actionBinding(library).0.isEmpty,
-               "Cmd F searches the note; library search has no default shortcut")
+  precondition(notes.actionBinding(find).0 == "f" && notes.actionBinding(find).1 == [.command] &&
+               notes.actionBinding(library).0 == "o" && notes.actionBinding(library).1 == [.command, .shift],
+               "Cmd F searches the note; Cmd Shift O opens library search")
+  let originalBindings = notes.defaults.object(forKey: "actionShortcuts")
+  notes.defaults.set(["bold": ["key": "o", "modifiers": NSEvent.ModifierFlags([.command, .shift]).rawValue]],
+                     forKey: "actionShortcuts")
+  precondition(notes.actionBinding(library).0.isEmpty, "The new default does not steal a saved custom shortcut")
+  if let originalBindings { notes.defaults.set(originalBindings, forKey: "actionShortcuts") }
+  else { notes.defaults.removeObject(forKey: "actionShortcuts") }
 
   notes.editor.string = "най**ти** текст, найти текст\n\n$$x^2$$\n\n- [ ] найти решение"
   let renderedSource = notes.editor.string

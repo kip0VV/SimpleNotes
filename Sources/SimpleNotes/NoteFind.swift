@@ -231,6 +231,7 @@ extension NotesApp {
   }
 
   func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+    if control === searchField { return handleNativeLibrarySearchCommand(commandSelector, editor: textView) }
     guard control === noteFindField else { return false }
     if commandSelector == #selector(NSResponder.insertNewline(_:)) {
       if NSApp.currentEvent?.modifierFlags.contains(.shift) == true { previousNoteMatch() }

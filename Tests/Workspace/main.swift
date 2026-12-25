@@ -26,6 +26,9 @@ spin(0.3)
 notes.window.setContentSize(NSSize(width: 1280, height: 850)); spin()
 notes.openNote(note); spin()
 guard let ws = notes.floatingWorkspace else { fatalError("No native workspace") }
+check(ws.standardLayout, "A new library starts in the standard workspace")
+// Preserve every legacy floating-panel assertion independently of standard mode.
+ws.setStandardLayout(false); spin()
 check(notes.editorScroll.superview === ws.main.body, "Original editor hosted intact")
 check(notes.sidebarView === ws.sidebar.body, "Original sidebar hosted intact")
 check(ws.main.superview === notes.window.contentView && ws.sidebar.superview === notes.window.contentView, "Both native panels in workspace")
@@ -319,5 +322,190 @@ notes.editor.setSelectedRange(NSRange(location: 5, length: 0)); ws.refreshContro
 try snapshot(notes.window.contentView!, "Нативное приложение — цвет у курсора.png")
 settings.showWindow(nil); settings.workspaceTabs?.selectTabViewItem(withIdentifier: "Панели"); spin()
 try snapshot(settings.window!.contentView!, "Нативное приложение — настройки панелей.png")
-ws.info?.close(); settings.close(); notes.window.orderOut(nil)
-print("PASS: \(checks) native workspace integration checks, original settings, renderer, quick entry and Markdown safe writes")
+ws.info?.close(); settings.close()
+
+// Standard workspace: use the same editor, library, and note data as above.
+let detachedFrames = ws.frames
+notes.window.setContentSize(NSSize(width: 1440, height: 900))
+ws.setStandardLayout(true); spin()
+ws.restoreStandardWorkspace(); spin()
+check(ws.standardLayout && ws.frames == detachedFrames, "Standard workspace does not overwrite detached layout frames")
+let nav = notes.nativeLibraryNavigation!
+check(nav.isEnabledInWorkspace && !nav.isHidden, "Standard mode exposes navigation separately from the note list")
+notes.dirty = false
+notes.loadNote(try String(contentsOf: note, encoding: .utf8), url: note)
+notes.synchronizeLibrarySelection()
+spin()
+let sourceEditor = notes.editor
+let standardText = sourceEditor.string
+let standardSelection = NSRange(location: min(3, (standardText as NSString).length), length: 0)
+sourceEditor.setSelectedRange(standardSelection)
+func selectedNoteURL() -> URL? {
+  guard notes.outline.selectedRow >= 0 else { return nil }
+  return (notes.outline.item(atRow: notes.outline.selectedRow) as? NoteNode)?.url
+}
+check(selectedNoteURL() == note, "Opening a note synchronizes active URL and list selection")
+func control(_ id: String, in view: NSView) -> NSView? {
+  if view.identifier?.rawValue == id { return view }
+  return view.subviews.lazy.compactMap { control(id, in: $0) }.first
+}
+check(control("standardLibraryNavigation", in: ws.host) === nav, "Stable navigation is present in the real window")
+for theme in ["dark", "light"] {
+  // Re-theme a fully visible, already-instantiated row in place: rebuilding a
+  // view by resizing after a theme change would hide stale attributed colors.
+  notes.window.setContentSize(NSSize(width: 1440, height: 900)); spin()
+  defaults.set(theme, forKey: "appearance")
+  notes.applyTheme(); spin()
+  let visibleRows = (0..<notes.outline.numberOfRows).compactMap { row in
+    notes.outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSTableCellView
+  }
+  let headings = visibleRows.compactMap(\.textField)
+  func luminance(_ color: NSColor?) -> CGFloat? {
+    guard let c = color?.usingColorSpace(.sRGB) else { return nil }
+    let linear = [c.redComponent, c.greenComponent, c.blueComponent].map {
+      $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+  }
+  let contrast = headings.map { field -> CGFloat in
+    var result: CGFloat = 0
+    field.effectiveAppearance.performAsCurrentDrawingAppearance {
+      guard field.attributedStringValue.length > 0 else { return }
+      let foreground = field.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+      let background = ModernPalette.sidebar
+      guard let a = luminance(foreground ?? field.textColor), let b = luminance(background) else { return }
+      result = (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+    return result
+  }
+  try snapshot(ws.host, "redesign-\(theme)-immediate-theme-change.png")
+  print("Library row contrast \(theme): \(contrast)")
+  check(!contrast.isEmpty && contrast.allSatisfy { $0 >= 4.5 },
+    "Visible library titles update contrast immediately when changing theme")
+  check(selectedNoteURL() == note, "Theme switch preserves library selection")
+  for size in [NSSize(width: 1440, height: 900), NSSize(width: 1100, height: 750)] {
+    notes.window.setContentSize(size); spin()
+    let frames = [nav.frame, ws.sidebar.frame, ws.main.frame]
+    check(!nav.isHidden && !ws.sidebar.isHidden && !ws.main.isHidden, "Three columns visible at \(Int(size.width)) points")
+    check(frames[0].maxX <= frames[1].minX + 1 && frames[1].maxX <= frames[2].minX + 1 &&
+          frames.allSatisfy { ws.host.bounds.insetBy(dx: -1, dy: -1).contains($0) }, "Visible standard columns are non-overlapping and within bounds")
+    check(ws.main.frame.width > 500, "Editor remains readable")
+    try snapshot(ws.host, "redesign-\(theme)-\(Int(size.width)).png")
+  }
+  var minimum = notes.window.frame
+  minimum.size = notes.window.minSize
+  notes.window.setFrame(minimum, display: false); spin()
+  check(nav.isHidden && ws.sidebar.isHidden && !ws.main.isHidden && ws.main.frame.width >= 560,
+        "Minimum window reserves full width for the editor")
+  try snapshot(ws.host, "redesign-\(theme)-minimum.png")
+  ws.setSidebarVisible(true); spin()
+  check(!ws.sidebar.isHidden, "An explicit library command restores the list at minimum size")
+  ws.setSidebarVisible(false); spin()
+  check(ws.sidebar.isHidden && notes.editor === sourceEditor && sourceEditor.string == standardText,
+        "Closing the list at minimum width does not rebuild or clear text")
+  notes.window.setContentSize(NSSize(width: 1440, height: 900)); spin()
+  ws.restoreStandardWorkspace(); spin()
+  check(!nav.isHidden && !ws.sidebar.isHidden, "Restore standard layout makes both columns accessible")
+}
+notes.window.makeFirstResponder(sourceEditor)
+check(notes.window.firstResponder === sourceEditor, "Editor can regain keyboard focus")
+let standardOther = fixture.appendingPathComponent("Отдельная тема/Альфа с очень длинным русским названием.md")
+let standardNested = fixture.appendingPathComponent("Отдельная тема/Внутри/Бета.md")
+try manager.createDirectory(at: standardNested.deletingLastPathComponent(), withIntermediateDirectories: true)
+try "Стандартный тест. Уникальный фрагмент для поиска.".write(to: standardOther, atomically: true, encoding: .utf8)
+try "Вложенная запись".write(to: standardNested, atomically: true, encoding: .utf8)
+var standardScanner = NoteIndexScanner(root: fixture, order: [:], cache: [:])
+notes.allNotes = try standardScanner.scan()
+nav.selectScope(.all)
+notes.setLibrarySortOrder(.title); spin()
+check(notes.tree.first?.url == standardOther && notes.tree.allSatisfy { !$0.isFolder }, "All Notes globally sorts flat entries by title")
+nav.selectScope(.folder("Отдельная тема")); spin()
+check(notes.tree.map(\.url) == [standardOther], "Folder scope shows direct child notes and not unrelated descendants")
+notes.searchField.stringValue = "уникальный фрагмент"; notes.applySearch(); spin()
+check(notes.tree.map(\.url) == [standardOther] && notes.tree.first?.snippet.contains("фрагмент") == true, "Scoped search returns a cached context fragment")
+notes.searchField.stringValue = "вложенная запись"; notes.applySearch()
+check(notes.tree.isEmpty, "Scoped search does not show notes from another folder")
+notes.window.makeKeyAndOrderFront(nil)
+let searchCommand = NSMenuItem(); searchCommand.representedObject = "search"
+notes.performNoteAction(searchCommand); spin()
+check(nav.scope == .all && notes.tree.map(\.url) == [standardNested], "Global search uses all indexed notes")
+if let fieldEditor = notes.searchField.currentEditor() as? NSTextView {
+  let originalURL = notes.currentURL
+  check(notes.control(notes.searchField, textView: fieldEditor, doCommandBy: #selector(NSResponder.moveDown(_:))) &&
+        notes.currentURL == originalURL, "Keyboard candidate navigation does not open a different draft")
+  check(notes.control(notes.searchField, textView: fieldEditor, doCommandBy: #selector(NSResponder.insertNewline(_:))),
+        "Return invokes the search result action")
+  check(notes.currentURL == standardNested && notes.window.firstResponder === notes.editor,
+        "Keyboard result opens the exact note and returns focus to the editor")
+} else { check(false, "Global search receives a native text field editor") }
+notes.performNoteAction(searchCommand); spin()
+if let fieldEditor = notes.searchField.currentEditor() as? NSTextView {
+  check(notes.control(notes.searchField, textView: fieldEditor, doCommandBy: #selector(NSResponder.cancelOperation(_:))) &&
+        notes.searchField.stringValue.isEmpty && selectedNoteURL() == standardNested,
+        "Escape clears the query and returns to selected note context")
+} else { check(false, "Global search can regain keyboard focus") }
+nav.selectScope(.all); spin()
+notes.openCalendarNoteURL(NoteCalendarText.link(root: fixture, path: notes.relativePath(standardOther))); spin()
+check(notes.currentURL == standardOther && selectedNoteURL() == standardOther, "Deep link opens the exact indexed note and selects it")
+let star = NSMenuItem(); star.representedObject = ["path": notes.relativePath(standardOther)]
+notes.contextFavorite(star)
+nav.selectScope(.favorites); spin()
+check(notes.tree.map(\.url).contains(standardOther), "Favorites use the same note identity as library stars")
+nav.selectScope(.recent); spin()
+check(notes.tree.first?.url == standardOther && notes.tree.count <= 10, "Recent notes preserve most-recent interaction order")
+nav.selectScope(.all); spin()
+notes.openNote(note); spin()
+check(selectedNoteURL() == note, "Returning to a note restores matching selection after scope transitions")
+let prePlanningSource = notes.editor.string
+let prePlanningSelection = notes.editor.selectedRange()
+let demoDay = DateBoardCard.day(Date())
+let nextDay = DateBoardCard.day(Calendar.current.date(byAdding: .day, value: 1, to: Date())!)
+let sampleTasks = [DayPlanTask(day: demoDay, text: "Проверить черновик", time: "09:30", completed: true),
+  DayPlanTask(day: demoDay, text: "Сравнить варианты оформления", time: "12:00"),
+  DayPlanTask(day: demoDay, text: "Записать новые идеи")]
+_ = try DateDayPlanStore(defaults: defaults).save(sampleTasks, library: fixture)
+try DateBoardStore(defaults: defaults).save([
+  DateBoardCard(day: demoDay, text: "Подготовить черновик", notePath: notes.relativePath(note), x: 80, y: 70, priority: 1),
+  DateBoardCard(day: nextDay, text: "Обсудить идеи", x: 340, y: 220, priority: 2),
+], library: fixture)
+nav.selectSection(.today); spin()
+check(ws.standardPlanning?.isActive == true && ws.standardPlanning?.section == .today && ws.main.isHidden,
+      "Today opens the native shared day plan and hides the editor without destroying it")
+try snapshot(ws.host, "redesign-today.png")
+nav.selectSection(.planning); spin()
+check(ws.standardPlanning?.section == .board && notes.dateBoardController != nil, "Planning routes to the existing date board")
+try snapshot(ws.host, "redesign-planning.png")
+nav.selectScope(.all); spin()
+check(!ws.main.isHidden && notes.editor === sourceEditor && notes.editor.string == prePlanningSource &&
+      notes.editor.selectedRange() == prePlanningSelection, "Returning from Today/Planning preserves text, selection, and editor identity")
+func settingsGeometry(_ label: String) {
+  let w = settings.window!, content = w.contentView!, tabs = settings.workspaceTabs!
+  let scroll = tabs.selectedTabViewItem?.view as? NSScrollView
+  print("Settings \(label): window=\(w.frame) content=\(content.bounds) tabs=\(tabs.frame) scroll=\(String(describing: scroll?.frame)) document=\(String(describing: scroll?.documentView?.frame)) fitting=\(String(describing: scroll?.documentView?.fittingSize))")
+}
+settingsGeometry("before show")
+notes.showSettings(); settings.workspaceTabs?.selectTabViewItem(withIdentifier: "Интеграции"); spin()
+settingsGeometry("after show")
+settings.window!.contentView!.layoutSubtreeIfNeeded()
+settingsGeometry("after layout")
+check(settings.workspaceTabs?.selectedTabViewItem?.label == "Виджеты" && !settings.widgetEnabled.isEnabled,
+      "Reorganized Widgets settings expose the actual unavailable state in the isolated test bundle")
+print("Settings geometry: window=\(settings.window!.frame), content=\(settings.window!.contentView!.bounds)")
+check(settings.window!.contentView!.bounds.height >= 480, "Settings content has a usable native window height")
+try snapshot(settings.window!.contentView!, "redesign-settings-widgets.png")
+let settingsFrame = settings.window!.frame
+for item in settings.workspaceTabs!.tabViewItems {
+  settings.workspaceTabs!.selectTabViewItem(item); spin(0.06)
+  check(settings.window!.frame == settingsFrame && (item.view?.bounds.height ?? 0) >= 480,
+        "Settings pages preserve the usable window geometry: " + item.label)
+}
+settings.workspaceTabs!.selectTabViewItem(withIdentifier: "Интеграции")
+let settingsMin = settings.window!.contentMinSize
+settings.window!.setContentSize(settingsMin); spin()
+check(settings.window!.contentView!.bounds.height >= 480, "Settings content minimum prevents collapsed height")
+settings.window!.setFrame(settingsFrame, display: true); spin()
+check(settings.workspaceTabs!.selectedTabViewItem?.identifier as? String == "Интеграции", "Settings resize keeps selected page")
+settings.close()
+print("PASS standard workspace: sizes/themes, scopes/search, selection, planning continuity, truthful widget settings")
+notes.window.orderOut(nil)
+print("PASS: \(checks) native workspace integration checks, standard and detached modes, settings, renderer, quick entry and Markdown safe writes")

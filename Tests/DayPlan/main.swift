@@ -220,6 +220,38 @@ let chain = DayPlanCarryDecision(id: UUID(), fromDay: today, toDay: tomorrow, ta
 try check(DayPlanCarry.applied([chain, move], to: [old]).first?.day == tomorrow,
           "consecutive moves made with the app closed reconcile chronologically")
 try check(carryStore.load(secondary).isEmpty, "moves never cross the library boundary")
+let localCarryRoot = temporary.appendingPathComponent("LocalCarry")
+let localDismissRoot = temporary.appendingPathComponent("LocalDismiss")
+let secondPending = DayPlanTask(day: yesterday, text: "Ещё не закончено", fontSize: 17, textColor: .green)
+let localBatch = [old, secondPending, finished, openToday]
+let localCarryStore = DateDayPlanStore(defaults: defaults, readCompletions: { _ in [:] },
+    readCarryDecisions: { _ in [] }, recordSharedCarry: { _, _ in false })
+try localCarryStore.save(localBatch, library: localCarryRoot)
+let localCarried = try localCarryStore.decideCarry(true, library: localCarryRoot)
+var localSecond = secondPending; localSecond.day = today; localSecond.appliedWidgetCarryDay = today
+try check(localCarried.count == localBatch.count && localCarried.contains(moved) && localCarried.contains(localSecond) &&
+          localCarried.contains(finished) && localCarried.contains(openToday),
+          "Local Today carry preserves task identities, formatting, times and completed entries")
+try check(try localCarryStore.decideCarry(true, library: localCarryRoot) == localCarried,
+          "Repeating local carry is a no-op")
+try localCarryStore.save(localBatch, library: localDismissRoot)
+let locallyDismissed = try localCarryStore.decideCarry(false, library: localDismissRoot)
+let afterRepeatedLocalCarry = try localCarryStore.decideCarry(true, library: localDismissRoot)
+try check(locallyDismissed == localBatch && afterRepeatedLocalCarry == localBatch,
+          "Local dismissal preserves tasks and prevents another carry for the same day")
+let raceRoot = temporary.appendingPathComponent("CarryRace")
+var authoritativeCarry: [DayPlanCarryDecision] = []
+let raceStore = DateDayPlanStore(defaults: defaults, readCompletions: { _ in [:] },
+    readCarryDecisions: { _ in authoritativeCarry }, recordSharedCarry: { candidate, _ in
+      // The widget dismisses just before the app's move reaches the shared journal.
+      authoritativeCarry = [.init(id: UUID(), fromDay: candidate.fromDay, toDay: candidate.toDay, taskIDs: [])]
+      return true
+    })
+try raceStore.save(localBatch, library: raceRoot)
+let afterRace = try raceStore.decideCarry(true, library: raceRoot)
+try check(afterRace == localBatch && authoritativeCarry.first?.taskIDs.isEmpty == true,
+          "An authoritative widget dismissal wins if the app and widget race on today's carry decision")
+
 
 
 let app = NotesApp()

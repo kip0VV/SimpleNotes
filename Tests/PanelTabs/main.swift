@@ -26,6 +26,8 @@ spin(0.3)
 notes.window.setContentSize(NSSize(width: 1280, height: 850)); spin()
 notes.openNote(note); spin()
 guard let ws = notes.floatingWorkspace else { fatalError("No native workspace") }
+// These checks exercise the preserved freely movable workspace.
+ws.setStandardLayout(false); spin()
 func snapshot(_ view: NSView, _ name: String) throws {
  guard let directory = ProcessInfo.processInfo.environment["WORKSPACE_SNAPSHOTS"] else { return }
  view.layoutSubtreeIfNeeded(); view.displayIfNeeded()

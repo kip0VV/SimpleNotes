@@ -22,6 +22,68 @@ defaults.set(library.path, forKey: "notesDirectory")
 defaults.set(false, forKey: "notificationsEnabled")
 let notes = NotesApp()
 notes.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+// Standard mode must not allocate a detached board merely by opening a note.
+do {
+  let boardNote = library.appendingPathComponent("StandardBoard.md")
+  let body = "# Стандартная заметка с доской\n\nТекст сохраняется отдельно."
+  try body.write(to: boardNote, atomically: true, encoding: .utf8)
+  notes.openNote(boardNote)
+  let workspace = notes.floatingWorkspace!
+  workspace.restoreStandardWorkspace()
+  RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+  func findControl(_ id: String, _ view: NSView) -> NSView? {
+    if view.identifier?.rawValue == id { return view }
+    return view.subviews.lazy.compactMap { findControl(id, $0) }.first
+  }
+  let chrome = findControl("nativeNoteSurfaceSwitch", workspace.main) as! NativeNoteEditorChrome
+  let initialID = try FreeCanvasStore.id(for: boardNote)
+  precondition(initialID == nil)
+  chrome.refresh(forceRead: true)
+  let afterRefreshID = try FreeCanvasStore.id(for: boardNote)
+  precondition(afterRefreshID == nil, "Rendering Add Board is read-only")
+  let add = findControl("nativeAddNoteBoard", chrome) as! NSButton
+  let modes = findControl("nativeNoteBoardModes", chrome) as! NSSegmentedControl
+  precondition(!add.isHidden && modes.isHidden && add.accessibilityLabel() == "Добавить доску")
+  add.performClick(nil)
+  guard let board = workspace.canvasBoard, let id = try FreeCanvasStore.id(for: boardNote) else {
+    fatalError("Add Board did not allocate a board on explicit interaction")
+  }
+  let originalBoard = board.documentSnapshot
+  let pasteboard = NSPasteboard.withUniqueName()
+  pasteboard.setString("Вымышленный текст на доске", forType: .string)
+  precondition(board.pasteContents(from: pasteboard) && board.documentSnapshot != originalBoard)
+  let changedBoard = board.documentSnapshot
+  let surface = board.subviews.first!
+  precondition(surface.undoManager?.canUndo == true, "Board edit creates real undo state")
+  board.dispatchZoom("zoomIn")
+  let viewportKey = "freeCanvas.\(id.uuidString).viewport"
+  let viewport = defaults.data(forKey: viewportKey)
+  let returnToText = findControl("canvasReturnToNote", board) as! NSButton
+  returnToText.performClick(nil)
+  precondition(workspace.canvasBoard == nil && notes.currentURL == boardNote && notes.editor.string == body)
+  precondition(!modes.isHidden && modes.selectedSegment == 0)
+  modes.selectedSegment = 1
+  precondition(NSApp.sendAction(modes.action!, to: modes.target, from: modes))
+  precondition(workspace.canvasBoard === board && board.documentSnapshot == changedBoard &&
+               surface.undoManager?.canUndo == true && defaults.data(forKey: viewportKey) == viewport,
+               "Text to Board restores the same surface, undo, edited document and viewport")
+  surface.undoManager?.undo()
+  precondition(board.documentSnapshot == originalBoard, "Undo works after a Text/Board round trip")
+  returnToText.performClick(nil)
+  let store = FreeCanvasStore(root: library)
+  let replacement = FreeCanvasDocument(objects: [FreeCanvasObject(kind: .text,
+      frame: CGRect(x: 0, y: 0, width: 120, height: 50), text: "Внешнее изменение доски")])
+  try store.save(replacement, id: id)
+  modes.selectedSegment = 1
+  precondition(NSApp.sendAction(modes.action!, to: modes.target, from: modes))
+  precondition(workspace.canvasBoard !== board && workspace.canvasBoard?.documentSnapshot == replacement,
+               "A suspended canvas is not reused over updated on-disk content")
+  workspace.showRegularNote()
+  notes.openNote(file)
+  workspace.setStandardLayout(false)
+  try fm.removeItem(at: boardNote)
+  print("PASS standard Text/Board: explicit allocation, undo, viewport, same note and external change")
+}
 notes.openNote(file)
 do {
   let mode = NSApp.mainMenu?.item(withTitle: "Вид")?.submenu
@@ -70,6 +132,10 @@ do {
   precondition(abs(notes.outline.tableColumns[0].width - (initialWidth - 16)) < 6,
                "The notes column fills the clip area")
   let clipView = libraryScroll.contentView
+  // Selection may have scrolled to the bottom during the preceding board test.
+  // Start the downward thumb gesture from the top of the document.
+  clipView.scroll(to: CGPoint(x: clipView.bounds.minX, y: 0))
+  libraryScroll.reflectScrolledClipView(clipView)
   let startY = clipView.bounds.minY
   let thumbStart = thumb.thumbRect.minY
   func dragThumb(_ type: NSEvent.EventType, by dy: CGFloat) {

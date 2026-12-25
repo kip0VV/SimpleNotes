@@ -142,6 +142,7 @@ extension NotesApp {
       return
     }
     regularFrame = window.frame
+    floatingWorkspace?.beginQuickWorkspace()
     window.setFrameAutosaveName("")
     hoverTimer?.invalidate()
     animationGeneration += 1
@@ -183,9 +184,10 @@ extension NotesApp {
     window.minSize = Self.regularWindowMinimum
     window.title = "SimpleNotes"
     window.setFrame(regularFrame, display: true)
-    floatingWorkspace?.layout()
+    floatingWorkspace?.endQuickWorkspace()
     window.setFrameAutosaveName("NotesWindowLayout")
-    setMenuVisible(!defaults.bool(forKey: "sidebarHidden"))
+    if floatingWorkspace?.standardLayout == true { floatingWorkspace?.recordActiveNote() }
+    else { setMenuVisible(!defaults.bool(forKey: "sidebarHidden")) }
     changeMode()
     refreshCalendarControls()
     window.makeFirstResponder(editor)

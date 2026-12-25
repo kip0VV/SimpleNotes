@@ -21,11 +21,14 @@ extension NotesApp {
   }
 
   func refreshReminderList() {
-    guard remindersController?.window?.isVisible == true else { return }
+    floatingWorkspace?.standardPlanning?.refreshReminders()
+    let hosted = floatingWorkspace?.standardPlanning?.showingEmbeddedPanelID == "reminders"
+    guard hosted || remindersController?.window?.isVisible == true else { return }
     remindersController?.refresh(activeReminders())
   }
 
   @objc func showAllReminders() {
+    if floatingWorkspace?.showStandardPlanning(.reminders) == true { return }
     if remindersController == nil { remindersController = RemindersWindowController(app: self) }
     remindersController?.refresh(activeReminders())
     if reminderListTimer?.isValid != true {
@@ -44,6 +47,8 @@ extension NotesApp {
     guard let url = contextURL(item) else { return }
     searchField.stringValue = ""
     applySearch()
+    if quickMode { expandQuickNote() }
     openNote(url)
+    if currentURL == url { floatingWorkspace?.recordActiveNote() }
   }
 }
