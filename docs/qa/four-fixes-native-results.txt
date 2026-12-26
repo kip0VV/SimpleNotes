@@ -1,0 +1,116 @@
+PASS 1: Isolated application index ready
+PASS 2: Map closed by default
+PASS 3: Actual WebKit road map content rendered
+CAPTURE after/01-before-reading.png
+HEADER wide reading: read=Редактировать (123.0, 29.0) intrinsic=(123.0, 28.0); map=Карта (67.0, 28.0) intrinsic=(67.0, 28.0)
+PASS 4: Equal icon/font configuration in wide reading
+PASS 5: Compact control heights agree within one logical point in wide reading
+PASS 6: Rendered labels fit available controls in wide reading
+PASS 7: Content-sized controls, no oversized strip in wide reading
+PASS 8: No persistent neutral button fill in wide reading
+PASS 9: Map and reading hit areas do not overlap in wide reading
+CAPTURE after/01a-note-menu.png
+PASS 10: Create board not duplicated in note actions
+PASS 11: Common creation command remains reachable
+PASS 12: Actual dropdown selection: Вид текста
+CAPTURE after/01b-text-width-menu.png
+WIDTH OPTIONS: Комфортная ширина=Выбрано, По ширине панели=none
+PASS 13: Two explicit radio-style text width choices
+PASS 14: Exactly one checked text width
+PASS 15: Actual dropdown selection: По ширине панели
+PASS 16: Text width choice changes actual editor preference
+PASS 17: Actual dropdown selection: Вид текста
+PASS 18: New selection shown checked on reopen
+PASS 19: Actual dropdown selection: Комфортная ширина
+PASS 20: Actual menu name is «Режим фокуса»
+FOCUS ENTRY: Режим фокуса
+PASS 21: Actual note action opens focus reading overlay
+CAPTURE after/01c-focus-actual.png
+PASS 22: Overlay Re-edit exits focus directly to editor
+PASS 23: Road map rendered after width/focus changes
+PASS 24: Bottom map visible below live editor
+HEADER wide map + reading: read=Редактировать (123.0, 29.0) intrinsic=(123.0, 28.0); map=Карта (67.0, 28.0) intrinsic=(67.0, 28.0)
+PASS 25: Equal icon/font configuration in wide map + reading
+PASS 26: Compact control heights agree within one logical point in wide map + reading
+PASS 27: Rendered labels fit available controls in wide map + reading
+PASS 28: Content-sized controls, no oversized strip in wide map + reading
+PASS 29: No persistent neutral button fill in wide map + reading
+PASS 30: Map and reading hit areas do not overlap in wide map + reading
+PASS 31: Map button reflects active state
+PASS 32: Map opening does not move library or outer window
+PASS 33: Map opening preserves editor horizontal geometry
+CAPTURE after/02-open-bottom-map.png
+CAPTURE after/07-narrow-map-comparison.png
+PASS 34: Actual narrow content 640×430
+HEADER narrow reading baseline-comparable: read=Редактировать (123.0, 29.0) intrinsic=(123.0, 28.0); map=Карта (67.0, 28.0) intrinsic=(67.0, 28.0)
+PASS 35: Equal icon/font configuration in narrow reading baseline-comparable
+PASS 36: Compact control heights agree within one logical point in narrow reading baseline-comparable
+PASS 37: Rendered labels fit available controls in narrow reading baseline-comparable
+PASS 38: Content-sized controls, no oversized strip in narrow reading baseline-comparable
+PASS 39: No persistent neutral button fill in narrow reading baseline-comparable
+PASS 40: Map and reading hit areas do not overlap in narrow reading baseline-comparable
+CAPTURE after/06-narrow-reading-comparison.png
+PASS 41: No redundant reveal or collapse in permanent map header
+MAP HEADER: bottomConnectionsMapPicker=Выбрать карту, bottomConnectionsMapSearch=Поиск на карте, bottomConnectionsMapExpand=Открыть карту полностью, bottomConnectionsMapClose=Закрыть карту
+PASS 42: Only selector, search, expand and close in map header
+PASS 43: Actual right-click menu retains reveal-current and collapse commands
+PASS 44: Reveal selects current document card
+PASS 45: Actual map context menu collapse works
+PASS 46: Collapsed map reopens
+PASS 47: Actual divider increases map height
+PASS 48: Actual map picker shown
+PASS 49: Picker closes via actual Return
+PASS 50: Nondefault map selected
+PASS 51: Actual card click selects Python
+CAPTURE after/03-selected-card.png
+PASS 52: Python note rendered in same reader
+PASS 53: Transition keeps map choice, height and camera
+CAPTURE after/04-python-reading.png
+PASS 54: Map closes without changing document
+PASS 55: Closing restores original editor and library geometry
+CAPTURE after/05-closed-python.png
+PASS 56: Reopen restores explicit map, height and camera
+PASS 57: Current marker follows target document
+PASS 58: Actual narrow content 640×430
+HEADER narrow reading: read=Редактировать (123.0, 29.0) intrinsic=(123.0, 28.0); map=Карта (67.0, 28.0) intrinsic=(67.0, 28.0)
+PASS 59: Equal icon/font configuration in narrow reading
+PASS 60: Compact control heights agree within one logical point in narrow reading
+PASS 61: Rendered labels fit available controls in narrow reading
+PASS 62: Content-sized controls, no oversized strip in narrow reading
+PASS 63: No persistent neutral button fill in narrow reading
+PASS 64: Map and reading hit areas do not overlap in narrow reading
+CAPTURE after/06-narrow-reading.png
+PASS 65: Narrow map accessible
+CAPTURE after/07-narrow-map.png
+PASS 66: Wide return retains explicit height/camera after narrow
+CAPTURE after/08-before-delete.png
+CAPTURE after/10-confirm-delete-13.png
+PASS 67: Actual NSAlert confirmation clicked: В Корзину
+PASS 68: Deletion returns to previous note without blank draft
+PASS 69: Previous note retains reader mode and live WKWebView
+PASS 70: Previous Markdown rendered after deletion
+PASS 71: Deletion does not reopen explicitly closed map
+PASS 72: Previous reading heading offset restored after deletion
+PASS 73: No blank unsaved note created
+PASS 74: Only selected synthetic document moved to private trash
+PASS 75: No new Markdown file after deleting open note
+PASS 76: Every remaining original Markdown byte-identical
+PASS 77: Removed document byte-identical in private trash
+PASS 78: Deletion leaves graph composition and visual connections intact
+PASS 79: Deletion preserves editor/library geometry
+CAPTURE after/11-after-delete.png
+PASS 80: Deletion preserves chosen map, height and local camera
+PASS 81: Deleted note card remains but cannot navigate
+CAPTURE after/12-unavailable-target.png
+PASS 82: Final state previous note open, map closed
+PASS 83: Final scenario creates no documents
+CAPTURE after/12a-final-previous-note.png
+PASS 84: Explicit creation opens one actual board
+CAPTURE after/13-board-before-delete.png
+CAPTURE after/10-confirm-delete-18.png
+PASS 85: Actual NSAlert confirmation clicked: В Корзину
+PASS 86: Deleting sole board opens explicit empty Boards scope
+PASS 87: Board deletion adds no Markdown file
+PASS 88: Removed board's Markdown unchanged in private trash
+CAPTURE after/14-board-after-delete.png
+POLISH QA: 88 passed, 0 failed, captures=20, WebKit=14

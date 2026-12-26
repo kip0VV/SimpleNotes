@@ -1,0 +1,182 @@
+PASS: native index ready
+PASS: actual Notes view is All Notes
+PASS: exactly three normal documents, no board or duplicate
+PASS: folder contains note and actual nested folder
+PASS: empty folder remains reachable
+PASS: board-only folder remains, but boards do not leak into Notes
+PASS: actual outline shows proper depth
+PASS: seven actual unique rows without duplicate content
+PASS: open nested ordinary note and synchronize its selection
+PASS: ordinary library navigation does not reveal map history controls before map use
+PASS: compact aligned single-line rows
+PASS: folder body row action collapses the native outline
+PASS: collapse preserves note column and favorite-star positions
+PASS: folder body action keeps active note highlighted
+PASS: folder body row action expands and restores descendants
+PASS: expansion preserves column width and favorite position
+PASS: row action leaves native disclosure alone
+PASS: collapsed native disclosure is not toggled by row action
+PASS: collapse persists in normal Notes
+PASS: refresh keeps collapsed parent
+PASS: search keeps only matching note's ancestor chain and expands it
+PASS: search reports one actual matching document
+PASS: search expansion does not overwrite preference
+PASS: actual keyboard search command handled
+PASS: keyboard skips folder ancestors and selects only result
+PASS: search cannot match pure boards in Notes
+PASS: clearing query restores collapsed state
+PASS: expanding restores nested row
+PASS: folder-specific scope remains hierarchical
+PASS: Без папки means only immediate root notes
+PASS: favorites remains a separate flat list
+PASS: recent stays a separate flat list
+PASS: Boards remains standalone and board-only
+PASS: rename refreshes actual tree
+PASS: rename remaps collapsed path
+PASS: move refreshes actual tree
+PASS: move remaps collapsed path
+PASS: new folder appears in same hierarchy
+PASS: moved nested note selectable from tree
+PASS: note body untouched by rename/move
+PASS: favorite remaps through parent rename and move
+PASS: actual library remains visible after explicit toggle
+PASS: favorite star is present in nested row
+PASS: favorite star respects real trailing inset
+PASS: tree remains available in dark theme
+PASS: actual library remains visible after explicit toggle
+PASS: favorite star is present in nested row
+PASS: favorite star respects real trailing inset
+PASS: tree remains available in light theme
+PASS: actual library remains visible after explicit toggle
+PASS: favorite star is present in nested row
+PASS: favorite star respects real trailing inset
+PASS: tree remains available in dark theme
+PASS: actual library remains visible after explicit toggle
+PASS: favorite star is present in nested row
+PASS: favorite star respects real trailing inset
+PASS: tree remains available in light theme
+PASS: folder context omits graph document command
+PASS: contextual graph action targets clicked document, not open editor
+PASS: actual contextual menu action dispatched
+PASS: new named map opened full-size from library context
+PASS: native name dialog accepted
+PASS: new map contains exact ordinary note, not another active document
+PASS: opening graph preserves existing editor document and text
+PASS: existing map menu marks document already present
+PASS: actual contextual menu action dispatched
+PASS: existing map reopens from note context
+PASS: adding same document again selects existing card, no map write or duplicate
+PASS: same named map offered in pure Board context
+PASS: actual contextual menu action dispatched
+PASS: board added to named map
+PASS: map contains actual text and pure board IDs, no mixed document conversion
+PASS: board document bytes untouched
+PASS: ordinary visible content untouched
+PASS: actual contextual menu action dispatched
+PASS: duplicate board is idempotent as well
+PASS: actual contextual menu action dispatched
+PASS: cancelling new map leaves existing library and map unchanged
+PASS: cancelled new map assigns no document ID
+PASS: no copied or duplicate document created by contextual graph commands
+PASS: dirty active document has live editor history before assignment
+PASS: actual contextual menu action dispatched
+PASS: dirty note added after safe identity assignment
+PASS: identity allocation retains dirty buffer, selection, and undo
+PASS: disk changes only by invisible new document ID; draft isn't silently saved
+PASS: new dirty-note card is persisted with assigned stable UUID
+PASS: return to Notes restores unsaved active note
+PASS: original undo works after round-trip to graph
+PASS: drag fixture indexed
+PASS: single expanded folder, child is final visible row
+PASS: left gutter resolves to displayed root even under the only expanded folder
+PASS: root insertion guide has root indentation
+PASS: root extraction delegate accepts without Option
+PASS: extraction appears as sibling of Inner
+PASS: extracted note is at displayed root
+PASS: drop directly on folder accepted in title sort
+PASS: folder center uses native highlight rather than insertion line
+PASS: drop-on-folder moves into folder without Option
+PASS: nested note restored under Inner
+PASS: blank space below visible list targets actual library root even in sorted mode
+PASS: below-list extraction shows root-level guide
+PASS: actual library-root extraction succeeds without modifier
+PASS: source at real library root
+PASS: root note visible at depth zero
+PASS: extracted Markdown remains byte-identical with identity
+PASS: UUID survives both directions
+PASS: legacy drawing xattr and actual canvas document remain intact
+PASS: favorite remains associated with moved document
+PASS: target sibling indexed
+PASS: between nested rows transfers to their parent in title sort
+PASS: nested insertion guide is indented to destination level
+PASS: cross-parent sorted transfer accepted
+PASS: sorted transfer displays inside target folder
+PASS: title sorting determines sibling order after transfer
+PASS: same-parent reorder rejected in sorted mode
+PASS: manual fixture order indexed
+PASS: manual same-parent reorder works without Option
+PASS: manual row reorder visible
+PASS: manual reorder preserves hidden board and untouched sibling order
+PASS: collision fixture indexed
+PASS: colliding filename rejected before and during actual drop
+PASS: collision cannot overwrite either document
+PASS: folder cannot be dropped onto itself
+PASS: folder cannot move into its own descendant
+PASS: active query cannot accidentally relocate a filtered result
+PASS: favorites flat view keeps previous non-reorder policy
+PASS: recent flat view keeps previous non-reorder policy
+PASS: all no-modifier moves preserve source bytes
+PASS: deletion fixtures indexed
+PASS: ordinary navigation records exact previous document
+PASS: Real trash menu action dispatched
+PASS: Actual trash alert sequence: В Корзину
+PASS: successful text trash returns through previous navigation history
+PASS: mover and live editor now refer to correct surviving document
+PASS: deleted paths cannot remain in history
+PASS: deleted row removed immediately rather than awaiting background scan
+PASS: Real trash menu action dispatched
+PASS: Actual trash alert sequence: Отмена
+PASS: cancel preserves current URL, dirty editor, timer and filesystem
+PASS: Real trash menu action dispatched
+PASS: Actual trash alert sequence: В Корзину → Не сохранять → <error>
+PASS: failed move preserves unsaved draft, open reference, delayed timer and original file
+PASS: in-flight asynchronous save blocks trash without side effects
+PASS: Real trash menu action dispatched
+PASS: Actual trash alert sequence: В Корзину → Не сохранять
+PASS: successful dirty discard trash cancels delayed save and clears persisted deleted draft reference
+PASS: filtered deletion fixtures indexed
+PASS: actual search filter selects three text neighbors
+PASS: Real trash menu action dispatched
+PASS: Actual trash alert sequence: В Корзину
+PASS: history outside active scope ignored; previous visible neighbor opens and filter stays intact
+PASS: next neighbor remains untouched
+PASS: Real trash menu action dispatched
+PASS: Actual trash alert sequence: В Корзину
+PASS: last filtered text document leaves explicit empty surface and no draft
+PASS: empty filtered state preserves current query and scope
+PASS: save on empty text surface cannot create an automatic file
+PASS: async refresh preserves empty text surface
+PASS: deleting last filtered note creates no replacement file
+PASS: actual empty note Create button available
+PASS: explicit Create removes placeholder before editing
+PASS: explicit new note can be saved normally
+PASS: explicit Create writes only deliberate user content
+PASS: another ordinary scope/document opens after empty-state creation
+PASS: folder trash fixture indexed
+PASS: Real trash menu action dispatched
+PASS: Actual trash alert sequence: В Корзину
+PASS: folder containing current note moves as one entry and previous available note opens
+PASS: actual guarded library switch to isolated board fixture
+PASS: two pure boards indexed
+PASS: actual board editor open before trash
+PASS: Real trash menu action dispatched
+PASS: Actual trash alert sequence: В Корзину
+PASS: board trash restores previous actual board through history
+PASS: surviving board canvas data unchanged
+PASS: Real trash menu action dispatched
+PASS: Actual trash alert sequence: В Корзину
+PASS: last board deletion leaves empty board surface, not new board
+PASS: Save cannot create a board from empty board scope
+PASS: async scan retains genuinely empty board fixture
+PASS: no automatic markdown or board document created
+PASS LibraryTreeRevision: 181 checks

@@ -1043,7 +1043,6 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   let main: WorkspacePanelView
   let sidebar: WorkspacePanelView
   let read = ModernButton(title: "Чтение", target: nil, action: nil)
-  private var readWidthConstraint: NSLayoutConstraint?
   let more = ModernPopUpButton(frame: .zero, pullsDown: true)
   let viewMenu = NSMenu(title: "Вид")
   let canvasDragHandle = WorkspacePanelHeader()
@@ -1486,30 +1485,30 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     search.target = app; search.action = #selector(NotesApp.toggleNoteFind)
     search.widthAnchor.constraint(equalToConstant: 28).isActive = true
     main.controls.addArrangedSubview(search)
-    read.font = .systemFont(ofSize: 11)
-    read.role = .plain; read.target = self; read.action = #selector(toggleReading)
-    read.imagePosition = .imageLeading
+    read.configureCompactCommand()
+    read.target = self; read.action = #selector(toggleReading)
     read.identifier = NSUserInterfaceItemIdentifier("noteReadingToggle")
     read.setAccessibilityLabel("Чтение")
-    read.setContentCompressionResistancePriority(.required, for: .horizontal)
-    read.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-    readWidthConstraint = read.widthAnchor.constraint(equalToConstant: 132)
-    readWidthConstraint?.isActive = true
     more.addItem(withTitle: "Действия"); more.isBordered = false
     more.setAccessibilityLabel("Действия с заметкой")
     func add(_ title: String, _ action: Selector) {
       let item = NSMenuItem(title: title, action: action, keyEquivalent: ""); item.target = app
       more.menu?.addItem(item)
     }
-    add("Ограниченная ширина", #selector(NotesApp.toggleReadableNoteWidth))
-    add("Чтение на всё окно", #selector(NotesApp.toggleReadingFocus))
-    add("На полотно дат…", #selector(NotesApp.addCurrentNoteToDateBoard))
+    let widthMenu = NSMenu(title: "Вид текста")
+    for (title, tag) in [("Комфортная ширина", 1), ("По ширине панели", 0)] {
+      let item = NSMenuItem(title: title, action: #selector(NotesApp.chooseReadableNoteWidth(_:)), keyEquivalent: "")
+      item.tag = tag; item.target = app; widthMenu.addItem(item)
+    }
+    let width = NSMenuItem(title: "Вид текста", action: nil, keyEquivalent: "")
+    width.submenu = widthMenu; more.menu?.addItem(width)
+    add("Режим фокуса", #selector(NotesApp.toggleReadingFocus))
     let inspector = NSMenuItem(title: "Оглавление", action: #selector(toggleInspector), keyEquivalent: "")
     inspector.target = self; more.menu?.addItem(inspector)
-    let boardAction = NSMenuItem(title: "Создать доску…", action: #selector(NotesApp.showNoteBoardFromMenu), keyEquivalent: "")
-    boardAction.target = app; more.menu?.addItem(boardAction)
-
+    // Board creation is a separate document action available via the global
+    // insertion menu and Boards section, not an action on this text.
     more.menu?.addItem(.separator())
+    add("На полотно дат…", #selector(NotesApp.addCurrentNoteToDateBoard))
     add("История изменений…", #selector(NotesApp.showNoteHistory))
     add("Экспорт PDF…", #selector(NotesApp.showPDFSettings))
 
@@ -1526,14 +1525,14 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       button.isHidden = true
       main.controls.addArrangedSubview(button)
     }
-    mapButton.role = .plain; mapButton.controlSize = .small
-    mapButton.imagePosition = .imageLeading
+    mapButton.configureCompactCommand(selectedState: true)
     mapButton.image = NSImage(systemSymbolName: "point.3.connected.trianglepath.dotted", accessibilityDescription: nil)
     mapButton.target = app; mapButton.action = #selector(NotesApp.toggleBottomMap)
     mapButton.setAccessibilityIdentifier("noteBottomMapToggle")
     mapButton.setAccessibilityLabel("Карта"); mapButton.toolTip = "Открыть или закрыть карту заметки"
-    main.controls.addArrangedSubview(mapButton)
+    // Keep trailing map/menu stationary as the reading label changes width.
     main.controls.addArrangedSubview(read)
+    main.controls.addArrangedSubview(mapButton)
     let openCanvas = ModernButton()
     openCanvas.role = .plain
     openCanvas.image = NSImage(systemSymbolName: "pencil.and.outline", accessibilityDescription: nil)
@@ -1650,57 +1649,61 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       if item.action == #selector(NotesApp.toggleReadableNoteWidth) { item.state = app.readableNoteWidth ? .on : .off }
     }
   }
-  /// Keep the full label at ordinary window widths, and reserve enough
-  /// room for both modes to avoid jumping or clipping on selection. A small
-  /// docked editor may use a shorter label, then an icon with the same exact
-  /// accessibility name; the editor's viewport geometry remains untouched.
+  /// Use measured button content, not a reserved maximum-width tile.
+  /// The trailing map is independent; narrow panels compress the heading,
+  /// then the map label, before giving up the signed Reading command.
   private func updateReadingHeaderControl(reading: Bool) {
-    let fullTitle = reading ? "Редактировать" : "Чтение"
-    let font = read.font ?? .systemFont(ofSize: 11)
-    func measured(_ titles: [String]) -> CGFloat {
-      let text = titles.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-      return ceil(text) + ModernSpacing.xxl + 16 + ModernSpacing.iconGap + 2
-    }
-    let fullWidth = measured(["Редактировать", "Чтение"])
-    let shortWidth = measured(["Правка", "Чтение"])
-    let other = main.controls.arrangedSubviews.filter { $0 !== read && !$0.isHidden }
-    let otherWidth = other.reduce(CGFloat.zero) { total, view in
+    let title = reading ? "Редактировать" : "Чтение"
+    let remaining = main.controls.arrangedSubviews.filter { $0 !== read && $0 !== mapButton && !$0.isHidden }
+    let otherWidth = remaining.reduce(CGFloat.zero) { total, view in
       let intrinsic = view.intrinsicContentSize.width
       return total + (intrinsic > 0 ? intrinsic : ModernSpacing.compactControl)
-    } + CGFloat(other.count) * ModernSpacing.controlGap
+    }
+    let count = remaining.count + (read.isHidden ? 0 : 1) + (mapButton.isHidden ? 0 : 1)
     let headerWidth = main.header.bounds.width
-    // Keep room for the section title and the existing gap/spacer. Account
-    // for the close action in floating layouts as well.
-    let available = headerWidth - otherWidth - 2 * ModernSpacing.panelInset
-      - 3 * ModernSpacing.iconGap - 72 - (main.closeButton.isHidden ? 0 : 28)
-    let compact = headerWidth > 0 && available < fullWidth
-    let iconOnly = compact && available < shortWidth
-    read.imagePosition = iconOnly ? .imageOnly : .imageLeading
-    read.title = compact && reading && !iconOnly ? "Правка" : fullTitle
+    let closeWidth: CGFloat = main.closeButton.isHidden ? 0 : ModernSpacing.compactControl + ModernSpacing.iconGap
+    let available = headerWidth > 0
+      ? headerWidth - 2 * ModernSpacing.panelInset - otherWidth
+        - CGFloat(max(0, count - 1)) * ModernSpacing.controlGap
+        - closeWidth - 2 * ModernSpacing.iconGap - 40
+      : .greatestFiniteMagnitude
+    let mapWidth = mapButton.isHidden ? 0 : mapButton.compactCommandWidth(for: "Карта")
+    let mapIconWidth = mapButton.isHidden ? 0 : mapButton.compactCommandWidth(for: "", iconOnly: true)
+    var readingTitle = title
+    var readWidth = read.isHidden ? 0 : read.compactCommandWidth(for: title)
+    // Shorten the long editing label only where the complete pair cannot fit.
+    if reading && readWidth + mapWidth > available && !read.isHidden {
+      readingTitle = "Правка"; readWidth = read.compactCommandWidth(for: readingTitle)
+    }
+    let mapIconOnly = !mapButton.isHidden && readWidth + mapWidth > available
+    mapButton.imagePosition = mapIconOnly ? .imageOnly : .imageLeading
+    let actualMapWidth = mapIconOnly ? mapIconWidth : mapWidth
+    let readIconOnly = !read.isHidden && readWidth + actualMapWidth > available
+    read.imagePosition = readIconOnly ? .imageOnly : .imageLeading
+    read.title = readingTitle
     read.image = NSImage(systemSymbolName: reading ? "square.and.pencil" : "book", accessibilityDescription: nil)
-    read.setAccessibilityLabel(fullTitle)
-    read.toolTip = fullTitle
+    read.setAccessibilityLabel(title)
+    read.toolTip = title
     read.invalidateIntrinsicContentSize()
-    let width = iconOnly ? max(ModernSpacing.compactControl, read.intrinsicContentSize.width)
-      : compact ? max(shortWidth, read.intrinsicContentSize.width)
-      : max(fullWidth, read.intrinsicContentSize.width)
-    if readWidthConstraint?.constant != width { readWidthConstraint?.constant = width }
+    mapButton.invalidateIntrinsicContentSize()
   }
 
   func refreshControls(measureTitle: Bool = true) {
     let boardOnly = (app.currentDocumentKind == .board || isEmptyBoardScopeVisible) && !app.quickMode
-    let readingActive = !boardOnly && canvasBoard == nil && app.mode.selectedSegment == 1
-    mapButton.isHidden = app.quickMode || isEmptyBoardScopeVisible || app.currentURL == nil
+    let emptyDocument = isEmptyDocumentScopeVisible && !app.quickMode
+    let readingActive = !boardOnly && !emptyDocument && canvasBoard == nil && app.mode.selectedSegment == 1
+    mapButton.isHidden = app.quickMode || emptyDocument || app.currentURL == nil
     mapButton.state = bottomMapRequested ? .on : .off
     mapButton.setAccessibilityLabel(bottomMapRequested ? "Закрыть карту" : "Карта")
-    mapBackButton.isHidden = app.quickMode || (app.mapBackHistory.isEmpty && app.mapForwardHistory.isEmpty)
+    mapBackButton.isHidden = app.quickMode || app.currentURL == nil || !app.mapNavigationControlsEnabled
+      || (app.mapBackHistory.isEmpty && app.mapForwardHistory.isEmpty)
     mapForwardButton.isHidden = mapBackButton.isHidden
     mapBackButton.isEnabled = !app.mapBackHistory.isEmpty
     mapForwardButton.isEnabled = !app.mapForwardHistory.isEmpty
-    read.isHidden = boardOnly
+    read.isHidden = boardOnly || emptyDocument
     for case let button as NSButton in main.controls.arrangedSubviews
       where button.action == #selector(NotesApp.toggleNoteFind) {
-      button.isHidden = boardOnly
+      button.isHidden = boardOnly || emptyDocument
     }
     main.label.stringValue = isEmptyBoardScopeVisible ? "Доска" : (app.selectedTopicPath.isEmpty ? (boardOnly ? "Доска" : "Заметка") : app.selectedTopicPath)
     updateReadingHeaderControl(reading: readingActive)
@@ -1760,11 +1763,19 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     menuNeedsUpdate(menu)
     if menu === more.menu {
       for item in menu.items {
-        if item.action == #selector(NotesApp.showNoteBoardFromMenu) {
-          item.title = app.currentDocumentKind == .board ? "Открыть доску" : "Создать доску…"
-          item.state = canvasBoard == nil ? .off : .on
+        if let submenu = item.submenu, item.title == "Вид текста" {
+          item.isEnabled = app.currentDocumentKind != .board
+          for choice in submenu.items {
+            choice.state = (choice.tag == 1) == app.readableNoteWidth ? .on : .off
+            choice.isEnabled = item.isEnabled
+          }
         }
-        if item.action == #selector(NotesApp.toggleReadableNoteWidth) { item.state = app.readableNoteWidth ? .on : .off }
+        if item.action == #selector(NotesApp.toggleReadingFocus) {
+          item.state = app.readingFocus.isActive ? .on : .off
+        }
+        if item.action == #selector(toggleInspector) {
+          item.state = isVisible("info") ? .on : .off
+        }
       }
     }
     ModernDropdown.present(menu: menu, anchor: button, skipFirst: true)
@@ -2021,14 +2032,15 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   func updateEditorChrome() {
     let boardOnly = (app.currentDocumentKind == .board || isEmptyBoardScopeVisible) && !app.quickMode
     let boardVisible = canvasBoard != nil && !app.quickMode
+    let emptyDocument = isEmptyDocumentScopeVisible && !app.quickMode
     main.header.isHidden = app.quickMode
-    main.body.isHidden = boardVisible || boardOnly
-    boardUnavailableView?.isHidden = !boardOnly || boardVisible
-    if boardVisible || boardOnly { main.toolTip = nil }
-    read.isHidden = boardOnly
+    main.body.isHidden = boardVisible || boardOnly || emptyDocument
+    boardUnavailableView?.isHidden = !(boardOnly || emptyDocument) || boardVisible
+    if boardVisible || boardOnly || emptyDocument { main.toolTip = nil }
+    read.isHidden = boardOnly || emptyDocument
     for case let button as NSButton in main.controls.arrangedSubviews
       where button.action == #selector(NotesApp.toggleNoteFind) {
-      button.isHidden = boardOnly
+      button.isHidden = boardOnly || emptyDocument
     }
     canvasDragHandle.isLocked = locked
     canvasDragHandle.isHidden = true // The visible note header is the drag handle.
@@ -3240,6 +3252,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   func toggleBottomMap() {
     if bottomMapRequested { closeBottomMap(); return }
     guard !app.quickMode, app.currentURL != nil else { return }
+    app.mapNavigationControlsEnabled = true
     let firstOpening = bottomMapView == nil || bottomMapRoot != app.root
     let view = ensureBottomMap()
     bottomMapRequested = true; bottomMapExplicitlyCollapsed = false

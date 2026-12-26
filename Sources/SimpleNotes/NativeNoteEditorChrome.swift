@@ -67,7 +67,7 @@ extension NotesApp {
   }
 
   func setNoteReading(_ reading: Bool) {
-    guard currentDocumentKind != .board, floatingWorkspace?.isEmptyBoardScopeVisible != true else {
+    guard currentDocumentKind != .board, floatingWorkspace?.isEmptyDocumentScopeVisible != true else {
       floatingWorkspace?.canvasBoard?.focusCanvas()
       return
     }
@@ -87,12 +87,9 @@ extension NotesApp {
   func configureNoteReadingControl(_ button: ModernButton, identifier: String) {
     button.target = self
     button.action = #selector(toggleNoteReading)
-    button.imagePosition = .imageLeading
-    button.role = .plain
-    button.controlSize = .small
+    button.configureCompactCommand()
     button.focusRingType = .default
     button.setAccessibilityIdentifier(identifier)
-    button.setContentCompressionResistancePriority(.required, for: .horizontal)
     updateNoteReadingControl(button)
   }
 
@@ -133,6 +130,7 @@ extension NotesApp {
 
   @discardableResult func openGraphDocument(_ id: UUID, library: URL) -> Bool {
     guard root == library, !isMapNavigation else { return false }
+    mapNavigationControlsEnabled = true
     let previous = mapNavigationEntry()
     let reading = mode.selectedSegment == 1
     isMapNavigation = true
@@ -200,29 +198,53 @@ extension NotesApp {
     mapBackHistory = mapBackHistory.map(upgrade); mapForwardHistory = mapForwardHistory.map(upgrade)
   }
 
+  /// Use exact portable UUID or, for a note without ID, exact file identity.
+  /// A supplied snapshot is freshly scanned by the calling operation; no
+  /// title/path guessing and no fallback from a missing UUID.
+  func resolveMapHistoryEntry(_ entry: MapNavigationEntry, freshIdentities: [UUID: URL]?) -> URL? {
+    if let id = entry.id { return freshIdentities?[id] }
+    guard NoteLinkIdentity.containedRegularNote(entry.path, root: root),
+      let previousIdentity = entry.fileIdentity,
+      let currentIdentity = (try? entry.path.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier as? NSObject,
+      previousIdentity.isEqual(currentIdentity) else { return nil }
+    return entry.path
+  }
+
+  func prepareMapHistoryPresentation(_ entry: MapNavigationEntry, target: URL) {
+    pendingMapReadingPosition = entry.reading ? (target.standardizedFileURL.path, entry.readingPosition) : nil
+  }
+
+  func restoreMapHistoryPresentation(_ entry: MapNavigationEntry) {
+    guard currentDocumentKind != .board else { return }
+    setNoteReading(entry.reading)
+    if entry.reading {
+      restorePendingMapReadingPosition()
+    } else {
+      let length = (editor.string as NSString).length
+      let start = min(entry.selection.location, length)
+      editor.setSelectedRange(NSRange(location: start, length: min(entry.selection.length, length - start)))
+      editor.layoutSubtreeIfNeeded()
+      if let anchor = entry.editorAnchor { restoreEditorScrollAnchor(anchor) }
+      else {
+        let clip = editorScroll.contentView
+        let rect = clip.constrainBoundsRect(NSRect(origin: entry.editorOrigin, size: clip.bounds.size))
+        clip.scroll(to: rect.origin); editorScroll.reflectScrolledClipView(clip)
+      }
+    }
+  }
+
   @objc func mapNavigateBack() { navigateMapHistory(back: true) }
   @objc func mapNavigateForward() { navigateMapHistory(back: false) }
   private func navigateMapHistory(back: Bool) {
     guard !isMapNavigation, let entry = (back ? mapBackHistory.last : mapForwardHistory.last),
       let outgoing = mapNavigationEntry() else { return }
-    let target: URL
-    if let id = entry.id {
-      guard let resolved = try? freshMaterialIdentities(library: root)[id] else {
-        status.stringValue = "Заметка в истории недоступна"; return
-      }
-      target = resolved
-    } else {
-      guard NoteLinkIdentity.containedRegularNote(entry.path, root: root),
-        let previousIdentity = entry.fileIdentity,
-        let currentIdentity = (try? entry.path.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier as? NSObject,
-        previousIdentity.isEqual(currentIdentity) else {
-        status.stringValue = "Заметка в истории недоступна"; return
-      }
-      target = entry.path
+    let fresh = entry.id != nil ? (try? freshMaterialIdentities(library: root)) : nil
+    guard let target = resolveMapHistoryEntry(entry, freshIdentities: fresh) else {
+      status.stringValue = "Заметка в истории недоступна"; return
     }
     isMapNavigation = true
     defer { isMapNavigation = false; floatingWorkspace?.syncBottomMap() }
-    pendingMapReadingPosition = entry.reading ? (target.standardizedFileURL.path, entry.readingPosition) : nil
+    prepareMapHistoryPresentation(entry, target: target)
     openNote(target)
     guard currentURL?.standardizedFileURL == target.standardizedFileURL else {
       pendingMapReadingPosition = nil; return
@@ -232,23 +254,7 @@ extension NotesApp {
     } else {
       mapForwardHistory.removeLast(); mapBackHistory.append(updatedMapEntry(outgoing))
     }
-    if currentDocumentKind != .board {
-      setNoteReading(entry.reading)
-      if entry.reading {
-        restorePendingMapReadingPosition()
-      } else {
-        let length = (editor.string as NSString).length
-        let start = min(entry.selection.location, length)
-        editor.setSelectedRange(NSRange(location: start, length: min(entry.selection.length, length - start)))
-        editor.layoutSubtreeIfNeeded()
-        if let anchor = entry.editorAnchor { restoreEditorScrollAnchor(anchor) }
-        else {
-          let clip = editorScroll.contentView
-          let rect = clip.constrainBoundsRect(NSRect(origin: entry.editorOrigin, size: clip.bounds.size))
-          clip.scroll(to: rect.origin); editorScroll.reflectScrolledClipView(clip)
-        }
-      }
-    }
+    restoreMapHistoryPresentation(entry)
   }
 
   @objc func toggleBottomMap() { floatingWorkspace?.toggleBottomMap() }

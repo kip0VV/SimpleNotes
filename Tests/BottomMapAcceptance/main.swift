@@ -330,7 +330,41 @@ if let panStart{
   check(try Data(contentsOf:store.file)==mapBytes,"Pan does not persist composition or shared camera")
 }else{print("UNVERIFIED: no empty exposed point for bottom pan in fixture")}
 fitBottom()
+let compactHeader=find("bottomConnectionsMapHeader",w)!
+let compactHeaderButtons=descendants(compactHeader).compactMap{$0 as? NSButton}.filter{!$0.isHiddenOrHasHiddenAncestor}
+check(Set(compactHeaderButtons.compactMap{$0.identifier?.rawValue})==Set(["bottomConnectionsMapPicker","bottomConnectionsMapSearch","bottomConnectionsMapExpand","bottomConnectionsMapClose"]) && compactHeaderButtons.count==4,
+  "Compact bottom header contains only map/search and expand/close")
+check(compactHeaderButtons.allSatisfy{rect($0,w).height>=27 && rect($0,w).width>=27},"All four header controls have native compact hit targets")
+func bottomContextMenu(cardID:UUID?=nil)->NSMenu? {
+  let point:CGPoint?
+  if let cardID,let card=lower.cardRect(id:cardID) {
+    let visible=card.intersection(lower.bounds);point=visible.isEmpty ? nil : CGPoint(x:visible.midX,y:visible.midY)
+  } else {
+    let candidates=(0..<7).flatMap{y in (0..<7).map{x in CGPoint(x:lower.bounds.width*(CGFloat(x)+0.5)/7,y:lower.bounds.height*(CGFloat(y)+0.5)/7)}}
+    point=candidates.first{candidate in !lower.document.cards.contains{lower.cardRect(id:$0.id)?.contains(candidate)==true}}
+  }
+  guard let point else{return nil}
+  return lower.menu(for:mouse(.rightMouseDown,w,lower.convert(point,to:nil)))
+}
+func invokeBottomContext(_ id:String,_ menu:NSMenu)->Bool {
+  guard let item=menu.items.first(where:{$0.identifier?.rawValue==id}),item.isEnabled,let action=item.action else{return false}
+  let result=NSApp.sendAction(action,to:item.target,from:item);spin();return result
+}
+let selectionBeforeContext=lower.selectedCard
+if let mapContext=bottomContextMenu() {
+  check(mapContext.items.compactMap{$0.identifier?.rawValue}==["bottomConnectionsMapCurrent","bottomConnectionsMapCollapse"] && lower.selectedCard==selectionBeforeContext,
+    "Blank canvas opens actual map context actions without selecting or changing document")
+  require(invokeBottomContext("bottomConnectionsMapCurrent",mapContext),"Contextual show-current command is reachable")
+  check(lower.selectedCard.flatMap{lower.documentID(for:$0)}==roadID && app.currentURL==road,"Context action selects current card without opening or editing document")
+  check(try Data(contentsOf:store.file)==mapBytes,"Contextual current reveal only changes local camera")
+}else{check(false,"Blank canvas context menu available")}
+fitBottom()
 if !select(pCard,lower){fitBottom();require(select(pCard,lower),"Target card visible")}
+if let cardContext=bottomContextMenu(cardID:pCard) {
+  check(cardContext.items.map(\.title).contains("Перейти") && cardContext.items.map(\.title).contains("Открыть карту полностью") && cardContext.items.contains{$0.identifier?.rawValue=="bottomConnectionsMapCurrent"},
+    "Card context retains normal navigation plus map-level commands")
+  check(lower.selectedCard==pCard && app.currentURL==road,"Context opens exact card action without navigation")
+}else{check(false,"Real selected-card context menu available")}
 func checkActionClearance(_ window:NSWindow,_ zoomID:String) {
   guard let dock=find(zoomID,window) else{check(false,"Visible zoom dock for overlap measurement");return}
   let dr=rect(dock,window)
@@ -371,7 +405,13 @@ let resized=rect(shell,w).height
 check(resized>height+20 && same(rect(ws.sidebar,w),library0) && horizontal(rect(ws.main,w),editor0),"Divider drag changes only editor/map heights")
 check(lower.viewport==camera,"Resize preserves camera")
 capture(w,"06-resized-map",preview:preview)
-if click("bottomConnectionsMapCollapse",w){check(ws.isBottomMapCollapsed,"Explicit collapse keeps compact map header");require(click("noteBottomMapRestore",w),"Restore collapsed panel");check(!ws.isBottomMapCollapsed && near(rect(shell,w).height,resized),"Restore retains user height")}
+if let mapContext=bottomContextMenu() {
+  require(invokeBottomContext("bottomConnectionsMapCollapse",mapContext),"Context collapse command is reachable")
+  check(ws.isBottomMapCollapsed,"Explicit context collapse retains compact map header")
+  require(click("noteBottomMapRestore",w),"Restore collapsed panel")
+  check(!ws.isBottomMapCollapsed && near(rect(shell,w).height,resized) && lower.viewport==camera && ws.bottomMapView?.currentMapID==primary.id,
+    "Context collapse and restore retain user height, local camera and selected map")
+}else{check(false,"Canvas context available after resize")}
 require(click("bottomConnectionsMapExpand",w),"Expand full graph")
 require(wait("Same main window hosts full graph"){ws.isFullGraphVisible && find("connectionsMapCanvas",w) != nil},"Full map")
 let full=find("connectionsMapCanvas",w) as! ConnectionsMapCanvas
@@ -449,6 +489,10 @@ check(ws.bottomMapView?.currentMapID==empty.id && lower.document.cards.isEmpty &
 capture(w,"12-empty-map")
 app.openNote(outside);spin()
 check(app.currentURL==outside && lower.currentDocumentID==nil && ws.bottomMapView?.currentMapID==empty.id,"Note with no ID has no current card, selected map retained")
+if let mapContext=bottomContextMenu() {
+  check(mapContext.items.first(where:{$0.identifier?.rawValue=="bottomConnectionsMapCurrent"})?.isEnabled==false,
+    "Context current reveal is disabled when the note has no card")
+}else{check(false,"Empty map still exposes map context menu")}
 check(try Data(contentsOf:outside)==originals[3].1 && Data(contentsOf:store.file)==mapBytes,"Outside-note opens without ID allocation or card")
 check(surfaces(w).compactMap{$0 as? NSTextField}.contains{!$0.isHiddenOrHasHiddenAncestor && $0.stringValue=="Заметка пока не добавлена на карту"},"Visible honest no-membership status")
 capture(w,"13-note-outside-maps")

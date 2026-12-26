@@ -177,11 +177,7 @@ final class WorkspaceLibraryTrash: NSButton {
   override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { draggedNote(sender) != nil }
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     defer { highlight(false) }
-    guard var url = draggedNote(sender) else { return false }
-    if app.currentURL == url {
-      guard app.canLeaveNote(), let current = app.currentURL else { return false }
-      url = current
-    }
+    guard let url = draggedNote(sender) else { return false }
     return app.trashLibraryEntry(url, confirm: false)
   }
 }

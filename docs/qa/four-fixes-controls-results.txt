@@ -1,0 +1,4 @@
+File Doesn't Exist, Will Create: isolated test app Info.plist
+after-dark-scope-dropdown: anchor=(210.0, 752.0, 212.0, 28.0), popup=(210.0, 557.0, 212.0, 189.0), body=(0.0, 0.0, 212.0, 189.0), gap=6.0
+after-light-scope-dropdown: anchor=(210.0, 752.0, 212.0, 28.0), popup=(210.0, 557.0, 212.0, 189.0), body=(0.0, 0.0, 212.0, 189.0), gap=6.0
+PASS ControlsAudit: 72 checks, real before/after geometry, AX radio buttons, keyboard, disabled, Reduce Motion, settings popup

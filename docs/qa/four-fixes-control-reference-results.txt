@@ -1,0 +1,8 @@
+after-dark-scope-dropdown: anchor=(210.0, 752.0, 212.0, 28.0), popup=(210.0, 557.0, 212.0, 189.0), body=(0.0, 0.0, 212.0, 189.0), gap=6.0
+after-dark-library-actions: anchor=(426.0, 752.0, 28.0, 28.0), popup=(426.0, 427.0, 223.0, 319.0), body=(0.0, 0.0, 223.0, 319.0), gap=6.0
+after-dark-note-actions: anchor=(1330.0, 783.0, 32.0, 32.0), popup=(1180.0, 588.0, 182.0, 189.0), body=(0.0, 0.0, 182.0, 189.0), gap=6.0
+after-light-scope-dropdown: anchor=(210.0, 752.0, 212.0, 28.0), popup=(210.0, 557.0, 212.0, 189.0), body=(0.0, 0.0, 212.0, 189.0), gap=6.0
+after-light-library-actions: anchor=(426.0, 752.0, 28.0, 28.0), popup=(426.0, 427.0, 223.0, 319.0), body=(0.0, 0.0, 223.0, 319.0), gap=6.0
+after-light-note-actions: anchor=(1330.0, 783.0, 32.0, 32.0), popup=(1180.0, 588.0, 182.0, 189.0), body=(0.0, 0.0, 182.0, 189.0), gap=6.0
+Global board action after creation: Открыть доску, kind=board
+PASS matched native control reference: actual dashboard/header/dropdowns, pointer hover/exit, keyboard nav/return/esc, same synthetic 4-note fixture 1200×800 dark/light

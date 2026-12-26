@@ -323,7 +323,7 @@ final class ConnectionsMapCanvas: NSView {
   private(set) var selectedEdge: UUID?
   private(set) var connectionSource: UUID?
   var navigationOnly = false { didSet {
-    if navigationOnly {setAccessibilityHelp("Карта для переходов. Tab и стрелки выбирают карточку, Return открывает её; редактирование связей доступно в полном графе.")}
+    if navigationOnly {setAccessibilityHelp("Карта для переходов. Tab и стрелки выбирают карточку, Return открывает её. Контекстное меню карты (Shift-F10) позволяет показать текущую заметку и свернуть панель. Редактирование связей доступно в полном графе.")}
     needsDisplay=true; refreshSelectionActions()
   } }
   var localCamera = false
@@ -332,6 +332,9 @@ final class ConnectionsMapCanvas: NSView {
   var currentDocumentID: UUID? { didSet { updateSelection() } }
   var isInteracting: Bool { gesture != nil || viewportWork != nil }
   var onRevealFull: (() -> Void)?
+  /// The lower panel owns its navigation commands. The renderer exposes them
+  /// in both the canvas context menu and the existing selected-card menu.
+  var appendNavigationMenuItems: ((NSMenu) -> Void)?
   /// Floating siblings (tools, zoom, lower-panel status) occupy real canvas
   /// coordinates but are not part of the stored graph.
   var selectionExclusionRects: (() -> [CGRect])?
@@ -452,13 +455,39 @@ final class ConnectionsMapCanvas: NSView {
   }
   @objc private func openSelection() {if let selectedCard,canOpen(selectedCard){onOpen?(selectedCard)}}
   @objc private func showSelectionMenu(_ sender:NSButton) {
+    ModernDropdown.present(menu:selectionMenu(includeCard:true),anchor:sender)
+  }
+  private func selectionMenu(includeCard:Bool)->NSMenu {
     let menu=NSMenu()
     func item(_ title:String,_ action:Selector,_ enabled:Bool=true){let row=NSMenuItem(title:title,action:action,keyEquivalent:"");row.target=self;row.isEnabled=enabled;menu.addItem(row)}
     menu.autoenablesItems=false
-    item("Перейти",#selector(openSelection),selectedCard.map(canOpen) ?? false)
-    if navigationOnly {item("Открыть карту полностью",#selector(revealFull))}
-    else {item("Соединить",#selector(connectFromSelected));item("Убрать карточку",#selector(deleteSelection))}
-    ModernDropdown.present(menu:menu,anchor:sender)
+    if includeCard {
+      item("Перейти",#selector(openSelection),selectedCard.map(canOpen) ?? false)
+      if navigationOnly {item("Открыть карту полностью",#selector(revealFull))}
+      else {item("Соединить",#selector(connectFromSelected));item("Убрать карточку",#selector(deleteSelection))}
+    }
+    if navigationOnly,let appendNavigationMenuItems {
+      if !menu.items.isEmpty {menu.addItem(.separator())}
+      appendNavigationMenuItems(menu)
+    }
+    return menu
+  }
+  override func menu(for event:NSEvent)->NSMenu? {
+    guard navigationOnly else{return super.menu(for:event)}
+    // Blank canvas has map actions; right-clicking a card additionally offers
+    // its actual navigation actions. A blank click does not discard selection.
+    let cardID=card(at:point(event))
+    if let cardID {selectCard(cardID)}
+    return selectionMenu(includeCard:cardID != nil)
+  }
+  override func accessibilityPerformShowMenu()->Bool {
+    guard navigationOnly else{return super.accessibilityPerformShowMenu()}
+    let menu=selectionMenu(includeCard:selectedCard != nil)
+    guard !menu.items.isEmpty else{return false}
+    let visible=selectedCard.flatMap{cardRect(id:$0)}.map{$0.intersection(bounds)}
+    let anchor=visible.flatMap{$0.isEmpty ? nil : CGPoint(x:$0.midX,y:$0.midY)} ?? CGPoint(x:bounds.midX,y:bounds.midY)
+    _=menu.popUp(positioning:nil,at:anchor,in:self)
+    return true
   }
   @objc private func revealFull(){onRevealFull?()}
   @objc private func connectFromSelected(){beginConnection()}
@@ -601,6 +630,10 @@ final class ConnectionsMapCanvas: NSView {
     draggedPosition = nil; refreshSelectionActions();needsDisplay = true
   }
   override func rightMouseDown(with event:NSEvent) {
+    if navigationOnly {
+      if let menu=menu(for:event),!menu.items.isEmpty {NSMenu.popUpContextMenu(menu,with:event,for:self)}
+      return
+    }
     if let id=card(at:point(event)) {selectCard(id);if !selectedActions.isHidden {showSelectionMenu(actionsButton)}}
     else if !navigationOnly,let id=edge(at:point(event)) {selectEdge(id);let menu=NSMenu();let remove=NSMenuItem(title:"Убрать соединение",action:#selector(deleteSelection),keyEquivalent:"");remove.target=self;menu.addItem(remove);NSMenu.popUpContextMenu(menu,with:event,for:self)}
   }
@@ -646,6 +679,12 @@ final class ConnectionsMapCanvas: NSView {
     zoom(by: max(0.1, 1 + event.magnification), around: point(event), persist: false)
   }
   override func keyDown(with event: NSEvent) {
+    // Conventional keyboard context menu, scoped to this bottom canvas. The
+    // same menu is exposed by VoiceOver's show-menu accessibility action.
+    if navigationOnly,event.keyCode==109,event.modifierFlags.contains(.shift),
+      event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
+      _=accessibilityPerformShowMenu();return
+    }
     switch event.keyCode {
     case 48, 123, 124, 125, 126: // Tab/arrows cycle real cards.
       let ids = document.cards.map(\.id)
@@ -1197,9 +1236,7 @@ final class BottomConnectionsMapView: NSView {
   private var timer:Timer?
   private lazy var mapPicker=connectionsSelector(title:"Выбрать карту",target:self,action:#selector(showMapPicker(_:)),id:"bottomConnectionsMapPicker")
   private lazy var search=connectionIcon("Поиск на карте",symbol:"magnifyingglass",target:self,action:#selector(showCardSearch(_:)),id:"bottomConnectionsMapSearch")
-  private lazy var reveal=connectionIcon("Показать текущую заметку",symbol:"scope",target:self,action:#selector(showCurrent),id:"bottomConnectionsMapCurrent")
   private lazy var expandButton=connectionIcon("Открыть карту полностью",symbol:"arrow.up.right.and.arrow.down.left",target:self,action:#selector(expandMap),id:"bottomConnectionsMapExpand")
-  private lazy var collapse=connectionIcon("Свернуть карту",symbol:"chevron.down",target:self,action:#selector(collapseMap),id:"bottomConnectionsMapCollapse")
   private lazy var closeButton=connectionIcon("Закрыть карту",symbol:"xmark",target:self,action:#selector(closeMap),id:"bottomConnectionsMapClose")
   private lazy var addCurrent=ModernButton(title:"Добавить текущую заметку",target:self,action:#selector(addCurrentDocument))
   private let feedback=NSTextField(labelWithString:"")
@@ -1222,6 +1259,7 @@ final class BottomConnectionsMapView: NSView {
       if self.openDocument(id) {self.sync(currentID:self.currentDocument())}
     }
     canvas.onRevealFull={[weak self] in self?.expandMap()}
+    canvas.appendNavigationMenuItems={[weak self] menu in self?.appendMapContextItems(menu)}
     canvas.onViewport={[weak self] viewport in
       guard let self else{return true};if let id=self.currentMapID{self.cameraCache.save(viewport,for:id)};self.updateControls();return true
     }
@@ -1235,10 +1273,8 @@ final class BottomConnectionsMapView: NSView {
   required init?(coder:NSCoder){nil}
   deinit{timer?.invalidate()}
   private func setup(){
-    let graphIcon=NSImageView(image:NSImage(systemSymbolName:"point.3.connected.trianglepath.dotted",accessibilityDescription:"Карта") ?? NSImage())
-    graphIcon.contentTintColor=ModernPalette.muted
     let spacer=NSView();spacer.setContentHuggingPriority(.defaultLow,for:.horizontal)
-    let header=NSStackView(views:[graphIcon,mapPicker,search,spacer,reveal,collapse,expandButton,closeButton])
+    let header=NSStackView(views:[mapPicker,search,spacer,expandButton,closeButton])
     header.orientation = .horizontal;header.alignment = .centerY;header.spacing=ModernSpacing.controlGap
     header.identifier=NSUserInterfaceItemIdentifier("bottomConnectionsMapHeader")
     addCurrent.role = .primary;addCurrent.controlSize = .small;addCurrent.identifier=NSUserInterfaceItemIdentifier("bottomConnectionsMapAddCurrent");addCurrent.setAccessibilityLabel("Добавить текущую заметку")
@@ -1258,7 +1294,7 @@ final class BottomConnectionsMapView: NSView {
       return [self.banner,self.zoomDock].filter{!$0.isHiddenOrHasHiddenAncestor && $0.window===self.canvas.window}.map{$0.convert($0.bounds,to:self.canvas)}
     }
     NSLayoutConstraint.activate([
-      header.topAnchor.constraint(equalTo:topAnchor,constant:ModernSpacing.xs),header.leadingAnchor.constraint(equalTo:leadingAnchor,constant:ModernSpacing.md),header.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-ModernSpacing.sm),header.heightAnchor.constraint(equalToConstant:28),graphIcon.widthAnchor.constraint(equalToConstant:16),graphIcon.heightAnchor.constraint(equalToConstant:16),mapPicker.widthAnchor.constraint(lessThanOrEqualToConstant:200),mapPicker.widthAnchor.constraint(greaterThanOrEqualToConstant:80),
+      header.topAnchor.constraint(equalTo:topAnchor,constant:ModernSpacing.xs),header.leadingAnchor.constraint(equalTo:leadingAnchor,constant:ModernSpacing.md),header.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-ModernSpacing.sm),header.heightAnchor.constraint(equalToConstant:28),mapPicker.widthAnchor.constraint(lessThanOrEqualToConstant:200),mapPicker.widthAnchor.constraint(greaterThanOrEqualToConstant:80),
       canvas.topAnchor.constraint(equalTo:header.bottomAnchor,constant:ModernSpacing.xs),canvas.leadingAnchor.constraint(equalTo:leadingAnchor),canvas.trailingAnchor.constraint(equalTo:trailingAnchor),canvas.bottomAnchor.constraint(equalTo:bottomAnchor),
       banner.leadingAnchor.constraint(equalTo:leadingAnchor,constant:ModernSpacing.sm),banner.topAnchor.constraint(equalTo:canvas.topAnchor,constant:ModernSpacing.sm),banner.trailingAnchor.constraint(lessThanOrEqualTo:trailingAnchor,constant:-ModernSpacing.sm),
       zoomDock.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-ModernSpacing.sm),zoomDock.bottomAnchor.constraint(equalTo:bottomAnchor,constant:-ModernSpacing.sm),zoomLabel.widthAnchor.constraint(equalToConstant:38)
@@ -1310,8 +1346,7 @@ final class BottomConnectionsMapView: NSView {
     if !loadFailed {feedback.stringValue=record==nil ? "Заметка пока не добавлена на карту" : hasCurrent ? "" : "Заметка пока не добавлена на карту";feedback.toolTip=feedback.stringValue}
     banner.isHidden = !loadFailed && hasCurrent
     addCurrent.isHidden=loadFailed || record==nil || hasCurrent;addCurrent.isEnabled=record != nil && !loadFailed && !hasCurrent
-    search.isEnabled=record?.document.cards.isEmpty==false && !loadFailed;reveal.isEnabled=hasCurrent && !loadFailed;expandButton.isEnabled=record != nil && !loadFailed
-    collapse.isHidden=onCollapse==nil
+    search.isEnabled=record?.document.cards.isEmpty==false && !loadFailed;expandButton.isEnabled=record != nil && !loadFailed
     zoomLabel.stringValue="\(Int((canvas.viewport.zoom*100).rounded()))%"
   }
   private func present(_ popup:ConnectionsChoicePopup,anchor:NSView){picker?.close();picker=popup;popup.onClose={[weak self,weak popup] in if self?.picker===popup {self?.picker=nil}};popup.present(anchor:anchor)}
@@ -1327,6 +1362,17 @@ final class BottomConnectionsMapView: NSView {
   @objc private func addCurrentDocument(){
     guard let id=currentMapID,!loadFailed else{return}
     do{let noteID=try ensureCurrentID();let session=try ConnectionsMapSession(root:root,mapID:id);let card=try session.add(noteID:noteID,at:canvas.suggestedPosition());currentID=noteID;canvas.currentDocumentID=noteID;guard readMaps() else{return};installSelectedMap(resetCamera:false);canvas.selectCard(card);canvas.focusCard(card)}catch{feedback.stringValue=error.localizedDescription;feedback.toolTip=feedback.stringValue;banner.isHidden=false}
+  }
+  private func appendMapContextItems(_ menu:NSMenu) {
+    let reveal=NSMenuItem(title:"Показать текущую заметку",action:#selector(showCurrent),keyEquivalent:"")
+    reveal.target=self;reveal.identifier=NSUserInterfaceItemIdentifier("bottomConnectionsMapCurrent")
+    reveal.isEnabled = !loadFailed && currentID.map { id in canvas.document.cards.contains(where:{$0.noteID==id}) }==true
+    menu.addItem(reveal)
+    if onCollapse != nil {
+      let collapse=NSMenuItem(title:"Свернуть карту",action:#selector(collapseMap),keyEquivalent:"")
+      collapse.target=self;collapse.identifier=NSUserInterfaceItemIdentifier("bottomConnectionsMapCollapse")
+      menu.addItem(collapse)
+    }
   }
   @objc private func showCurrent(){
     guard let currentID else{return}

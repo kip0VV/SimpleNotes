@@ -564,6 +564,9 @@ extension FloatingWorkspace {
   }
 
   func showSavedCanvasMode(for note: URL?) {
+    // A queued nil selection must not uncover a writable editor behind an
+    // explicit empty-document state; explicit creation clears it separately.
+    if note == nil && isEmptyDocumentScopeVisible { updateEditorChrome(); return }
     if !app.quickMode, app.currentDocumentKind == .board, let note, note == app.currentURL {
       do {
         guard let id = try FreeCanvasStore.id(for: note) else {
@@ -628,26 +631,68 @@ extension FloatingWorkspace {
     boardUnavailableView?.identifier?.rawValue == "emptyBoardScope"
   }
 
+  var isEmptyNoteScopeVisible: Bool {
+    boardUnavailableView?.identifier?.rawValue == "emptyNoteScope"
+  }
+
+  var isEmptyDocumentScopeVisible: Bool {
+    isEmptyBoardScopeVisible || isEmptyNoteScopeVisible
+  }
+
+  /// Deleting the final text document is browsing an empty list, not a new
+  /// editable draft. Reuse the established native empty-board surface and
+  /// create a document only through the user's explicit action.
+  func showEmptyNoteScope(filtered: Bool) {
+    closeCanvas()
+    let create = ModernButton(title: "Создать заметку", target: app, action: #selector(NotesApp.newNote))
+    create.role = .primary
+    create.identifier = NSUserInterfaceItemIdentifier("emptyNoteCreate")
+    create.setAccessibilityIdentifier("emptyNoteCreate")
+    installBoardPlaceholder(identifier: "emptyNoteScope", iconName: "doc.text",
+      titleText: filtered ? "Нет заметок в текущем списке" : "Пока нет заметок",
+      detail: "Создай заметку или выбери другую область библиотеки.",
+      actions: [create], warning: false)
+    app.window.makeFirstResponder(create)
+  }
+
   /// Browsing the empty Board section is not creation. Retain the old
   /// document and its suspended canvas undo/viewport until the user chooses
   /// another note or explicitly creates a board.
-  func showEmptyBoardScope() {
+  func showEmptyBoardScope(filtered: Bool = false) {
     closeCanvas(preserveCurrentNote: true)
     let create = ModernButton(title: "Создать доску", target: self, action: #selector(createFromEmptyBoardScope))
     create.role = .primary
     create.identifier = NSUserInterfaceItemIdentifier("emptyBoardCreate")
     create.setAccessibilityIdentifier("emptyBoardCreate")
     installBoardPlaceholder(identifier: "emptyBoardScope", iconName: "square.on.square",
-      titleText: "Пока нет досок", detail: "Создай чистое полотно для рисунков, схем и заметок от руки.",
+      titleText: filtered ? "Нет досок в текущем списке" : "Пока нет досок",
+      detail: "Создай чистое полотно для рисунков, схем и заметок от руки.",
       actions: [create], warning: false)
     app.window.makeFirstResponder(create)
   }
 
-  func hideEmptyBoardScope() {
-    guard isEmptyBoardScopeVisible else { return }
+  func hideEmptyDocumentScope() {
+    guard isEmptyDocumentScopeVisible else { return }
     boardUnavailableView?.removeFromSuperview()
     boardUnavailableView = nil
     updateEditorChrome()
+  }
+
+  /// Filtering while the no-document surface is visible never creates a
+  /// draft or steals search focus. When a list gains documents, describe the
+  /// actual next action rather than incorrectly claiming the list is empty.
+  func updateEmptyDocumentScope(filtered: Bool, hasVisibleDocuments: Bool) {
+    guard app.currentURL == nil, isEmptyDocumentScopeVisible,
+      let placeholder = boardUnavailableView else { return }
+    let board = isEmptyBoardScopeVisible
+    func find(_ view: NSView) -> NSTextField? {
+      if let field = view as? NSTextField, field.identifier?.rawValue == "emptyScopeTitle" { return field }
+      return view.subviews.lazy.compactMap(find).first
+    }
+    let title = hasVisibleDocuments ? (board ? "Выбери доску" : "Выбери заметку")
+      : filtered ? (board ? "Нет досок в текущем списке" : "Нет заметок в текущем списке")
+      : (board ? "Пока нет досок" : "Пока нет заметок")
+    find(placeholder)?.stringValue = title
   }
 
   @objc private func createFromEmptyBoardScope() { _ = app.createBoardNote() }
@@ -672,6 +717,7 @@ extension FloatingWorkspace {
     icon.contentTintColor = warning ? .systemOrange : ModernPalette.accent
     let title = NSTextField(labelWithString: titleText)
     title.font = .systemFont(ofSize: 17, weight: .semibold)
+    title.identifier = NSUserInterfaceItemIdentifier("emptyScopeTitle")
     title.alignment = .center
     let message = NSTextField(wrappingLabelWithString: detail)
     message.font = .systemFont(ofSize: 12)

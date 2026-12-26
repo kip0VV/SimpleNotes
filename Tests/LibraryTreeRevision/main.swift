@@ -61,6 +61,7 @@ check(outline.level(forRow: row(deep)) == 2 && outline.level(forRow: row(text)) 
 check(outline.numberOfRows == 7, "seven actual unique rows without duplicate content")
 app.openNote(deep)
 check(app.currentURL == node(deep)?.url && outline.selectedRow == row(deep), "open nested ordinary note and synchronize its selection")
+check(!app.mapNavigationControlsEnabled, "ordinary library navigation does not reveal map history controls before map use")
 check(abs(outline.rect(ofRow: row(deep)).height - outline.rect(ofRow: row(nested)).height) <= 1, "compact aligned single-line rows")
 // Exercise the actual AppKit row action and disclosure geometry at fixed width.
 app.openNote(ordinary); spin()
@@ -440,4 +441,200 @@ nav.selectScope(.recent)
 check(validate(collision, nil, 0) == [], "recent flat view keeps previous non-reorder policy")
 nav.selectScope(.all)
 check((try? String(contentsOf: nestedDrag, encoding: .utf8)) == dragBody, "all no-modifier moves preserve source bytes")
+// Document deletion uses the real menu/alert and guarded app transaction.
+// The sole filesystem side effect is redirected into a private fixture folder.
+let privateTrash = parent.appendingPathComponent("SyntheticTrash", isDirectory: true)
+try manager.createDirectory(at: privateTrash, withIntermediateDirectories: true)
+var allowedTrashRoots = [root.resolvingSymlinksInPath().path]
+var trashedURLs: [URL] = []
+let fixtureMover: (URL) throws -> Void = { url in
+  precondition(allowedTrashRoots.contains { url.resolvingSymlinksInPath().path.hasPrefix($0 + "/") },
+    "Refusing to trash anything outside synthetic libraries")
+  let destination = privateTrash.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)
+  try manager.moveItem(at: url, to: destination)
+  trashedURLs.append(url.standardizedFileURL)
+}
+app.moveLibraryItemToTrash = fixtureMover
+func answerTrashAlerts(_ expected: [String], while action: () -> Void) {
+  var answered = 0
+  var done = false
+  let deadline = Date().addingTimeInterval(6)
+  func respond() {
+    guard !done else { return }
+    if Date() > deadline {
+      if NSApp.modalWindow != nil { NSApp.abortModal() }
+      return
+    }
+    if answered < expected.count, let modal = NSApp.modalWindow, let content = modal.contentView {
+      let buttons = descendants(content).compactMap { $0 as? NSButton }
+      let wanted = expected[answered]
+      let button = wanted == "<error>" ? buttons.first(where: { ["OK", "ОК", "Хорошо"].contains($0.title) })
+        : buttons.first(where: { $0.title == wanted })
+      if let button {
+        answered += 1
+        button.performClick(nil)
+      }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now()+0.08, execute: respond)
+  }
+  DispatchQueue.main.asyncAfter(deadline: .now()+0.08, execute: respond)
+  action()
+  done = true
+  check(answered == expected.count, "Actual trash alert sequence: " + expected.joined(separator: " → "))
+}
+func trashMenuAction(_ url: URL, answers: [String]) {
+  let item = NSMenuItem(title: "Переместить в Корзину…", action: #selector(NotesApp.contextTrash(_:)), keyEquivalent: "")
+  item.target = app
+  item.representedObject = ["path": app.relativePath(url)]
+  answerTrashAlerts(answers) {
+    check(NSApp.sendAction(item.action!, to: app, from: item), "Real trash menu action dispatched")
+  }
+}
+func makeText(_ folder: URL, _ title: String, _ body: String, id: UUID? = nil) throws -> URL {
+  let url = folder.appendingPathComponent(title + ".md")
+  let raw = try id.map { try NoteLinkIdentity.attach($0, to: body) } ?? body
+  try raw.write(to: url, atomically: true, encoding: .utf8)
+  return url
+}
+func makeBoard(_ folder: URL, _ title: String) throws -> URL {
+  let url = folder.appendingPathComponent(title + ".md")
+  try NoteLinkIdentity.attachBoard(UUID(), to: "").write(to: url, atomically: true, encoding: .utf8)
+  let store = FreeCanvasStore(root: app.root)
+  let id = try store.ensureID(for: url)
+  try store.save(FreeCanvasDocument(objects: [FreeCanvasObject(kind: .text,
+    frame: CGRect(x: 0, y: 0, width: 40, height: 30), text: "Synthetic board")]), id: id)
+  return url
+}
+// Prior tests are finished; only this synthetic fixture's unsaved buffer is
+// reset, without rewriting it, before creating deletion scenarios.
+app.dirty = false
+let previousDelete = try makeText(root, "ZZ-Delete-Previous", "previous note")
+let currentDelete = try makeText(root, "ZZ-Delete-Current", "current note", id: UUID())
+app.refreshAfterFileOperation()
+wait("deletion fixtures indexed") { node(previousDelete) != nil && node(currentDelete) != nil }
+app.openNote(previousDelete); app.openNote(currentDelete)
+check(app.currentURL == currentDelete && app.mapBackHistory.last?.path == previousDelete, "ordinary navigation records exact previous document")
+trashMenuAction(currentDelete, answers: ["В Корзину"])
+check(app.currentURL == previousDelete && !manager.fileExists(atPath: currentDelete.path), "successful text trash returns through previous navigation history")
+check(trashedURLs.contains(currentDelete) && app.loadedContent == "previous note", "mover and live editor now refer to correct surviving document")
+check(!app.mapBackHistory.contains(where: { $0.path == currentDelete }) && !app.mapForwardHistory.contains(where: { $0.path == currentDelete }), "deleted paths cannot remain in history")
+check(node(currentDelete) == nil, "deleted row removed immediately rather than awaiting background scan")
+
+app.editor.setSelectedRange(NSRange(location: (app.editor.string as NSString).length, length: 0))
+app.editor.insertText(" + draft to retain", replacementRange: app.editor.selectedRange())
+let deletionDraft = app.editor.string
+let delayed = Timer.scheduledTimer(withTimeInterval: 300, repeats: false) { _ in }
+app.quickSaveTimer = delayed
+let initialMoves = trashedURLs.count
+trashMenuAction(previousDelete, answers: ["Отмена"])
+check(trashedURLs.count == initialMoves && app.currentURL == previousDelete && app.dirty &&
+  app.editor.string == deletionDraft && app.quickSaveTimer === delayed && delayed.isValid,
+  "cancel preserves current URL, dirty editor, timer and filesystem")
+app.moveLibraryItemToTrash = { _ in throw NSError(domain: "SyntheticTrash", code: 7, userInfo: [NSLocalizedDescriptionKey: "injected move failure"]) }
+trashMenuAction(previousDelete, answers: ["В Корзину", "Не сохранять", "<error>"])
+check(app.currentURL == previousDelete && app.dirty && app.editor.string == deletionDraft &&
+  app.quickSaveTimer === delayed && delayed.isValid && manager.fileExists(atPath: previousDelete.path),
+  "failed move preserves unsaved draft, open reference, delayed timer and original file")
+app.moveLibraryItemToTrash = fixtureMover
+app.saveInProgress = true
+check(!app.trashLibraryEntry(previousDelete, confirm: false) && trashedURLs.count == initialMoves &&
+  app.currentURL == previousDelete, "in-flight asynchronous save blocks trash without side effects")
+app.saveInProgress = false
+trashMenuAction(previousDelete, answers: ["В Корзину", "Не сохранять"])
+check(!manager.fileExists(atPath: previousDelete.path) && app.currentURL != previousDelete &&
+  app.quickSaveTimer == nil && !delayed.isValid && defaults.string(forKey: "draftPath") != previousDelete.path,
+  "successful dirty discard trash cancels delayed save and clears persisted deleted draft reference")
+
+let deleteFiltered = root.appendingPathComponent("DeleteFiltered", isDirectory: true)
+try manager.createDirectory(at: deleteFiltered, withIntermediateDirectories: true)
+let matchA = try makeText(deleteFiltered, "Match-A", "DELETE-FILTER-TOKEN alpha")
+let matchB = try makeText(deleteFiltered, "Match-B", "DELETE-FILTER-TOKEN beta")
+let matchC = try makeText(deleteFiltered, "Match-C", "DELETE-FILTER-TOKEN gamma")
+let solo = try makeText(deleteFiltered, "Only-Filtered-Note", "ONLY-DELETE-TOKEN")
+app.refreshAfterFileOperation()
+wait("filtered deletion fixtures indexed") { app.findNode(solo, in: app.allNotes) != nil }
+app.setLibrarySortOrder(.title)
+nav.selectScope(.folder("DeleteFiltered"))
+app.searchField.stringValue = "DELETE-FILTER-TOKEN"; app.applySearch()
+app.openNote(matchB)
+check(paths(app.tree) == ["DeleteFiltered/Match-A.md", "DeleteFiltered/Match-B.md", "DeleteFiltered/Match-C.md"], "actual search filter selects three text neighbors")
+trashMenuAction(matchB, answers: ["В Корзину"])
+check(app.currentURL == matchA && app.searchQuery == "DELETE-FILTER-TOKEN" && nav.scope == .folder("DeleteFiltered"),
+  "history outside active scope ignored; previous visible neighbor opens and filter stays intact")
+check(manager.fileExists(atPath: matchC.path), "next neighbor remains untouched")
+app.searchField.stringValue = "ONLY-DELETE-TOKEN"; app.applySearch()
+app.openNote(solo)
+let fileCountBeforeEmpty = leaves(app.allNotes).count
+trashMenuAction(solo, answers: ["В Корзину"])
+check(app.currentURL == nil && app.loadedContent == nil && app.editor.string.isEmpty && !app.dirty &&
+  app.floatingWorkspace?.isEmptyNoteScopeVisible == true, "last filtered text document leaves explicit empty surface and no draft")
+check(app.searchQuery == "ONLY-DELETE-TOKEN" && nav.scope == .folder("DeleteFiltered"), "empty filtered state preserves current query and scope")
+check(!app.saveCurrent(), "save on empty text surface cannot create an automatic file")
+app.saveNote()
+wait("async refresh preserves empty text surface") {
+  app.findNode(solo, in: app.allNotes) == nil && app.floatingWorkspace?.isEmptyNoteScopeVisible == true
+}
+check(leaves(app.allNotes).count == fileCountBeforeEmpty - 1, "deleting last filtered note creates no replacement file")
+let emptyCreate = descendants(app.window.contentView!).compactMap { $0 as? NSButton }.first {
+  $0.identifier?.rawValue == "emptyNoteCreate" && !$0.isHiddenOrHasHiddenAncestor
+}
+check(emptyCreate != nil && emptyCreate?.isEnabled == true, "actual empty note Create button available")
+emptyCreate?.performClick(nil)
+check(app.floatingWorkspace?.isEmptyNoteScopeVisible == false && app.currentURL == nil && !app.editor.isHiddenOrHasHiddenAncestor,
+  "explicit Create removes placeholder before editing")
+app.titleField.stringValue = "Explicit-Created"
+app.editor.string = "This was explicitly created"
+app.dirty = true
+check(app.saveCurrent(), "explicit new note can be saved normally")
+let createdAfterEmpty = app.currentURL!
+check((try? String(contentsOf: createdAfterEmpty, encoding: .utf8))?.contains("This was explicitly created") == true,
+  "explicit Create writes only deliberate user content")
+nav.selectScope(.all)
+app.openNote(matchC)
+check(app.currentURL == matchC && app.floatingWorkspace?.isEmptyDocumentScopeVisible == false,
+  "another ordinary scope/document opens after empty-state creation")
+
+let deleteBundle = root.appendingPathComponent("DeleteBundle", isDirectory: true)
+try manager.createDirectory(at: deleteBundle, withIntermediateDirectories: true)
+let childDelete = try makeText(deleteBundle, "Inside", "inside folder", id: UUID())
+app.refreshAfterFileOperation()
+wait("folder trash fixture indexed") { node(childDelete) != nil }
+app.openNote(matchC); app.openNote(childDelete)
+trashMenuAction(deleteBundle, answers: ["В Корзину"])
+check(!manager.fileExists(atPath: deleteBundle.path) && app.currentURL == matchC &&
+  !app.mapBackHistory.contains(where: { $0.path.path.hasPrefix(deleteBundle.path + "/") }),
+  "folder containing current note moves as one entry and previous available note opens")
+
+// Separate synthetic library with exactly two boards; no user app-group access.
+let boardFixture = parent.appendingPathComponent("DeleteBoardsLibrary", isDirectory: true)
+try manager.createDirectory(at: boardFixture, withIntermediateDirectories: true)
+allowedTrashRoots.append(boardFixture.resolvingSymlinksInPath().path)
+precondition(!WidgetBoardBridge.available, "Refusing fixture library switch with live widget bridge")
+check(app.switchLibrary(to: boardFixture), "actual guarded library switch to isolated board fixture")
+let deleteBoardA = try makeBoard(boardFixture, "Board-A")
+let deleteBoardB = try makeBoard(boardFixture, "Board-B")
+let preservedBoardID = try FreeCanvasStore.id(for: deleteBoardA)!
+let preservedBoard = try FreeCanvasStore(root: boardFixture).load(preservedBoardID)
+app.refreshAfterFileOperation()
+wait("two pure boards indexed") { app.findNode(deleteBoardB, in: app.allNotes)?.documentKind == .board }
+app.showBoardsFromLibrary()
+app.openNote(deleteBoardA); app.openNote(deleteBoardB)
+check(app.currentURL == deleteBoardB && app.currentDocumentKind == .board && app.floatingWorkspace?.canvasBoard != nil,
+  "actual board editor open before trash")
+trashMenuAction(deleteBoardB, answers: ["В Корзину"])
+check(app.currentURL == deleteBoardA && app.currentDocumentKind == .board &&
+  app.floatingWorkspace?.canvasBoardID == preservedBoardID && !manager.fileExists(atPath: deleteBoardB.path),
+  "board trash restores previous actual board through history")
+check((try? FreeCanvasStore(root: boardFixture).load(preservedBoardID)) == preservedBoard,
+  "surviving board canvas data unchanged")
+trashMenuAction(deleteBoardA, answers: ["В Корзину"])
+check(app.currentURL == nil && app.loadedContent == nil && app.floatingWorkspace?.isEmptyBoardScopeVisible == true &&
+  app.floatingWorkspace?.canvasBoard == nil && nav.scope == .boards, "last board deletion leaves empty board surface, not new board")
+check(!app.saveCurrent(), "Save cannot create a board from empty board scope")
+app.saveNote()
+wait("async scan retains genuinely empty board fixture") {
+  leaves(app.allNotes).isEmpty && app.floatingWorkspace?.isEmptyBoardScopeVisible == true
+}
+check((try? orderedNoteEntries(in: boardFixture, root: boardFixture, order: [:]).count) == 0,
+  "no automatic markdown or board document created")
 print("PASS LibraryTreeRevision: \(checks) checks")

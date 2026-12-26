@@ -19,6 +19,7 @@ knota ведёт один сопровождающий. Отдельной ве�
 | --- | --- |
 | Приложение macOS | `./scripts/build.sh --native`, `./scripts/test.sh` |
 | Окна и вкладки панелей | `./scripts/test-workspace.sh --panel-tabs` |
+| Нижняя карта, меню заметки и удаление | `bash scripts/test-bottom-map-acceptance.sh`, `bash scripts/test-controls-audit.sh`, `bash scripts/test-library-tree-revision.sh`; сквозной визуальный прогон: `bash scripts/test-polish-acceptance.sh` |
 | Свободное полотно и выделение | `bash scripts/test-free-canvas.sh` |
 | План на день | `./scripts/test-day-plan.sh` |
 | Экспорт, формулы, цвета текста | `node --test Tests/export-notes.test.cjs`, `node Tests/markdown-math.cjs`, `node Tests/note-colors.cjs` |

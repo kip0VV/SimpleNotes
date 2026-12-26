@@ -4,13 +4,10 @@ extension NotesApp {
   func configureReadingFocusButton() {
     readingFocusButton.target = self
     readingFocusButton.action = #selector(toggleReadingFocus)
+    readingFocusButton.configureCompactCommand()
     readingFocusButton.imagePosition = .imageOnly
-    readingFocusButton.isBordered = false
-    readingFocusButton.controlSize = .small
     readingFocusButton.focusRingType = .default
     readingFocusButton.setAccessibilityIdentifier("readingFocusToggle")
-    readingFocusButton.wantsLayer = true
-    readingFocusButton.layer?.cornerRadius = 7
     NSLayoutConstraint.activate([
       readingFocusButton.heightAnchor.constraint(equalToConstant: 28),
     ])
@@ -19,7 +16,7 @@ extension NotesApp {
 
   func updateReadingFocusButton() {
     let active = readingFocus.isActive
-    let title = active ? "Редактировать" : "Чтение на всё окно"
+    let title = active ? "Редактировать" : "Режим фокуса"
     readingFocusButton.title = active ? title : ""
     readingFocusButton.imagePosition = active ? .imageLeading : .imageOnly
     readingFocusButton.action = active ? #selector(toggleNoteReading) : #selector(toggleReadingFocus)
@@ -27,7 +24,6 @@ extension NotesApp {
       active ? "square.and.pencil" : "arrow.up.left.and.arrow.down.right",
       accessibilityDescription: title)
     readingFocusButton.contentTintColor = .secondaryLabelColor
-    readingFocusButton.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.9).cgColor
     readingFocusButton.setAccessibilityLabel(title)
     let action = noteActions.first { $0.id == (active ? "editor" : "readingFocus") }
     let binding = action.map { actionBinding($0).0.isEmpty ? "" : " · " + bindingLabel($0) } ?? ""

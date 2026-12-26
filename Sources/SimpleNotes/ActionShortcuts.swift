@@ -30,7 +30,7 @@ extension NotesApp {
       NoteAction(
         id: "preview", title: "Чтение", group: "Навигация", key: "p",
         modifiers: [.command, .shift]),
-      NoteAction(id: "readingFocus", title: "Чтение на всё окно", group: "Навигация", key: "f",
+      NoteAction(id: "readingFocus", title: "Режим фокуса", group: "Навигация", key: "f",
         modifiers: [.command, .shift]),
       NoteAction(id: "editor", title: "Редактировать текст", group: "Навигация", key: "e"),
       NoteAction(id: "recent", title: "Недавние заметки", group: "Навигация"),
@@ -133,7 +133,7 @@ extension NotesApp {
     insertionActionsMenu = insertion
     insertion.delegate = self
     addShortcutItems(["link", "tasks"], to: insertion)
-    addMenuCommand("Создать доску…", #selector(showNoteBoardFromMenu), to: insertion)
+    addMenuCommand("Создать отдельную доску…", #selector(showNoteBoardFromMenu), to: insertion)
     addMenuCommand("Ссылка на заметку…", #selector(showNoteLinkPickerFromMenu), to: insertion)
     let insertItem = NSMenuItem(title: "Вставка", action: nil, keyEquivalent: "")
     insertItem.submenu = insertion
@@ -439,9 +439,14 @@ extension NotesApp {
       if ["search", "editor", "preview", "readingFocus", "noteFind", "new"].contains(id) { showWorkArea() }
       else if action.formatTag != nil || ["save", "rename", "duplicate", "trash", "reminder", "cancelReminder", "noteToDateBoard", "actions", "folder", "noteFindNext", "noteFindPrevious", "zoomIn", "zoomOut", "zoomReset"].contains(id) { return }
     }
+    // When deletion leaves no active document, only explicit creation or
+    // browsing is available. Hidden editor actions cannot target a stale row.
+    if floatingWorkspace?.isEmptyDocumentScopeVisible == true &&
+      (action.formatTag != nil || ["save", "rename", "duplicate", "trash", "reminder", "cancelReminder",
+        "noteToDateBoard", "actions", "folder", "preview", "editor", "readingFocus",
+        "noteFind", "noteFindNext", "noteFindPrevious"].contains(id)) { return }
     if isBoardWorkspaceActive {
       if action.formatTag != nil || ["preview", "editor", "readingFocus", "noteFind", "noteFindNext", "noteFindPrevious"].contains(id) { return }
-      if floatingWorkspace?.isEmptyBoardScopeVisible == true && ["save", "rename", "duplicate", "trash", "reminder", "cancelReminder", "noteToDateBoard", "actions", "folder"].contains(id) { return }
     }
     if isHomeVisible && !["new", "refresh", "theme", "dates", "notifications", "autoHide"].contains(id) { showWorkArea() }
     if readingFocus.isActive && !["readingFocus", "preview", "editor", "save", "zoomIn", "zoomOut", "zoomReset",

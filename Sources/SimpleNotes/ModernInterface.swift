@@ -83,6 +83,28 @@ final class ModernButton: NSButton {
     NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: 6, yRadius: 6).fill()
   }
 
+  /// Compact signed header commands share the exact same measured footprint.
+  /// Selection is a persistent, neutral mode only when explicitly requested.
+  func configureCompactCommand(selectedState: Bool = false) {
+    role = .plain
+    font = .systemFont(ofSize: 12, weight: .medium)
+    isBordered = false
+    controlSize = .small
+    compactTitlebar = true
+    showsSelection = selectedState
+    imagePosition = .imageLeading
+    setButtonType(selectedState ? .pushOnPushOff : .momentaryChange)
+    setContentHuggingPriority(.required, for: .horizontal)
+    setContentCompressionResistancePriority(.required, for: .horizontal)
+  }
+
+  func compactCommandWidth(for title: String, iconOnly: Bool = false) -> CGFloat {
+    let height = max(ModernSpacing.compactControl, (font?.pointSize ?? 12) + ModernSpacing.lg)
+    if iconOnly || title.isEmpty { return height }
+    let text = ceil((title as NSString).size(withAttributes: [.font: font ?? NSFont.systemFont(ofSize: 12, weight: .medium)]).width)
+    return text + 2 * ModernSpacing.dense + ModernSpacing.icon + ModernSpacing.xs
+  }
+
   static func menuTrigger(_ label: String, target: AnyObject?, action: Selector?) -> ModernButton {
     let button = ModernButton(title: "", target: target, action: action)
     button.role = .menu

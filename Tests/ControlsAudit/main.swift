@@ -29,7 +29,7 @@ spin(0.5)
 app.window.setContentSize(NSSize(width:1200,height:800)); app.openNote(first); spin()
 let ws = app.floatingWorkspace!
 func descend(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descend) }
-func find(_ id: String) -> NSView? { descend(ws.host).first { $0.identifier?.rawValue == id && !$0.isHiddenOrHasHiddenAncestor } }
+func find(_ id: String) -> NSView? { descend(ws.host).first { ($0.identifier?.rawValue == id || $0.accessibilityIdentifier() == id) && !$0.isHiddenOrHasHiddenAncestor } }
 func capture(_ view: NSView, _ name: String) throws {
   guard let output = ProcessInfo.processInfo.environment["CONTROL_SNAPSHOTS"] else { fatalError("No output path") }
   view.layoutSubtreeIfNeeded(); view.displayIfNeeded()
@@ -111,9 +111,82 @@ func captureMenu(_ button:NSButton,_ name:String) throws {
   ModernDropdown.dismiss(anchoredAt:button); spin(0.25)
   precondition(menuBody()==nil && pixels(button)==idle,"Popup dismissed synchronously; idle anchor pixels unchanged")
 }
+// Use the actual note menu button and its native dropdown, not constructed menu items.
+func verifyNoteChrome(_ theme: String) throws {
+  let read = find("noteReadingToggle") as! ModernButton
+  let map = find("noteBottomMapToggle") as! ModernButton
+  let actions = ws.main.controls.arrangedSubviews.compactMap{$0 as? ModernButton}.first {
+    $0.accessibilityLabel() == "Действия с заметкой"
+  }!
+  func buttonWidth(_ button: ModernButton) -> CGFloat { button.frame.width }
+  func position(_ button: ModernButton) -> NSRect { button.convert(button.bounds, to: ws.main.header) }
+  func menuRows() -> [NSButton] { dropdownRows(menuBody()!) }
+  func select(_ title: String) {
+    guard let row = menuRows().first(where: { $0.accessibilityLabel() == title }) else {
+      fatalError("Missing real menu item: " + title)
+    }
+    row.performClick(nil); spin()
+  }
+  app.window.setContentSize(NSSize(width:1200,height:800)); spin()
+  verify(read.compactTitlebar && map.compactTitlebar && read.font == map.font && read.frame.height == map.frame.height,
+         "Reading and Map use the same compact component geometry")
+  verify(abs(buttonWidth(read) - read.intrinsicContentSize.width) <= 1 && buttonWidth(read) < 100,
+         "Reading content width is measured, not a 132-point reserved tile")
+  let mapFrame = position(map)
+  read.performClick(nil); spin()
+  verify(app.mode.selectedSegment == 1 && read.title == "Редактировать" &&
+    abs(buttonWidth(read) - read.intrinsicContentSize.width) <= 1, "Full Edit title fits its natural button width")
+  verify(abs(position(map).minX - mapFrame.minX) <= 1 && abs(buttonWidth(map) - mapFrame.width) <= 1,
+         "Dynamic label cannot stretch or relocate the trailing Map control")
+  try capture(ws.main.header, "\(prefix)-\(theme)-compact-edit-header.png")
+  read.performClick(nil); spin()
+  map.performClick(nil); spin()
+  verify(ws.bottomMapRequested && map.state == .on && map.showsSelection,
+         "Actual Map action has persistent selected appearance")
+  map.performClick(nil); spin()
+  verify(!ws.bottomMapRequested && map.state == .off, "Map deactivation clears selected state")
+  app.window.setContentSize(NSSize(width:640,height:620)); spin()
+  verify(!read.isHidden && read.imagePosition != .imageOnly && read.title == "Чтение" &&
+         abs(buttonWidth(read) - read.intrinsicContentSize.width) <= 1,
+         "Reading retains complete label at the real minimum window size")
+  try capture(ws.main.header, "\(prefix)-\(theme)-compact-640-header.png")
+  read.performClick(nil); spin()
+  verify(!read.isHidden && read.accessibilityLabel() == "Редактировать" &&
+         abs(buttonWidth(read) - read.intrinsicContentSize.width) <= 1,
+         "Minimum-size Edit retains accessible name and does not clip")
+  read.performClick(nil); spin()
+  app.window.setContentSize(NSSize(width:1200,height:800)); spin()
+  actions.performClick(nil); spin()
+  let names = menuRows().compactMap{$0.accessibilityLabel()}
+  verify(names == ["Вид текста", "Режим фокуса", "Оглавление", "На полотно дат…", "История изменений…", "Экспорт PDF…"],
+         "Actual context menu has exact requested order without global board creation: \(names)")
+  try capture(menuBody()!, "\(prefix)-\(theme)-note-actions.png")
+  let initial = app.readableNoteWidth
+  select("Вид текста")
+  let choices = menuRows()
+  let chosen = choices.first{$0.accessibilityLabel() == (initial ? "Комфортная ширина" : "По ширине панели")}!
+  verify((chosen.accessibilityValue() as? String) == "Выбрано", "Width submenu reports true current choice")
+  try capture(menuBody()!, "\(prefix)-\(theme)-text-width-menu.png")
+  select(initial ? "По ширине панели" : "Комфортная ширина")
+  verify(app.readableNoteWidth != initial && app.currentURL == first && menuBody() == nil,
+         "Selecting alternate width changes only the view preference and closes dropdown")
+  actions.performClick(nil); spin(); select("Вид текста"); select(initial ? "Комфортная ширина" : "По ширине панели")
+  verify(app.readableNoteWidth == initial, "Explicit width choice restores preference")
+  actions.performClick(nil); spin(); select("Режим фокуса")
+  verify(app.readingFocus.isActive && app.mode.selectedSegment == 1 && app.currentURL == first,
+         "Menu Focus enters actual full-window reading overlay")
+  app.readingFocusButton.performClick(nil); spin()
+  verify(!app.readingFocus.isActive && app.mode.selectedSegment == 0 && app.currentURL == first,
+         "Actual focus Edit button returns to the original document")
+  let insert = NSApp.mainMenu?.item(withTitle:"Вставка")?.submenu?.items.first {
+    $0.action == #selector(NotesApp.showNoteBoardFromMenu)
+  }
+  verify(insert != nil, "Separate board creation remains accessible in global menu")
+}
 for theme in ["dark","light"] {
   defaults.set(theme,forKey:"appearance"); app.applyTheme(); spin()
   app.showWorkArea(); app.window.setContentSize(NSSize(width:1200,height:800)); spin()
+  try verifyNoteChrome(theme)
   try capture(ws.host,"\(prefix)-\(theme)-workspace-1200.png")
   try capture(ws.sidebar,"\(prefix)-\(theme)-library-controls.png")
   try capture(ws.main.header,"\(prefix)-\(theme)-note-header.png")
