@@ -340,7 +340,16 @@ func bottomContextMenu(cardID:UUID?=nil)->NSMenu? {
   if let cardID,let card=lower.cardRect(id:cardID) {
     let visible=card.intersection(lower.bounds);point=visible.isEmpty ? nil : CGPoint(x:visible.midX,y:visible.midY)
   } else {
-    let candidates=(0..<7).flatMap{y in (0..<7).map{x in CGPoint(x:lower.bounds.width*(CGFloat(x)+0.5)/7,y:lower.bounds.height*(CGFloat(y)+0.5)/7)}}
+    // Express the same 7×7 sampling grid with explicit CGFloat temporaries.
+    // The Intel CI Swift type checker timed out solving nested map/flatMap.
+    var candidates: [CGPoint] = []
+    for y in 0..<7 {
+      let py: CGFloat = lower.bounds.height * (CGFloat(y) + 0.5) / 7
+      for x in 0..<7 {
+        let px: CGFloat = lower.bounds.width * (CGFloat(x) + 0.5) / 7
+        candidates.append(CGPoint(x: px, y: py))
+      }
+    }
     point=candidates.first{candidate in !lower.document.cards.contains{lower.cardRect(id:$0.id)?.contains(candidate)==true}}
   }
   guard let point else{return nil}

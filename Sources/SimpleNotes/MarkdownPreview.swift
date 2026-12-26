@@ -142,8 +142,17 @@ extension NotesApp {
         // WebKit can rewrap hundreds of lines when the native library panel
         // changes the viewport. Keep a live DOM range across the resize event,
         // before the next paint, without rerendering Markdown or delaying UI.
-        let noteReadingWidth=document.scrollingElement.clientWidth,noteReadingHeight=document.scrollingElement.clientHeight;
+        function noteReadingLayoutKey(){
+          const root=document.scrollingElement,rect=document.body.getBoundingClientRect();
+          return [root.clientWidth,root.clientHeight,root.scrollHeight,rect.width,rect.height].join(':');
+        }
+        let noteReadingLayout=noteReadingLayoutKey();
         let noteReadingAnchor=null,noteReadingRestoredY=null;
+        let noteReadingResizeFrame=0,noteReadingResizePasses=0;
+        function cancelNoteReadingResize(){
+          if(noteReadingResizeFrame)cancelAnimationFrame(noteReadingResizeFrame);
+          noteReadingResizeFrame=0;noteReadingResizePasses=0;
+        }
         function captureNoteReadingAnchor(){
           const root=document.scrollingElement, body=document.getElementById('body');
           if(root.scrollTop<=1)return {top:true};
@@ -171,8 +180,7 @@ extension NotesApp {
           return block?{block,offset:block.getBoundingClientRect().top}:null;
         }
         function rememberNoteReadingAnchor(){
-          noteReadingWidth=document.scrollingElement.clientWidth;
-          noteReadingHeight=document.scrollingElement.clientHeight;
+          cancelNoteReadingResize();noteReadingLayout=noteReadingLayoutKey();
           noteReadingAnchor=captureNoteReadingAnchor();noteReadingRestoredY=null;
           if(renderedIdentity){
             const body=document.getElementById('body'), anchor=noteReadingAnchor;
@@ -195,35 +203,57 @@ extension NotesApp {
           const rect=anchor.range?.startContainer.isConnected?anchor.range.getBoundingClientRect():
             anchor.block?.isConnected?anchor.block.getBoundingClientRect():null;
           if(!rect)return;
-          root.scrollTop+=rect.top-anchor.offset;
+          if(Math.abs(rect.top-anchor.offset)>0.25)root.scrollTop+=rect.top-anchor.offset;
           noteReadingRestoredY=root.scrollTop;
         }
+        function verifyNoteReadingResize(){
+          noteReadingResizeFrame=0;
+          const layout=noteReadingLayoutKey();
+          if(layout!==noteReadingLayout){noteReadingLayout=layout;noteReadingResizePasses=3;}
+          // WebKit can deliver viewport resize, body reflow and the final
+          // scrolling-tree update on distinct frames. Keep the same pre-
+          // reflow DOM range until geometry and corrected scroll settle.
+          restoreNoteReadingAnchor();scheduleNoteScroll();
+          if(--noteReadingResizePasses>0)noteReadingResizeFrame=requestAnimationFrame(verifyNoteReadingResize);
+        }
         function noteReadingDidResize(){
-          const width=document.scrollingElement.clientWidth,height=document.scrollingElement.clientHeight;
-          if(width!==noteReadingWidth||height!==noteReadingHeight){
-            noteReadingWidth=width;noteReadingHeight=height;
-            restoreNoteReadingAnchor();
+          const layout=noteReadingLayoutKey();
+          if(layout!==noteReadingLayout){
+            noteReadingLayout=layout;restoreNoteReadingAnchor();
+            noteReadingResizePasses=3;
+            if(!noteReadingResizeFrame)noteReadingResizeFrame=requestAnimationFrame(verifyNoteReadingResize);
           }
           scheduleNoteScroll();
         }
+        function userMayScrollReading(){
+          // A real user gesture takes ownership immediately, not after the
+          // resize verification frames. Its next scroll establishes a new range.
+          cancelNoteReadingResize();noteReadingLayout=noteReadingLayoutKey();noteReadingRestoredY=null;
+        }
+        window.addEventListener('wheel',userMayScrollReading,{passive:true});
+        window.addEventListener('touchstart',userMayScrollReading,{passive:true});
+        window.addEventListener('keydown',event=>{
+          if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))userMayScrollReading();
+        });
         window.addEventListener('scroll',()=>{
           const root=document.scrollingElement;
-          if(root.clientWidth!==noteReadingWidth||root.clientHeight!==noteReadingHeight){noteReadingDidResize();return;}
-          // Ignore the scroll event produced by our own correction so repeated
-          // resize ticks use the same logical character instead of drifting.
+          if(noteReadingLayoutKey()!==noteReadingLayout){noteReadingDidResize();return;}
+          // Resize-induced scroll callbacks can arrive after the resize
+          // event, even with the native tree's previous pixel offset.
+          if(noteReadingResizeFrame){restoreNoteReadingAnchor();scheduleNoteScroll();return;}
           if(noteReadingRestoredY!==null&&Math.abs(root.scrollTop-noteReadingRestoredY)<1){scheduleNoteScroll();return;}
           rememberNoteReadingAnchor();scheduleNoteScroll();
         },{passive:true});
         window.addEventListener('resize',noteReadingDidResize,{passive:true});
         if(window.ResizeObserver){
-          const watch=new ResizeObserver(scheduleNoteScroll);
-          watch.observe(document.body);
+          const watch=new ResizeObserver(noteReadingDidResize);
+          watch.observe(document.documentElement);watch.observe(document.body);
         }
         noteScrollThumb.addEventListener('pointerdown',event=>{
           if(event.button!==0)return;
           const {root,range,travel}=noteScrollMetrics();
           if(range<=0||travel<=0)return;
-          event.preventDefault();
+          event.preventDefault();userMayScrollReading();
           noteScrollThumb.setPointerCapture(event.pointerId);
           noteScrollDrag={id:event.pointerId,y:event.clientY,start:root.scrollTop,range,travel};
           noteScrollThumb.classList.add('dragging');
@@ -280,7 +310,7 @@ extension NotesApp {
         window.jumpToSourceHeading=line=>{
           const target=document.querySelector('#body [data-source-heading="'+line+'"]');
           if(!target)return false;
-          target.scrollIntoView({block:'start',behavior:'instant'});
+          target.scrollIntoView({block:'start',behavior:'instant'});rememberNoteReadingAnchor();
           return true;
         };
         function applyStoredReadingPosition(position){
@@ -345,7 +375,7 @@ extension NotesApp {
               try { id=decodeURIComponent(link.getAttribute('href').slice(1)).normalize('NFC'); }
               catch (_) { return; }
               const target=document.getElementById(id);
-              if(target)target.scrollIntoView({block:'start'});
+              if(target){target.scrollIntoView({block:'start'});rememberNoteReadingAnchor();}
             });
           });
           document.querySelectorAll('input[data-line]').forEach(input=>{

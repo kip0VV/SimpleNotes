@@ -637,4 +637,49 @@ wait("async scan retains genuinely empty board fixture") {
 }
 check((try? orderedNoteEntries(in: boardFixture, root: boardFixture, order: [:]).count) == 0,
   "no automatic markdown or board document created")
+// An empty Boards browser can also cover an existing unsaved note. Unlike
+// the genuine post-deletion empty state it retains the editor and canLeaveNote
+// must honor its explicit Save action before creating the first Board.
+let retainedNote = try makeText(boardFixture, "Retained-Note", "original body")
+app.refreshAfterFileOperation()
+wait("retained note indexed in empty Boards fixture") { app.findNode(retainedNote, in: app.allNotes) != nil }
+app.openNote(retainedNote)
+app.editor.setSelectedRange(NSRange(location: (app.editor.string as NSString).length, length: 0))
+app.editor.insertText(" + retained edit", replacementRange: app.editor.selectedRange())
+check(app.dirty && app.currentURL == retainedNote, "existing note has actual unsaved text")
+app.showBoardsFromLibrary()
+check(app.floatingWorkspace?.isEmptyBoardScopeVisible == true && app.dirty && app.currentURL == retainedNote,
+  "empty Boards browser preserves dirty existing note")
+func createFromEmptyBoardsSaving() {
+  let create = descendants(app.window.contentView!).compactMap { $0 as? NSButton }.first {
+    $0.identifier?.rawValue == "emptyBoardCreate" && !$0.isHiddenOrHasHiddenAncestor
+  }
+  check(create != nil && create?.isEnabled == true, "actual empty Boards Create button available")
+  answerTrashAlerts(["Сохранить"]) { create?.performClick(nil) }
+  check(app.currentDocumentKind == .board && app.currentURL != nil && app.floatingWorkspace?.canvasBoard != nil,
+    "explicit modal Save completes and creates requested board")
+}
+createFromEmptyBoardsSaving()
+check((try? String(contentsOf: retainedNote, encoding: .utf8)) == "original body + retained edit",
+  "modal Save while empty Boards covers existing note preserves edited bytes")
+if let createdBoard = app.currentURL {
+  wait("explicit board indexed") { app.findNode(createdBoard, in: app.allNotes)?.documentKind == .board }
+  trashMenuAction(createdBoard, answers: ["В Корзину"])
+}
+app.openNote(retainedNote)
+app.newNote()
+app.titleField.stringValue = "Retained-Draft"
+app.editor.insertText("explicit draft text", replacementRange: app.editor.selectedRange())
+check(app.dirty && app.currentURL == nil, "unsaved text draft has no URL")
+app.showBoardsFromLibrary()
+check(app.floatingWorkspace?.isEmptyBoardScopeVisible == true && app.dirty && app.currentURL == nil,
+  "empty Boards browser preserves unsaved draft")
+check(app.showNotesFromLibrary(scope: .all) && app.floatingWorkspace?.isEmptyDocumentScopeVisible == false &&
+  app.currentURL == nil && app.dirty && app.editor.string == "explicit draft text",
+  "return from empty Boards browser restores retained draft without creating a file")
+app.showBoardsFromLibrary()
+createFromEmptyBoardsSaving()
+let savedDraft = boardFixture.appendingPathComponent("Retained-Draft.md")
+check((try? String(contentsOf: savedDraft, encoding: .utf8))?.contains("explicit draft text") == true,
+  "modal Save persists deliberately authored retained draft before creating board")
 print("PASS LibraryTreeRevision: \(checks) checks")

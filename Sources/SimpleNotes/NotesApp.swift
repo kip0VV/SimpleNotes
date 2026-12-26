@@ -1191,7 +1191,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: work)
   }
   @discardableResult func saveCurrent(preservingExistingFile: Bool = false, asynchronously: Bool = false) -> Bool {
-    guard floatingWorkspace?.isEmptyDocumentScopeVisible != true else { return false }
+    // The empty Boards browser may temporarily cover a real note or draft.
+    // An explicit Save in canLeaveNote must still save that retained content.
+    if floatingWorkspace?.isEmptyDocumentScopeVisible == true, currentURL == nil, !dirty { return false }
     guard !saveInProgress else { status.stringValue = "Дождись завершения сохранения…"; return false }
     floatingWorkspace?.canvasBoard?.finishEditing()
     let body = editor.string
@@ -1607,11 +1609,18 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
           if let saved = self.savedNoteToReveal {
             self.savedNoteToReveal = nil
             if self.currentURL == saved, let node = self.findNode(saved, in: self.tree) {
-              var folder = saved.deletingLastPathComponent()
+              // Ascend normalized absolute paths, not URL representations
+              // that can retain an empty trailing component indefinitely.
+              let rootPath = (self.root.standardizedFileURL.path as NSString).standardizingPath
+              let prefix = rootPath == "/" ? "/" : rootPath + "/"
+              var folderPath = ((saved.standardizedFileURL.path as NSString).deletingLastPathComponent as NSString).standardizingPath
               var parents: [NoteNode] = []
-              while folder.path.hasPrefix(self.root.path + "/") {
+              while folderPath != rootPath, folderPath.hasPrefix(prefix) {
+                let folder = URL(fileURLWithPath: folderPath, isDirectory: true)
                 if let parent = self.findNode(folder, in: self.tree) { parents.append(parent) }
-                folder.deleteLastPathComponent()
+                let nextPath = (folderPath as NSString).deletingLastPathComponent
+                guard !nextPath.isEmpty, nextPath.count < folderPath.count else { break }
+                folderPath = nextPath
               }
               for parent in parents.reversed() { self.outline.expandItem(parent) }
               let row = self.outline.row(forItem: node)
@@ -3469,7 +3478,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     })
     let nextURL = next?.url ?? created.first
     let wasEmptyBoardScope = floatingWorkspace?.isEmptyBoardScopeVisible == true
-    let wasEmptyWithoutDocument = currentURL == nil && floatingWorkspace?.isEmptyDocumentScopeVisible == true
+    let wasEmptyWithoutDocument = currentURL == nil && !dirty && floatingWorkspace?.isEmptyDocumentScopeVisible == true
     let matchesCurrent = currentDocumentKind == kind && (currentURL != nil || kind == .note)
     // An empty board section overlays the existing note; simply entering it
     // is not a request to discard a draft or to manufacture a board file.

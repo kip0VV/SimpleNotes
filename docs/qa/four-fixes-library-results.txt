@@ -179,4 +179,21 @@ PASS: last board deletion leaves empty board surface, not new board
 PASS: Save cannot create a board from empty board scope
 PASS: async scan retains genuinely empty board fixture
 PASS: no automatic markdown or board document created
-PASS LibraryTreeRevision: 181 checks
+PASS: retained note indexed in empty Boards fixture
+PASS: existing note has actual unsaved text
+PASS: empty Boards browser preserves dirty existing note
+PASS: actual empty Boards Create button available
+PASS: Actual trash alert sequence: Сохранить
+PASS: explicit modal Save completes and creates requested board
+PASS: modal Save while empty Boards covers existing note preserves edited bytes
+PASS: explicit board indexed
+PASS: Real trash menu action dispatched
+PASS: Actual trash alert sequence: В Корзину
+PASS: unsaved text draft has no URL
+PASS: empty Boards browser preserves unsaved draft
+PASS: return from empty Boards browser restores retained draft without creating a file
+PASS: actual empty Boards Create button available
+PASS: Actual trash alert sequence: Сохранить
+PASS: explicit modal Save completes and creates requested board
+PASS: modal Save persists deliberately authored retained draft before creating board
+PASS LibraryTreeRevision: 198 checks
