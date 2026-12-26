@@ -261,4 +261,145 @@ app.showNotesFromLibrary();spin()
 check(app.currentURL==movedDeep && app.editor.string==dirtyText && app.dirty,"return to Notes restores unsaved active note")
 app.editor.undoManager?.undo()
 check(app.editor.string==beforeDirtyDisk,"original undo works after round-trip to graph")
+// Drive the actual outline's NSDraggingInfo delegate, not a second move
+// implementation. The fixture lives under the same isolated test library.
+final class LibraryNoteDrag: NSObject, NSDraggingInfo {
+  let draggingPasteboard = NSPasteboard.withUniqueName()
+  let draggingSource: Any?
+  let draggingDestinationWindow: NSWindow?
+  var draggingLocation: NSPoint
+  let draggingSourceOperationMask: NSDragOperation = .move
+  let draggedImageLocation = NSPoint.zero
+  let draggedImage: NSImage? = nil
+  let draggingSequenceNumber = 1
+  var draggingFormation: NSDraggingFormation = .none
+  var animatesToDestination = false
+  var numberOfValidItemsForDrop = 1
+  let springLoadingHighlight: NSSpringLoadingHighlight = .none
+  init(_ app: NotesApp, _ source: URL, at point: NSPoint) {
+    draggingSource = app.outline
+    draggingDestinationWindow = app.window
+    draggingLocation = app.outline.convert(point, to: nil)
+    super.init()
+    draggingPasteboard.setString(source.path, forType: app.noteDragType)
+  }
+  func slideDraggedImage(to screenPoint: NSPoint) {}
+  override func namesOfPromisedFilesDropped(atDestination dropDestination: URL) -> [String]? { nil }
+  func resetSpringLoading() {}
+  func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions = [], for view: NSView?,
+    classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+    using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+}
+
+let dragFolder = root.appendingPathComponent("DragCase", isDirectory: true)
+let inner = dragFolder.appendingPathComponent("Inner", isDirectory: true)
+try manager.createDirectory(at: inner, withIntermediateDirectories: true)
+let nestedDrag = inner.appendingPathComponent("Source.md")
+let containedDrag = dragFolder.appendingPathComponent("Source.md")
+let rootDrag = root.appendingPathComponent("Source.md")
+let dragID = UUID()
+let dragBody = try NoteLinkIdentity.attach(dragID, to: "Native drag fixture; do not rewrite")
+try dragBody.write(to: nestedDrag, atomically: true, encoding: .utf8)
+let dragCanvasStore = FreeCanvasStore(root: root)
+let dragCanvasID = try dragCanvasStore.ensureID(for: nestedDrag)
+let dragCanvas = FreeCanvasDocument(objects: [FreeCanvasObject(kind: .text,
+  frame: CGRect(x: 0, y: 0, width: 40, height: 30), text: "Synthetic board")])
+try dragCanvasStore.save(dragCanvas, id: dragCanvasID)
+app.refreshAfterFileOperation()
+wait("drag fixture indexed") { app.findNode(nestedDrag, in: app.allNotes) != nil }
+let starDrag = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+starDrag.representedObject = ["path": app.relativePath(nestedDrag)]
+app.contextFavorite(starDrag)
+app.window.setContentSize(NSSize(width: 940, height: 640))
+app.setLibrarySortOrder(.manual)
+nav.selectScope(.folder("DragCase"))
+outline.expandItem(node(inner)!)
+spin()
+check(outline.numberOfRows == 2 && outline.level(forRow: row(nestedDrag)) == 1, "single expanded folder, child is final visible row")
+func dropInfo(_ source: URL, _ pointer: NSPoint) -> LibraryNoteDrag { LibraryNoteDrag(app, source, at: pointer) }
+func validate(_ info: LibraryNoteDrag, _ parent: URL?, _ index: Int) -> NSDragOperation {
+  app.outlineView(outline, validateDrop: info, proposedItem: parent.flatMap(node), proposedChildIndex: index)
+}
+func accept(_ info: LibraryNoteDrag, _ parent: URL?, _ index: Int) -> Bool {
+  app.outlineView(outline, acceptDrop: info, item: parent.flatMap(node), childIndex: index)
+}
+let childRect = outline.rect(ofRow: row(nestedDrag))
+let gutterDrag = dropInfo(nestedDrag, NSPoint(x: 3, y: childRect.midY))
+check(validate(gutterDrag, inner, 1) == .move, "left gutter resolves to displayed root even under the only expanded folder")
+check(!outline.guide.isHidden && abs(outline.guide.frame.minX - outline.indentationPerLevel) < 1, "root insertion guide has root indentation")
+check(accept(gutterDrag, inner, 1), "root extraction delegate accepts without Option")
+wait("extraction appears as sibling of Inner") { node(containedDrag) != nil && node(nestedDrag) == nil }
+check(outline.level(forRow: row(containedDrag)) == 0, "extracted note is at displayed root")
+
+app.setLibrarySortOrder(.title)
+let folderDrag = dropInfo(containedDrag, NSPoint(x: 100, y: outline.rect(ofRow: row(inner)).midY))
+check(validate(folderDrag, inner, NSOutlineViewDropOnItemIndex) == .move, "drop directly on folder accepted in title sort")
+check(outline.guide.isHidden, "folder center uses native highlight rather than insertion line")
+check(accept(folderDrag, inner, NSOutlineViewDropOnItemIndex), "drop-on-folder moves into folder without Option")
+wait("nested note restored under Inner") { node(nestedDrag) != nil && node(containedDrag) == nil }
+
+nav.selectScope(.all)
+spin()
+let below = outline.rect(ofRow: outline.numberOfRows - 1).maxY + 10
+let bottomDrag = dropInfo(nestedDrag, NSPoint(x: 120, y: below))
+check(validate(bottomDrag, inner, 1) == .move, "blank space below visible list targets actual library root even in sorted mode")
+check(!outline.guide.isHidden && abs(outline.guide.frame.minX - outline.indentationPerLevel) < 1, "below-list extraction shows root-level guide")
+check(accept(bottomDrag, inner, 1), "actual library-root extraction succeeds without modifier")
+wait("source at real library root") { node(rootDrag) != nil && node(nestedDrag) == nil }
+check(outline.level(forRow: row(rootDrag)) == 0, "root note visible at depth zero")
+check((try? String(contentsOf: rootDrag, encoding: .utf8)) == dragBody, "extracted Markdown remains byte-identical with identity")
+check((try? NoteLinkIdentity.read(from: String(contentsOf: rootDrag, encoding: .utf8))) == dragID, "UUID survives both directions")
+check((try? FreeCanvasStore.id(for: rootDrag)) == dragCanvasID && (try? dragCanvasStore.load(dragCanvasID)) == dragCanvas,
+  "legacy drawing xattr and actual canvas document remain intact")
+check(app.isFavorite(rootDrag), "favorite remains associated with moved document")
+
+let peer = inner.appendingPathComponent("Peer.md")
+let hidden = inner.appendingPathComponent("Hidden.md")
+try "drag peer".write(to: peer, atomically: true, encoding: .utf8)
+try NoteLinkIdentity.attachBoard(UUID(), to: "").write(to: hidden, atomically: true, encoding: .utf8)
+app.refreshAfterFileOperation()
+wait("target sibling indexed") { node(peer) != nil }
+let between = dropInfo(rootDrag, NSPoint(x: 100, y: outline.rect(ofRow: row(peer)).minY))
+check(validate(between, inner, 0) == .move, "between nested rows transfers to their parent in title sort")
+check(!outline.guide.isHidden && outline.guide.frame.minX > outline.indentationPerLevel, "nested insertion guide is indented to destination level")
+check(accept(between, inner, 0), "cross-parent sorted transfer accepted")
+wait("sorted transfer displays inside target folder") { node(nestedDrag) != nil && node(rootDrag) == nil }
+check(node(inner)?.children.map(\.url) == [peer, nestedDrag], "title sorting determines sibling order after transfer")
+let nonmanual = dropInfo(nestedDrag, NSPoint(x: 100, y: outline.rect(ofRow: row(peer)).minY))
+check(validate(nonmanual, inner, 0) == [] && !accept(nonmanual, inner, 0), "same-parent reorder rejected in sorted mode")
+
+app.setLibrarySortOrder(.manual)
+var manualOrder = app.customOrder
+manualOrder[app.relativePath(inner)] = ["Peer.md", "Hidden.md", "Source.md"]
+defaults.set(manualOrder, forKey: "treeOrder")
+app.refreshTree()
+wait("manual fixture order indexed") { node(inner)?.children.map(\.url) == [peer, nestedDrag] }
+let reorder = dropInfo(nestedDrag, NSPoint(x: 100, y: outline.rect(ofRow: row(peer)).minY))
+check(validate(reorder, inner, 0) == .move && accept(reorder, inner, 0), "manual same-parent reorder works without Option")
+wait("manual row reorder visible") { node(inner)?.children.map(\.url) == [nestedDrag, peer] }
+check(app.customOrder[app.relativePath(inner)] == ["Source.md", "Peer.md", "Hidden.md"], "manual reorder preserves hidden board and untouched sibling order")
+
+try "collision remains here".write(to: rootDrag, atomically: true, encoding: .utf8)
+app.refreshAfterFileOperation()
+wait("collision fixture indexed") { node(rootDrag) != nil }
+let collision = dropInfo(nestedDrag, NSPoint(x: 100, y: outline.rect(ofRow: row(rootDrag)).minY))
+let rootAnchor = app.tree.firstIndex { $0.url == rootDrag }!
+check(validate(collision, nil, rootAnchor) == [] && !accept(collision, nil, rootAnchor), "colliding filename rejected before and during actual drop")
+check((try? String(contentsOf: nestedDrag, encoding: .utf8)) == dragBody &&
+  (try? String(contentsOf: rootDrag, encoding: .utf8)) == "collision remains here", "collision cannot overwrite either document")
+let selfDrop = dropInfo(inner, NSPoint(x: 100, y: outline.rect(ofRow: row(inner)).midY))
+check(validate(selfDrop, inner, NSOutlineViewDropOnItemIndex) == [] && !accept(selfDrop, inner, NSOutlineViewDropOnItemIndex), "folder cannot be dropped onto itself")
+let cycleDrop = dropInfo(dragFolder, NSPoint(x: 100, y: outline.rect(ofRow: row(inner)).midY))
+check(validate(cycleDrop, inner, NSOutlineViewDropOnItemIndex) == [] && !accept(cycleDrop, inner, NSOutlineViewDropOnItemIndex), "folder cannot move into its own descendant")
+app.searchField.stringValue = "Source"
+app.applySearch()
+check(validate(collision, nil, 0) == [] && !accept(collision, nil, 0), "active query cannot accidentally relocate a filtered result")
+app.searchField.stringValue = ""
+app.applySearch()
+nav.selectScope(.favorites)
+check(validate(collision, nil, 0) == [], "favorites flat view keeps previous non-reorder policy")
+nav.selectScope(.recent)
+check(validate(collision, nil, 0) == [], "recent flat view keeps previous non-reorder policy")
+nav.selectScope(.all)
+check((try? String(contentsOf: nestedDrag, encoding: .utf8)) == dragBody, "all no-modifier moves preserve source bytes")
 print("PASS LibraryTreeRevision: \(checks) checks")

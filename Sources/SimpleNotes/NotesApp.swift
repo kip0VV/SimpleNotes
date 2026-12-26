@@ -1385,7 +1385,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     contextMenu.delegate = self
     outline.menu = contextMenu
     outline.toolTip =
-      "Потяни между строками для перестановки. Option + перетаскивание — перенос в папку. Правая кнопка или два пальца — действия и флаг «Не группировать»."
+      "Перетащи на папку, чтобы перенести внутрь; между строками — на их уровень. Слева или под списком — в корень."
     scroll.documentView = outline
     scroll.installOverlayThumb()
     for item in [label, boardShortcut, newButton, groupingButton, groupingStatus, searchField, searchStatus, scroll, refresh, settingsButton] {
@@ -1794,11 +1794,177 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     }
     return root
   }
+  private struct LibraryTreeDrop {
+    let folder: NoteNode?
+    let index: Int
+    var directlyOnFolder: Bool { index == NSOutlineViewDropOnItemIndex }
+  }
+
+  /// In a standard hierarchical library the outline's proposed parent and
+  /// child index describe the actual insertion level, not the dragged entry's
+  /// previous folder. A left margin and the space below the list explicitly
+  /// target the displayed root, even if its final row is a deeply nested note.
+  private func nativeTreeDrop(_ info: NSDraggingInfo, item: Any?, index: Int) -> LibraryTreeDrop? {
+    guard searchQuery.isEmpty else { return nil }
+    let pointer = outline.convert(info.draggingLocation, from: nil)
+    let afterLast = outline.numberOfRows == 0
+      || pointer.y >= outline.rect(ofRow: outline.numberOfRows - 1).maxY
+    if afterLast {
+      return LibraryTreeDrop(folder: nil, index: tree.count)
+    }
+    if pointer.x >= 0, pointer.x < outline.indentationPerLevel {
+      // The gutter is an explicit root target. Each candidate is a real
+      // top-level insertion boundary, never a separator inside a child list.
+      let candidates = tree.enumerated().compactMap { position, node -> (Int, CGFloat)? in
+        let row = outline.row(forItem: node)
+        return row < 0 ? nil : (position, outline.rect(ofRow: row).minY)
+      } + [(tree.count, outline.rect(ofRow: outline.numberOfRows - 1).maxY)]
+      if let nearest = candidates.min(by: { abs($0.1 - pointer.y) < abs($1.1 - pointer.y) }) {
+        return LibraryTreeDrop(folder: nil, index: nearest.0)
+      }
+    }
+    let folder = item as? NoteNode
+    guard item == nil || folder?.isFolder == true else { return nil }
+    if let folder {
+      guard findNode(folder.url, in: tree) === folder else { return nil }
+    }
+    if index == NSOutlineViewDropOnItemIndex {
+      // AppKit sometimes proposes a drop onto the empty background. Treat it
+      // as root append, not as a folder or document.
+      return LibraryTreeDrop(folder: folder, index: folder == nil ? tree.count : index)
+    }
+    guard index >= 0, index <= (folder?.children ?? tree).count else { return nil }
+    return LibraryTreeDrop(folder: folder, index: index)
+  }
+
+  private func validNativeTreeDrop(source: URL, drop: LibraryTreeDrop) -> Bool {
+    let parent = drop.folder?.url ?? displayedTreeRoot
+    let resolvedRoot = root.resolvingSymlinksInPath().path
+    let sourcePath = source.resolvingSymlinksInPath().path
+    let parentPath = parent.resolvingSymlinksInPath().path
+    guard sourcePath.hasPrefix(resolvedRoot + "/"),
+      parentPath == resolvedRoot || parentPath.hasPrefix(resolvedRoot + "/"),
+      sourcePath != parentPath, !parentPath.hasPrefix(sourcePath + "/"),
+      findNode(source, in: allNotes) != nil,
+      let sourceValues = try? source.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]),
+      sourceValues.isSymbolicLink != true, sourceValues.isDirectory == true || sourceValues.isRegularFile == true,
+      let parentValues = try? parent.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+      parentValues.isDirectory == true, parentValues.isSymbolicLink != true
+    else { return false }
+    if source.deletingLastPathComponent().resolvingSymlinksInPath().path == parentPath {
+      // A folder-center drop into its existing parent changes nothing. A
+      // nonmanual sort owns the order and must not silently change treeOrder.
+      guard !drop.directlyOnFolder, librarySortOrder == .manual,
+        libraryPriorityPaths[relativePath(source)] == nil else { return false }
+      let visible = drop.folder?.children ?? tree
+      if let old = visible.firstIndex(where: { $0.url == source }),
+        drop.index == old || drop.index == old + 1 { return false }
+      return true
+    }
+    return !FileManager.default.fileExists(atPath: parent.appendingPathComponent(source.lastPathComponent).path)
+  }
+
+  private func showNativeTreeDrop(_ drop: LibraryTreeDrop) {
+    outline.guide.isHidden = true
+    outline.setDropItem(drop.folder, dropChildIndex: drop.index)
+    guard !drop.directlyOnFolder else { return }  // native folder-row highlight
+    let siblings = drop.folder?.children ?? tree
+    let level = drop.folder.map { outline.level(forItem: $0) + 1 } ?? 0
+    var y: CGFloat?
+    if drop.index < siblings.count {
+      let row = outline.row(forItem: siblings[drop.index])
+      if row >= 0 { y = outline.rect(ofRow: row).minY }
+    } else if let last = siblings.last {
+      var row = outline.row(forItem: last)
+      if row >= 0 {
+        while row + 1 < outline.numberOfRows && outline.level(forRow: row + 1) > level { row += 1 }
+        y = outline.rect(ofRow: row).maxY
+      }
+    } else if let folder = drop.folder {
+      let row = outline.row(forItem: folder)
+      if row >= 0 { y = outline.rect(ofRow: row).maxY }
+    }
+    if let y { outline.showGuide(at: y, indent: CGFloat(level + 1) * outline.indentationPerLevel) }
+  }
+
+  private func acceptNativeTreeDrop(_ info: NSDraggingInfo, item: Any?, index: Int) -> Bool {
+    defer { outline.guide.isHidden = true }
+    guard var source = draggedURL(info), let drop = nativeTreeDrop(info, item: item, index: index),
+      validNativeTreeDrop(source: source, drop: drop) else { return false }
+    let parent = drop.folder?.url ?? displayedTreeRoot
+    let movingCurrentNote = currentURL == source
+    if movingCurrentNote || currentURL.map({ $0.path.hasPrefix(source.path + "/") }) == true {
+      guard canLeaveNote() else { return false }
+      if movingCurrentNote, let savedURL = currentURL { source = savedURL }
+    }
+    guard validNativeTreeDrop(source: source, drop: drop) else { return false }
+    let target = parent.appendingPathComponent(source.lastPathComponent)
+    do {
+      // Translate the visible sibling boundary using names (hidden boards
+      // still occupy their original filesystem/manual-order slots).
+      var ordered: [String]?
+      if librarySortOrder == .manual {
+        let siblings = try orderedNoteEntries(in: parent, root: root, order: customOrder).map(\.lastPathComponent)
+        let visible = drop.folder?.children ?? tree
+        var insertion = siblings.count
+        if !drop.directlyOnFolder {
+          if drop.index < visible.count, let anchor = siblings.firstIndex(of: visible[drop.index].url.lastPathComponent) {
+            insertion = anchor
+          } else if drop.index > 0, drop.index <= visible.count,
+            let anchor = siblings.firstIndex(of: visible[drop.index - 1].url.lastPathComponent) {
+            insertion = anchor + 1
+          }
+        }
+        if source.deletingLastPathComponent().path == parent.path,
+          let old = siblings.firstIndex(of: source.lastPathComponent), old < insertion { insertion -= 1 }
+        var names = siblings.filter { $0 != source.lastPathComponent }
+        names.insert(target.lastPathComponent, at: min(max(0, insertion), names.count))
+        guard source != target || names != siblings else { return false }
+        ordered = names
+      }
+      // The ordinary move path already preserves note IDs, canvas xattrs,
+      // history, favorites, graph/calendar references and rolls back failures.
+      if source != target { try moveEntry(source, to: target) }
+      if let ordered {
+        var order = customOrder
+        order[relativePath(parent)] = ordered
+        defaults.set(order, forKey: "treeOrder")
+      }
+      _ = applyMovedSnapshot(from: source, to: target)
+      refreshTree()
+      if let moved = findNode(target, in: tree) {
+        let row = outline.row(forItem: moved)
+        if row >= 0 {
+          let rect = outline.rect(ofRow: row)
+          info.animatesToDestination = true
+          info.enumerateDraggingItems(options: [], for: outline, classes: [NSPasteboardItem.self], searchOptions: [:]) {
+            item, _, _ in item.draggingFrame = rect
+          }
+        }
+      }
+      status.stringValue = source == target
+        ? "Порядок сохранён"
+        : "Перемещено в «\(parent == root ? "Без папки" : parent.lastPathComponent)»"
+      return true
+    } catch { showError(error.localizedDescription); return false }
+  }
+
   func outlineView(
     _ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
     proposedChildIndex index: Int
   ) -> NSDragOperation {
-    if nativeLibraryRowsActive && nativeLibraryNavigation?.usesFolderHierarchy != true { return item == nil ? validateNativeLibraryDrop(info, childIndex: index) : [] }
+    if nativeLibraryRowsActive {
+      if nativeLibraryNavigation?.usesFolderHierarchy != true {
+        return item == nil ? validateNativeLibraryDrop(info, childIndex: index) : []
+      }
+      guard let source = draggedURL(info), let drop = nativeTreeDrop(info, item: item, index: index),
+        validNativeTreeDrop(source: source, drop: drop) else {
+        outline.guide.isHidden = true
+        return []
+      }
+      showNativeTreeDrop(drop)
+      return .move
+    }
     guard searchQuery.isEmpty, let source = draggedURL(info) else { return [] }
     if !NSEvent.modifierFlags.contains(.option) {
       if nativeLibraryRowsActive && librarySortOrder != .manual { return [] }
@@ -1850,7 +2016,12 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   func outlineView(
     _ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int
   ) -> Bool {
-    if nativeLibraryRowsActive && nativeLibraryNavigation?.usesFolderHierarchy != true { return item == nil && acceptNativeLibraryDrop(info, childIndex: index) }
+    if nativeLibraryRowsActive {
+      if nativeLibraryNavigation?.usesFolderHierarchy == true {
+        return acceptNativeTreeDrop(info, item: item, index: index)
+      }
+      return item == nil && acceptNativeLibraryDrop(info, childIndex: index)
+    }
     guard searchQuery.isEmpty, var source = draggedURL(info) else { return false }
     let parentNode = item as? NoteNode
     guard item == nil || parentNode?.isFolder == true else { return false }
