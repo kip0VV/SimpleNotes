@@ -575,21 +575,41 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     app.defaults.set(collapsed.compactMap(remap), forKey: "nativeLibraryCollapsedFolders")
   }
 
-  /// Arranged, already index-filtered tree -> flat note list. Search stays within
+  var usesFolderHierarchy: Bool {
+    switch scope {
+    case .all, .folder, .sketches: return true
+    default: return false
+    }
+  }
+
+  /// Arranged, already index-filtered tree -> scope-specific tree or flat list. Search stays within
   /// the selected scope; the global action selects All Notes before focusing it.
   func visibleNotes(from nodes: [NoteNode]) -> [NoteNode] {
     refresh()
     func flatten(_ nodes: [NoteNode]) -> [NoteNode] {
       nodes.flatMap { $0.isFolder ? flatten($0.children) : [$0] }
     }
+    // Retain every real folder when browsing, including empty folders and
+    // folders containing only boards. When filtering, retain only the ancestor
+    // chain of matching text notes (never show a false hit from a hidden board).
+    let browsing = app.searchQuery.isEmpty
+    func textTree(_ entries: [NoteNode]) -> [NoteNode] {
+      entries.compactMap { node in
+        if !node.isFolder { return node.documentKind == .note ? node : nil }
+        let children = textTree(node.children)
+        guard browsing || !children.isEmpty else { return nil }
+        return NoteNode(url: node.url, children: children, isFolder: true)
+      }
+    }
     let flat = flatten(nodes)
     let selected: [NoteNode]
     switch scope {
-    case .all: selected = flat.filter { $0.documentKind == .note }
+    case .all, .sketches: return textTree(nodes)
     case .folder(let path):
-      selected = flat.filter { $0.documentKind == .note && app.relativePath($0.url.deletingLastPathComponent()) == path }
+      if path.isEmpty { return nodes.filter { !$0.isFolder && $0.documentKind == .note } }
+      let folder = app.findNode(app.root.appendingPathComponent(path), in: nodes)
+      return textTree(folder?.children ?? [])
     case .boards: selected = flat.filter { $0.documentKind == .board }
-    case .sketches: selected = flat.filter { $0.documentKind == .note }
     case .favorites:
       let paths = Set(app.favoritePaths)
       selected = flat.filter { paths.contains(app.relativePath($0.url)) }
@@ -603,8 +623,8 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     }
     let sort = app.librarySortOrder
     let priorities = app.libraryPriorityPaths
-    // Index already supplies manual sibling order. Other sorts are global,
-    // so "All notes" really orders by the chosen field across folders.
+    // Flat scopes can sort globally; hierarchical scopes return above,
+    // retaining every directory boundary and the arranged sibling order.
     return selected.enumerated().sorted { lhs, rhs in
       sort.precedes(app.relativePath(lhs.element.url), app.relativePath(rhs.element.url),
         lhs.element.modifiedAt ?? .distantPast, rhs.element.modifiedAt ?? .distantPast,
@@ -863,6 +883,58 @@ extension NotesApp {
 
   func nativeLibraryNoteRowHeight(_ node: NoteNode) -> CGFloat { 46 }
 
+  /// Compact filesystem row. The outline itself supplies hierarchy/disclosure;
+  /// do not repeat paths or previews in the ordinary browsing view.
+  func nativeLibraryTreeRow(_ node: NoteNode) -> NSView {
+    let cell = NSTableCellView()
+    let path = relativePath(node.url)
+    let title = node.isFolder ? node.url.lastPathComponent : node.url.deletingPathExtension().lastPathComponent
+    let tint = colorPalette.first { $0.1 == itemColors[path] }?.2
+    let pinned = !node.isFolder && pinnedNotePaths.contains(path)
+    let excluded = !node.isFolder && groupingExclusions.contains(path)
+    let icon = NSImageView()
+    icon.image = NSImage(systemSymbolName: node.isFolder ? "folder" : pinned ? "pin" : excluded ? "hand.raised" : "doc.text", accessibilityDescription: nil)
+    icon.contentTintColor = tint ?? NativeLibraryRowText.muted
+    let label = NSTextField(labelWithString: title)
+    label.font = .systemFont(ofSize: 13, weight: node.isFolder ? .medium : .regular)
+    label.textColor = tint ?? NativeLibraryRowText.text
+    label.lineBreakMode = .byTruncatingTail
+    label.maximumNumberOfLines = 1
+    label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    for child in [icon, label] {
+      child.translatesAutoresizingMaskIntoConstraints = false
+      cell.addSubview(child)
+    }
+    cell.textField = label
+    cell.setAccessibilityLabel([title, node.isFolder ? "Папка" : "Заметка",
+      pinned ? "Закреплено" : nil, !node.isFolder && isFavorite(node.url) ? "Избранное" : nil]
+      .compactMap { $0 }.joined(separator: ", "))
+    cell.toolTip = path
+    NSLayoutConstraint.activate([
+      icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 3),
+      icon.widthAnchor.constraint(equalToConstant: 16),
+      icon.heightAnchor.constraint(equalToConstant: 16),
+      icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+      label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 7),
+      label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+    ])
+    if !node.isFolder && isFavorite(node.url) {
+      let star = favoriteButton(for: node.url)
+      star.translatesAutoresizingMaskIntoConstraints = false
+      cell.addSubview(star)
+      NSLayoutConstraint.activate([
+        star.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16),
+        star.widthAnchor.constraint(equalToConstant: 22),
+        star.heightAnchor.constraint(equalToConstant: 22),
+        star.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        label.trailingAnchor.constraint(equalTo: star.leadingAnchor, constant: -3),
+      ])
+    } else {
+      label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16).isActive = true
+    }
+    return cell
+  }
+
   /// Display-only row. Title, preview and location/date use cached NoteIndex
   /// metadata; no note file is read during layout or searching.
   func nativeLibraryNoteRow(_ node: NoteNode) -> NSView {
@@ -1024,10 +1096,13 @@ extension NotesApp {
       searchWork = nil
       applySearch()
     }
-    guard outline.numberOfRows > 0 else { return true }
+    let candidates = (0..<outline.numberOfRows).filter {
+      (outline.item(atRow: $0) as? NoteNode)?.isFolder == false
+    }
+    guard !candidates.isEmpty else { return true }
     let current = outline.selectedRow
     if enter {
-      let row = current < 0 ? 0 : current
+      let row = candidates.contains(current) ? current : candidates[0]
       if let node = outline.item(atRow: row) as? NoteNode, !node.isFolder {
         openNote(node.url)
         if currentURL == node.url {
@@ -1038,8 +1113,8 @@ extension NotesApp {
       }
       return true
     }
-    let row = current < 0 ? (down ? 0 : outline.numberOfRows - 1)
-      : min(outline.numberOfRows - 1, max(0, current + (down ? 1 : -1)))
+    let row = down ? (candidates.first { $0 > current } ?? candidates.last!)
+      : (candidates.last { $0 < current } ?? (current < 0 ? candidates.last! : candidates.first!))
     outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
     outline.scrollRowToVisible(row)
     return true

@@ -115,6 +115,10 @@ private enum HomeThumbnail {
       if row.kind == .image {
         return row.imageID != nil && min(item.bounds.width, item.bounds.height) * scale >= 18
       }
+      if row.kind == .table, let table = row.table {
+        return visible(inkColor(row)) && min(item.bounds.width / CGFloat(table.columns),
+          item.bounds.height / CGFloat(table.rows)) * scale >= 3
+      }
       if row.kind == .text {
         return !row.text.isEmpty && row.width * scale >= 9 && visible(foreground)
       }
@@ -148,6 +152,26 @@ private enum HomeThumbnail {
         context.translateBy(x: item.bounds.minX, y: item.bounds.maxY)
         context.scaleBy(x: 1, y: -1)
         context.draw(image, in: CGRect(origin: .zero, size: item.bounds.size))
+        context.restoreGState()
+        meaningfulDrawn = meaningfulDrawn || meaningful(item)
+      } else if row.kind == .table, let table = row.table {
+        context.saveGState()
+        context.setFillColor(background)
+        context.fill(item.bounds)
+        context.setStrokeColor(inkColor(row))
+        context.setLineWidth(max(1, 0.6 / scale))
+        context.stroke(item.bounds)
+        for c in 1..<table.columns {
+          let x = item.bounds.minX + item.bounds.width * CGFloat(c) / CGFloat(table.columns)
+          context.move(to: CGPoint(x: x, y: item.bounds.minY))
+          context.addLine(to: CGPoint(x: x, y: item.bounds.maxY))
+        }
+        for r in 1..<table.rows {
+          let y = item.bounds.minY + item.bounds.height * CGFloat(r) / CGFloat(table.rows)
+          context.move(to: CGPoint(x: item.bounds.minX, y: y))
+          context.addLine(to: CGPoint(x: item.bounds.maxX, y: y))
+        }
+        context.strokePath()
         context.restoreGState()
         meaningfulDrawn = meaningfulDrawn || meaningful(item)
       } else if row.kind == .text, !row.text.isEmpty {

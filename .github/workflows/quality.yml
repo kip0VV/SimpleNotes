@@ -58,6 +58,10 @@ jobs:
         run: ./scripts/test.sh
       - name: Test free canvas and lasso
         run: bash scripts/test-free-canvas.sh
+      - name: Test editable canvas tables
+        run: bash scripts/test-canvas-table-revision.sh
+      - name: Test folder tree navigation
+        run: bash scripts/test-library-tree-revision.sh
       - name: Show native test diagnostics
         if: always()
         run: |

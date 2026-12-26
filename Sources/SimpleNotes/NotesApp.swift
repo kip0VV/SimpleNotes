@@ -1672,7 +1672,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     tree = arranged(filter(allNotes))
     if nativeLibraryRowsActive, let nav = nativeLibraryNavigation {
       tree = nav.visibleNotes(from: tree)
-      count = tree.count
+      count = tree.reduce(0) { $0 + $1.noteCount }
     }
     nativeLibraryNavigation?.refresh()
     searchStatus.stringValue =
@@ -1715,8 +1715,40 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   }
   func outlineViewItemDidExpand(_ notification: Notification) {
     saveFolderExpansion(notification, collapsed: false)
+    // AppKit may discard the descendant expansion of a collapsed parent when
+    // the index reloads. Restore only descendants that the person did not
+    // explicitly collapse, never persist temporary search expansion.
+    guard nativeLibraryRowsActive, nativeLibraryNavigation?.usesFolderHierarchy == true,
+      !loadingTree, searchQuery.isEmpty,
+      let folder = notification.userInfo?["NSObject"] as? NoteNode, folder.isFolder
+    else { return }
+    loadingTree = true
+    let collapsed = Set(defaults.stringArray(forKey: "collapsedFolders") ?? [])
+    func restore(_ children: [NoteNode]) {
+      for child in children where child.isFolder && !collapsed.contains(relativePath(child.url)) {
+        outline.expandItem(child)
+        restore(child.children)
+      }
+    }
+    restore(folder.children)
+    loadingTree = false
+  }
+  // A parent disclosure collapses its descendants internally. Only persist
+  // the user's original folder action, not the incidental descendant events.
+  private var hierarchyCollapsingFolder: NoteNode?
+  func outlineViewItemWillCollapse(_ notification: Notification) {
+    guard !loadingTree, searchQuery.isEmpty,
+      nativeLibraryRowsActive, nativeLibraryNavigation?.usesFolderHierarchy == true,
+      hierarchyCollapsingFolder == nil
+    else { return }
+    hierarchyCollapsingFolder = notification.userInfo?["NSObject"] as? NoteNode
   }
   func outlineViewItemDidCollapse(_ notification: Notification) {
+    if let folder = hierarchyCollapsingFolder,
+      let node = notification.userInfo?["NSObject"] as? NoteNode {
+      guard folder === node else { return }
+      hierarchyCollapsingFolder = nil
+    }
     saveFolderExpansion(notification, collapsed: true)
   }
   func saveFolderExpansion(_ notification: Notification, collapsed: Bool) {
@@ -1756,15 +1788,22 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     }
     return nil
   }
+  private var displayedTreeRoot: URL {
+    if nativeLibraryRowsActive, case .folder(let path)? = nativeLibraryNavigation?.scope {
+      return root.appendingPathComponent(path, isDirectory: true)
+    }
+    return root
+  }
   func outlineView(
     _ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
     proposedChildIndex index: Int
   ) -> NSDragOperation {
-    if nativeLibraryRowsActive { return item == nil ? validateNativeLibraryDrop(info, childIndex: index) : [] }
+    if nativeLibraryRowsActive && nativeLibraryNavigation?.usesFolderHierarchy != true { return item == nil ? validateNativeLibraryDrop(info, childIndex: index) : [] }
     guard searchQuery.isEmpty, let source = draggedURL(info) else { return [] }
     if !NSEvent.modifierFlags.contains(.option) {
+      if nativeLibraryRowsActive && librarySortOrder != .manual { return [] }
       let parentURL = source.deletingLastPathComponent()
-      let parentNode = parentURL.path == root.path ? nil : findNode(parentURL, in: tree)
+      let parentNode = parentURL.path == displayedTreeRoot.path ? nil : findNode(parentURL, in: tree)
       let siblings = parentNode?.children ?? tree
       let pointer = outline.convert(info.draggingLocation, from: nil)
       var candidates: [(Int, CGFloat)] = []
@@ -1792,7 +1831,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     outline.guide.isHidden = true
     let destinationNode = item as? NoteNode
     guard item == nil || destinationNode?.isFolder == true else { return [] }
-    let parent = destinationNode?.url ?? root
+    let parent = destinationNode?.url ?? displayedTreeRoot
     guard parent != source, !parent.path.hasPrefix(source.path + "/") else { return [] }
     return .move
   }
@@ -1811,13 +1850,14 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   func outlineView(
     _ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int
   ) -> Bool {
-    if nativeLibraryRowsActive { return item == nil && acceptNativeLibraryDrop(info, childIndex: index) }
+    if nativeLibraryRowsActive && nativeLibraryNavigation?.usesFolderHierarchy != true { return item == nil && acceptNativeLibraryDrop(info, childIndex: index) }
     guard searchQuery.isEmpty, var source = draggedURL(info) else { return false }
     let parentNode = item as? NoteNode
     guard item == nil || parentNode?.isFolder == true else { return false }
-    let parent = parentNode?.url ?? root
+    let parent = parentNode?.url ?? displayedTreeRoot
     guard NSEvent.modifierFlags.contains(.option) || parent.path == source.deletingLastPathComponent().path
     else { return false }
+    if nativeLibraryRowsActive, !NSEvent.modifierFlags.contains(.option), librarySortOrder != .manual { return false }
     outline.guide.isHidden = true
     guard parent != source, !parent.path.hasPrefix(source.path + "/") else { return false }
     let movingCurrentNote = currentURL == source
@@ -1832,6 +1872,17 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         $0.lastPathComponent
       }
       var insertion = index < 0 ? siblings.count : min(index, siblings.count)
+      if nativeLibraryRowsActive, nativeLibraryNavigation?.usesFolderHierarchy == true, index >= 0 {
+        let visible = parentNode?.children ?? tree
+        if index < visible.count, let anchor = siblings.firstIndex(of: visible[index].url.lastPathComponent) {
+          insertion = anchor
+        } else if index > 0, index <= visible.count,
+          let anchor = siblings.firstIndex(of: visible[index - 1].url.lastPathComponent) {
+          insertion = anchor + 1
+        } else {
+          insertion = siblings.count
+        }
+      }
       if oldParent.path == parent.path, let oldIndex = siblings.firstIndex(of: source.lastPathComponent),
         oldIndex < insertion
       {
@@ -1902,7 +1953,10 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   }
   func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
     guard let node = item as? NoteNode else { return 32 }
-    if nativeLibraryRowsActive && !node.isFolder { return nativeLibraryNoteRowHeight(node) }
+    if nativeLibraryRowsActive {
+      if node.isFolder || (nativeLibraryNavigation?.usesFolderHierarchy == true && searchQuery.isEmpty) { return 32 }
+      return nativeLibraryNoteRowHeight(node)
+    }
     return node.snippet.isEmpty ? 32 : 76
   }
   func highlighted(_ text: String, font: NSFont, color: NSColor) -> NSAttributedString {
@@ -1934,7 +1988,12 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     -> NSView?
   {
     guard let node = item as? NoteNode else { return nil }
-    if nativeLibraryRowsActive && !node.isFolder { return nativeLibraryNoteRow(node) }
+    if nativeLibraryRowsActive {
+      if node.isFolder || (nativeLibraryNavigation?.usesFolderHierarchy == true && searchQuery.isEmpty) {
+        return nativeLibraryTreeRow(node)
+      }
+      return nativeLibraryNoteRow(node)
+    }
     let cell = NSTableCellView()
     let field = NSTextField(
       labelWithString: node.isFolder
@@ -2183,6 +2242,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       add(isFavorite(node.url) ? "Убрать из избранного" : "В избранное", #selector(contextFavorite(_:)), "star")
       let pinned = pinnedNotePaths.contains(relativePath(node.url))
       add(pinned ? "Открепить заметку" : "Закрепить заметку", #selector(contextPinNote(_:)), pinned ? "pin.slash" : "pin")
+      addContextGraphMenu(for: node.url, to: menu)
       add("Напомнить…", #selector(contextReminder(_:)), "bell")
       if reminderRecords[relativePath(node.url)] != nil {
         add("Отменить напоминание", #selector(contextCancelReminder(_:)), "bell.slash")
@@ -3124,10 +3184,74 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     return currentURL?.standardizedFileURL == target && !isHomeVisible
   }
 
-  @objc func showNoteMap() {
+  private func addContextGraphMenu(for url: URL, to menu: NSMenu) {
+    guard NoteLinkIdentity.containedRegularNote(url, root: root) else { return }
+    let item = NSMenuItem(title: "В граф связей…", action: nil, keyEquivalent: "")
+    item.image = NSImage(systemSymbolName: "point.3.connected.trianglepath.dotted", accessibilityDescription: nil)
+    let maps = NSMenu(title: "Выбрать карту")
+    item.submenu = maps
+    func choice(_ title: String, id: String, icon: String) -> NSMenuItem {
+      let entry = NSMenuItem(title: title, action: #selector(contextAddDocumentToGraph(_:)), keyEquivalent: "")
+      entry.target = self
+      entry.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
+      entry.representedObject = ["path": relativePath(url), "library": root.path, "map": id]
+      return entry
+    }
+    do {
+      let catalog = try ConnectionsMapStore(root: root).load().catalog
+      let documentID = try? NoteLinkIdentity.read(from: String(contentsOf: url, encoding: .utf8))
+      for record in catalog.maps {
+        let entry = choice(record.name, id: record.id.uuidString, icon: "point.3.connected.trianglepath.dotted")
+        entry.state = record.document.cards.contains(where: { $0.noteID == documentID }) ? .on : .off
+        maps.addItem(entry)
+      }
+      if !catalog.maps.isEmpty { maps.addItem(.separator()) }
+      maps.addItem(choice("Новая карта…", id: "new", icon: "plus"))
+    } catch {
+      let warning = NSMenuItem(title: "Не удалось прочитать карты", action: nil, keyEquivalent: "")
+      warning.isEnabled = false
+      maps.addItem(warning)
+    }
+    menu.addItem(item)
+  }
+
+  @objc private func contextAddDocumentToGraph(_ sender: NSMenuItem) {
+    guard let info = sender.representedObject as? [String: String], info["library"] == root.path,
+      let choice = info["map"], let target = contextURL(sender),
+      NoteLinkIdentity.containedRegularNote(target, root: root) else { return }
     let directory = root
-    if connectionsMapController == nil {
-      connectionsMapController = ConnectionsMapController(root: directory,
+    let controller = ensureConnectionsMapController()
+    let name: String?, mapID: UUID?
+    if choice == "new" {
+      guard let input = controller.askNewMapName()?.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+      guard !input.isEmpty else { showError("Введите название карты."); return }
+      name = input; mapID = nil
+    } else if let id = UUID(uuidString: choice) { name = nil; mapID = id }
+    else { return }
+    guard root == directory, window.attachedSheet == nil, controller.canMountInWorkspace,
+      NoteLinkIdentity.containedRegularNote(target, root: directory) else { return }
+    do {
+      // Resolve the clicked file and validate a still-current map before
+      // leaving the editor. A cancelled prompt touches neither file nor map.
+      let catalog = try ConnectionsMapStore(root: directory).load().catalog
+      if let mapID, !catalog.maps.contains(where: { $0.id == mapID }) {
+        throw materialError("Эта карта больше недоступна.")
+      }
+      let documentID = try ensureMaterialNoteID(target, library: directory)
+      guard floatingWorkspace?.showFullGraph(controller) == true else { return }
+      if let name { _ = controller.addVerifiedDocument(documentID, toNewMapNamed: name) }
+      else if let mapID { _ = controller.addVerifiedDocument(documentID, toMap: mapID) }
+    } catch { showError(error.localizedDescription) }
+  }
+
+  @objc func showNoteMap() {
+    _ = floatingWorkspace?.showFullGraph(ensureConnectionsMapController())
+  }
+
+  private func ensureConnectionsMapController() -> ConnectionsMapController {
+    if let controller = connectionsMapController { return controller }
+    let directory = root
+    let controller = ConnectionsMapController(root: directory,
         candidates: { [weak self] in
           guard let self, self.root == directory else { return [] }
           return self.noteLinkGraph?.nodes ?? []
@@ -3150,10 +3274,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
             throw self.materialError("Не удалось сохранить наброски. Экспорт отменён.")
           }
         })
-    }
-    if let controller = connectionsMapController {
-      _ = floatingWorkspace?.showFullGraph(controller)
-    }
+    connectionsMapController = controller
+    return controller
   }
 
   private func attachmentResolution(_ id: UUID, library: URL) -> AttachmentTargetResolution {

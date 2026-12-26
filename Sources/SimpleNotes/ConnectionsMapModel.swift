@@ -276,6 +276,9 @@ final class ConnectionsMapSession {
     future.removeAll()
   }
   @discardableResult func add(noteID: UUID, at position: CGPoint) throws -> UUID {
+    // Adding the same document again selects its existing card; a note may
+    // still appear independently on several different named maps.
+    if let existing = document.cards.first(where: { $0.noteID == noteID }) { return existing.id }
     let card = ConnectionsMapCard(noteID: noteID, position: position)
     try mutate { $0.cards.append(card) }
     return card.id

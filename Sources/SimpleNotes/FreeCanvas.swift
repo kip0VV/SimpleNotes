@@ -9,7 +9,7 @@ struct FreeCanvasDocument: Codable, Equatable {
 }
 
 struct FreeCanvasObject: Codable, Equatable {
-  enum Kind: String, Codable { case stroke, text, shape, image }
+  enum Kind: String, Codable { case stroke, text, shape, image, table }
   var id = UUID()
   var kind: Kind
   var points: [CGPoint] = []
@@ -24,6 +24,7 @@ struct FreeCanvasObject: Codable, Equatable {
   var cutContour: [CanvasPathCommand]? = nil
   /// Absent on old files: system font, theme-adaptive text color.
   var textStyle: FreeCanvasTextStyle? = nil
+  var table: FreeCanvasTable? = nil
   var isLocked: Bool { locked == true }
 
   func inkArea() -> CGPath? {
@@ -51,6 +52,77 @@ struct FreeCanvasObject: Codable, Equatable {
     self.cutContour = cutContour.map { command in
       CanvasPathCommand(verb: command.verb, points: command.points.map(transform))
     }
+  }
+}
+
+/// A finite editable grid on the infinite board. Stored independently of Markdown.
+struct FreeCanvasTable: Codable, Equatable {
+  static let maximum = 30
+  static let minimumCellWidth: CGFloat = 32
+  static let minimumCellHeight: CGFloat = 22
+  private(set) var rows: Int
+  private(set) var columns: Int
+  private(set) var cells: [String]
+
+  init(rows: Int, columns: Int) {
+    self.rows = min(Self.maximum, max(1, rows))
+    self.columns = min(Self.maximum, max(1, columns))
+    cells = Array(repeating: "", count: self.rows * self.columns)
+  }
+
+  private enum CodingKeys: String, CodingKey { case rows, columns, cells }
+
+  init(from decoder: Decoder) throws {
+    let source = try decoder.container(keyedBy: CodingKeys.self)
+    rows = try source.decode(Int.self, forKey: .rows)
+    columns = try source.decode(Int.self, forKey: .columns)
+    guard (1...Self.maximum).contains(rows), (1...Self.maximum).contains(columns) else {
+      throw DecodingError.dataCorruptedError(forKey: .rows, in: source, debugDescription: "Invalid canvas table dimensions")
+    }
+    cells = try source.decode([String].self, forKey: .cells)
+    guard cells.count == rows * columns else {
+      throw DecodingError.dataCorruptedError(forKey: .cells, in: source, debugDescription: "Invalid canvas table cells")
+    }
+  }
+
+  mutating func setText(_ text: String, at index: Int) {
+    guard cells.indices.contains(index) else { return }
+    cells[index] = text
+  }
+
+  func resizing(rows: Int, columns: Int) -> Self {
+    var result = Self(rows: rows, columns: columns)
+    for r in 0..<min(self.rows, result.rows) {
+      for c in 0..<min(self.columns, result.columns) {
+        result.cells[r * result.columns + c] = cells[r * self.columns + c]
+      }
+    }
+    return result
+  }
+
+  func wouldDiscard(rows: Int, columns: Int) -> Bool {
+    cells.enumerated().contains { index, text in
+      !text.isEmpty && (index / self.columns >= rows || index % self.columns >= columns)
+    }
+  }
+
+  func cellFrame(_ index: Int, in frame: CGRect) -> CGRect {
+    let w = frame.width / CGFloat(columns), h = frame.height / CGFloat(rows)
+    return CGRect(x: frame.minX + CGFloat(index % columns) * w,
+                  y: frame.minY + CGFloat(index / columns) * h, width: w, height: h)
+  }
+
+  func cell(at point: CGPoint, in frame: CGRect) -> Int? {
+    guard frame.contains(point), frame.width > 0, frame.height > 0 else { return nil }
+    let c = min(columns - 1, Int((point.x - frame.minX) / frame.width * CGFloat(columns)))
+    let r = min(rows - 1, Int((point.y - frame.minY) / frame.height * CGFloat(rows)))
+    return r * columns + c
+  }
+
+  /// A cell has a stable world-space base size; wrapping and clipping retain all content.
+  func fontSize(in frame: CGRect) -> CGFloat {
+    let w = frame.width / CGFloat(columns), h = frame.height / CGFloat(rows)
+    return max(3, min(160, min(w / 6, h * 0.42)))
   }
 }
 
@@ -363,8 +435,15 @@ struct FreeCanvasStore {
       return FreeCanvasDocument()
     }
     let document = try JSONDecoder().decode(FreeCanvasDocument.self, from: bytes)
-    guard (1...2).contains(document.version) else {
+    guard (1...3).contains(document.version) else {
       throw NSError(domain: "SimpleNotes.Canvas", code: 1, userInfo: [NSLocalizedDescriptionKey: "Эта доска сохранена в другой версии SimpleNotes. Исходный файл не изменён."])
+    }
+    guard document.objects.allSatisfy({ row in
+      row.kind != .table || (document.version >= 3 && row.table != nil
+        && [row.frame.minX, row.frame.minY, row.frame.width, row.frame.height].allSatisfy(\.isFinite)
+        && row.frame.width > 0 && row.frame.height > 0)
+    }) else {
+      throw NSError(domain: "SimpleNotes.Canvas", code: 4, userInfo: [NSLocalizedDescriptionKey: "Некорректная таблица на доске. Исходный файл не изменён."])
     }
     return document
   }
