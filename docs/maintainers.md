@@ -19,6 +19,8 @@
 
 Правило для `main` в GitHub должно требовать PR, запрещать force push и удаление ветки. Обязательные проверки должны сначала успешно отчитаться в реальном PR: `Repository conventions`, `Export and Markdown regression tests`, `Native application build and regression tests`. Не делай обязательным `Project CI`: он публикует демонстрационный каталог при обновлении `main`. Политику включай отдельно, чтобы не оставить единственного сопровождающего без возможности объединить PR. [Правила GitHub](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets).
 
+Нативные проверки распределены между независимыми macOS jobs (ядро/сборка, доски и библиотека, навигация, resize, расширенная приёмка). Обязательная проверка `Native application build and regression tests` сохраняет прежнее имя и является строгим итогом: она проходит только при `success` каждой из пяти групп, в том числе при ошибке, отмене или пропуске одной группы итог не зелёный. Сами проверки не удаляются, `main` по-прежнему защищена. Это предотвращает последовательное ожидание всех тяжёлых компиляций. По [правилам GitHub required checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks) зависимый итоговый job запускается с `always()` и явно проверяет результаты всех prerequisites.
+
 ## Когда нужен выпуск
 
 Мелкие исправления накапливаются в разделе «Не выпущено» в [CHANGELOG](../CHANGELOG.md), даже если уже слиты. Выпускаем версию осознанно: когда набрался заметный набор улучшений или нужно срочно исправить потерю данных, установку либо серьёзный сбой. Изменение README, каждый PR и каждая локальная сборка не требуют релиза.
