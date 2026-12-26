@@ -82,9 +82,23 @@ let offsetAfter=eval("window.__checkedRange.getBoundingClientRect().top") as! Do
 check(abs(offsetAfter-anchorOffset!)<3,"Same wrapped text character stays on the same screen line")
 _=eval("document.querySelectorAll('#body h2')[4].scrollIntoView({block:'start'});window.scrollBy(0,18);true");spin(0.25)
 let newSection=eval("document.querySelectorAll('#body h2')[4].getBoundingClientRect().top") as! Double
+let newScrollY=eval("scrollY") as! Double
+print("SCROLL ELSEWHERE before: section=\(newSection), y=\(newScrollY)")
+check(abs(newSection)<100,"Scroll elsewhere reaches requested section before another resize")
 toggle.performClick(nil);spin(0.35)
 let newSectionAfter=eval("document.querySelectorAll('#body h2')[4].getBoundingClientRect().top") as! Double
+print("SCROLL ELSEWHERE after: section=\(newSectionAfter), y=\(eval("scrollY") ?? "nil")")
 check(abs(newSectionAfter-newSection)<3,"Scrolling elsewhere establishes a new anchor; no snap to previous section")
+// Force a body reflow and a distinct scroll in the same JavaScript turn,
+// before the pending verification frame or scroll event can be delivered.
+let pendingJump=eval("(() => {document.body.style.maxWidth='480px';noteReadingDidResize();const pending=noteReadingResizeFrame!==0;document.querySelectorAll('#body h2')[8].scrollIntoView({block:'start'});window.scrollBy(0,18);return [pending,document.querySelectorAll('#body h2')[8].getBoundingClientRect().top];})()") as! [Any]
+check(pendingJump[0] as? Bool == true,"Geometry change has a pending resize verification before next scroll")
+spin(0.35)
+let jumpAfter=eval("document.querySelectorAll('#body h2')[8].getBoundingClientRect().top") as! Double
+print("SCROLL DURING VERIFY: initial=\(pendingJump[1]), settled=\(jumpAfter)")
+check(abs(jumpAfter-(pendingJump[1] as! Double))<3,"New programmatic scroll during pending verification retains its own section")
+_=eval("document.body.style.maxWidth='';true");spin(0.35)
+check(abs((eval("document.querySelectorAll('#body h2')[8].getBoundingClientRect().top") as! Double)-jumpAfter)<3,"Subsequent reflow anchors the newly requested section")
 _=eval("window.scrollTo(0,0);true");spin(0.25);toggle.performClick(nil);spin(0.35)
 check(abs(eval("scrollY") as! Double)<1,"At top, hiding library keeps reading at top")
 // With the library overlay on narrow windows, viewport width never changes.

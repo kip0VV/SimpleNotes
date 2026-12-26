@@ -148,9 +148,29 @@ extension NotesApp {
         let noteReadingLayout=noteReadingLayoutKey();
         let noteReadingAnchor=null,noteReadingRestoredY=null;
         let noteReadingResizeFrame=0,noteReadingResizePasses=0;
+        let noteReadingResizeDeadline=0,noteReadingResizeOffsets=[];
         function cancelNoteReadingResize(){
           if(noteReadingResizeFrame)cancelAnimationFrame(noteReadingResizeFrame);
           noteReadingResizeFrame=0;noteReadingResizePasses=0;
+          noteReadingResizeDeadline=0;noteReadingResizeOffsets=[];
+        }
+        function recordNoteReadingResizeOffset(y){
+          if(!noteReadingResizeOffsets.some(value=>Math.abs(value-y)<1)){
+            noteReadingResizeOffsets.push(y);
+            if(noteReadingResizeOffsets.length>8)noteReadingResizeOffsets.shift();
+          }
+        }
+        function beginNoteReadingResize(layout){
+          if(!noteReadingResizeFrame)noteReadingResizeOffsets=[];
+          noteReadingLayout=layout;noteReadingResizePasses=3;
+          // A background WebKit view can throttle animation frames. A pending
+          // verification must not own every subsequent scroll indefinitely.
+          noteReadingResizeDeadline=performance.now()+250;
+          recordNoteReadingResizeOffset(document.scrollingElement.scrollTop);
+        }
+        function resizeOwnsNoteReadingOffset(){
+          const y=document.scrollingElement.scrollTop;
+          return performance.now()<=noteReadingResizeDeadline&&noteReadingResizeOffsets.some(value=>Math.abs(value-y)<1.5);
         }
         function captureNoteReadingAnchor(){
           const root=document.scrollingElement, body=document.getElementById('body');
@@ -198,17 +218,23 @@ extension NotesApp {
         function restoreNoteReadingAnchor(){
           const root=document.scrollingElement, anchor=noteReadingAnchor;
           if(!anchor)return;
-          if(anchor.top){root.scrollTop=0;noteReadingRestoredY=root.scrollTop;return;}
+          if(anchor.top){root.scrollTop=0;noteReadingRestoredY=root.scrollTop;recordNoteReadingResizeOffset(root.scrollTop);return;}
           const rect=anchor.range?.startContainer.isConnected?anchor.range.getBoundingClientRect():
             anchor.block?.isConnected?anchor.block.getBoundingClientRect():null;
           if(!rect)return;
           if(Math.abs(rect.top-anchor.offset)>0.25)root.scrollTop+=rect.top-anchor.offset;
           noteReadingRestoredY=root.scrollTop;
+          recordNoteReadingResizeOffset(root.scrollTop);
         }
         function verifyNoteReadingResize(){
-          noteReadingResizeFrame=0;
           const layout=noteReadingLayoutKey();
-          if(layout!==noteReadingLayout){noteReadingLayout=layout;noteReadingResizePasses=3;}
+          if(layout!==noteReadingLayout)beginNoteReadingResize(layout);
+          else if(!resizeOwnsNoteReadingOffset()){
+            // A new scroll can occur before its scroll event is delivered.
+            // Do not snap back to the previous section in that animation frame.
+            noteReadingResizeFrame=0;rememberNoteReadingAnchor();scheduleNoteScroll();return;
+          }
+          noteReadingResizeFrame=0;
           // WebKit can deliver viewport resize, body reflow and the final
           // scrolling-tree update on distinct frames. Keep the same pre-
           // reflow DOM range until geometry and corrected scroll settle.
@@ -218,8 +244,7 @@ extension NotesApp {
         function noteReadingDidResize(){
           const layout=noteReadingLayoutKey();
           if(layout!==noteReadingLayout){
-            noteReadingLayout=layout;restoreNoteReadingAnchor();
-            noteReadingResizePasses=3;
+            beginNoteReadingResize(layout);restoreNoteReadingAnchor();
             if(!noteReadingResizeFrame)noteReadingResizeFrame=requestAnimationFrame(verifyNoteReadingResize);
           }
           scheduleNoteScroll();
@@ -239,7 +264,12 @@ extension NotesApp {
           if(noteReadingLayoutKey()!==noteReadingLayout){noteReadingDidResize();return;}
           // Resize-induced scroll callbacks can arrive after the resize
           // event, even with the native tree's previous pixel offset.
-          if(noteReadingResizeFrame){restoreNoteReadingAnchor();scheduleNoteScroll();return;}
+          if(noteReadingResizeFrame){
+            if(resizeOwnsNoteReadingOffset()){restoreNoteReadingAnchor();scheduleNoteScroll();return;}
+            // Only offsets observed during this geometry change belong to the
+            // resize, not an unrelated reading/search/assistive scroll jump.
+            rememberNoteReadingAnchor();scheduleNoteScroll();return;
+          }
           if(noteReadingRestoredY!==null&&Math.abs(root.scrollTop-noteReadingRestoredY)<1){scheduleNoteScroll();return;}
           rememberNoteReadingAnchor();scheduleNoteScroll();
         },{passive:true});

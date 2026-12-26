@@ -163,7 +163,11 @@ window.findInNote = (query, requestedIndex, scroll) => {
   if (scroll && ranges[index]) {
     const rect = ranges[index].getBoundingClientRect(),root=document.scrollingElement;
     const target=root.scrollTop+rect.top-window.innerHeight/2;
+    // Search navigation explicitly owns the new reading position, even if a
+    // previous native viewport resize is still waiting for its final frame.
+    if (typeof userMayScrollReading==='function') userMayScrollReading();
     root.scrollTop=Math.max(0,Math.min(target,root.scrollHeight-root.clientHeight));
+    if (typeof rememberNoteReadingAnchor==='function') rememberNoteReadingAnchor();
   }
   if (count) paintNoteFindRanges();
   return {count,index};
