@@ -72,17 +72,59 @@ extension NotesApp {
       default: break
       }
     }
-    guard !quickMode, floatingWorkspace?.standardLayout == true else { return }
-    // The width bound scales with zoom so larger glyphs never shrink the
-    // usable character count. AppKit continues tracking the text view width.
-    let available = editorScroll.contentView.bounds.width
-    guard available > 0 else { return }
-    let desired = readableNoteWidth ? max(0, (available - 760 * CGFloat(noteZoom)) / 2) : 0
-    var inset = editor.textContainerInset
-    if abs(inset.width - desired) >= 0.5 {
-      inset.width = desired
-      editor.textContainerInset = inset
+    guard !quickMode, floatingWorkspace?.standardLayout == true else {
+      // Mini-note and legacy floating workspace keep native width tracking.
+      if let container = editor.textContainer, !container.widthTracksTextView {
+        container.widthTracksTextView = true
+      }
+      return
     }
+    // The text column owns its own width in standard mode. A panel resize
+    // must not briefly lay out the document full-width, then lay it out again
+    // with the readable inset. Update once from the final viewport geometry.
+    let available = editorScroll.contentView.bounds.width
+    guard available > 0, let container = editor.textContainer else { return }
+    let columnWidth = readableNoteWidth ? min(available, 760 * CGFloat(noteZoom)) : available
+    let desired = max(0, (available - columnWidth) / 2)
+    if container.widthTracksTextView { container.widthTracksTextView = false }
+    if abs(container.containerSize.width - columnWidth) >= 0.5 {
+      container.containerSize = NSSize(width: columnWidth, height: container.containerSize.height)
+    }
+    var inset = editor.textContainerInset
+    if abs(inset.width - desired) >= 0.5 { inset.width = desired; editor.textContainerInset = inset }
+  }
+
+  /// Keep the first visible line anchored across a user-triggered library
+  /// toggle. Preserve the selection/caret and do not reload or edit the note.
+  struct EditorScrollAnchor {
+    let character: Int
+    let lineOffset: CGFloat
+  }
+  func captureEditorScrollAnchor() -> EditorScrollAnchor? {
+    guard mode.selectedSegment == 0, !quickMode, !editorScroll.isHiddenOrHasHiddenAncestor,
+      let manager = editor.layoutManager, let container = editor.textContainer,
+      manager.numberOfGlyphs > 0 else { return nil }
+    let y = editor.visibleRect.minY - editor.textContainerOrigin.y
+    guard y > 0 else { return nil }
+    let index = min(manager.numberOfGlyphs - 1,
+      manager.glyphIndex(for: CGPoint(x: container.lineFragmentPadding, y: y), in: container))
+    let line = manager.lineFragmentRect(forGlyphAt: index, effectiveRange: nil)
+    return .init(character: manager.characterIndexForGlyph(at: index), lineOffset: max(0, y - line.minY))
+  }
+  func restoreEditorScrollAnchor(_ anchor: EditorScrollAnchor) {
+    guard mode.selectedSegment == 0, !quickMode, !editorScroll.isHiddenOrHasHiddenAncestor,
+      let manager = editor.layoutManager, let container = editor.textContainer,
+      anchor.character < (editor.string as NSString).length else { return }
+    manager.ensureLayout(forCharacterRange: NSRange(location: anchor.character, length: 1))
+    let glyph = manager.glyphIndexForCharacter(at: anchor.character)
+    guard glyph < manager.numberOfGlyphs else { return }
+    let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+    let y = line.minY + editor.textContainerOrigin.y + min(anchor.lineOffset, max(0, line.height - 1))
+    let clip = editorScroll.contentView
+    let point = editor.convert(NSPoint(x: editor.visibleRect.minX, y: y), to: clip)
+    let target = clip.constrainBoundsRect(NSRect(origin: NSPoint(x: clip.bounds.minX, y: point.y), size: clip.bounds.size))
+    clip.scroll(to: target.origin)
+    editorScroll.reflectScrolledClipView(clip)
   }
   func applyEditorStyle() {
     let style = editorStyle

@@ -1606,7 +1606,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       if item.action == #selector(NotesApp.toggleReadableNoteWidth) { item.state = app.readableNoteWidth ? .on : .off }
     }
   }
-  func refreshControls() {
+  func refreshControls(measureTitle: Bool = true) {
     let boardOnly = (app.currentDocumentKind == .board || isEmptyBoardScopeVisible) && !app.quickMode
     let readingActive = !boardOnly && canvasBoard == nil && app.mode.selectedSegment == 1
     read.isHidden = boardOnly
@@ -1626,13 +1626,13 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     bodyWithoutSearch?.constant = reading ? 0 : 6
     compactEditorLayout.first?.constant = reading ? 4 : 12
     if reading { app.titleHeight.constant = 0 }
-    else if compact, !app.quickMode {
+    else if measureTitle, compact, !app.quickMode {
       let width = max(120, standardLayout ? app.noteTitleLayoutWidth : main.body.bounds.width - 48)
       let title = app.titleField.stringValue.isEmpty ? "Название заметки" : app.titleField.stringValue
       let rect = (title as NSString).boundingRect(with: NSSize(width: width, height: 10000),
         options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: app.titleField.font ?? NSFont.systemFont(ofSize: 28)])
       app.titleHeight.constant = max(ceil((app.titleField.font?.ascender ?? 26) - (app.titleField.font?.descender ?? -7)) + 2, ceil(rect.height) + 2)
-    } else if !app.quickMode { app.titleHeight.constant = max(44, app.titleHeight.constant) }
+    } else if measureTitle, !app.quickMode { app.titleHeight.constant = max(44, app.titleHeight.constant) }
     standardNavigation?.refreshLibraryChrome()
     refreshStatus?.stringValue = app.manualRefreshStarted != nil ? "Обновление…" : app.refreshButton.title == "✓ Обновлено" ? "Список обновлён" : app.refreshButton.title == "Повторить обновление" ? "Не удалось обновить" : ""
     refreshWheel?.isEnabled = app.manualRefreshStarted == nil
@@ -3075,7 +3075,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     if folders, !detachedDockTabs.contains("folders"), let nav = standardNavigation { mountDockView(nav); nav.isHidden = false }
     if planningVisible, let planning = standardPlanning { mountDockView(planning); planning.isHidden = false }
     if auxVisible { host.addSubview(auxiliaryShell, positioned: .above, relativeTo: nil); rebuildDockBar() }
-    applyCompactChrome()
+    applyCompactChrome(deferTitleMeasurement: true)
     host.layoutSubtreeIfNeeded(); app.applyNoteContentWidth(); refreshControls(); host.layoutSubtreeIfNeeded()
     if planningVisible, let planning = standardPlanning, let id = planning.showingEmbeddedPanelID {
       let controller = hostedController(id)
@@ -3117,12 +3117,21 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     revealWorkAreaIfNeeded()
     beginPanelTransition(); defer { endPanelTransition() }
     if standardLayout && standardInstalled {
+      let changingWidth = host.bounds.width >= 720 && standardShowList != visible
+      let anchor = changingWidth ? app.captureEditorScrollAnchor() : nil
       standardFocus = false
       standardShowList = visible
       standardOverlay = visible && host.bounds.width < 720 ? .notes : .none
       app.menuVisible = visible
       dock.libraryVisible = visible; persistDock()
-      layout(); refreshControls()
+      // Commit editor geometry immediately; only the panel's own opacity may
+      // animate. A second sizing pass using stale viewport bounds is avoided.
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = 0; context.allowsImplicitAnimation = false
+        layout()
+        if let anchor { app.restoreEditorScrollAnchor(anchor) }
+      }
+      refreshControls()
       return
     }
     let revealing = visible && !app.menuVisible
@@ -3255,7 +3264,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     titleDivider.isHidden = true
     folderRow?.isHidden = app.quickMode
   }
-  func applyCompactChrome() {
+  func applyCompactChrome(deferTitleMeasurement: Bool = false) {
     guard !app.quickMode, !app.readingFocus.isActive else { return }
     if compact {
       NSLayoutConstraint.deactivate(legacyEditorLayout)
@@ -3264,10 +3273,12 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       bodyWithSearch?.isActive = app.noteFindExpanded
       titleDivider.isHidden = false; folderRow?.isHidden = true
       titleDivider.layer?.backgroundColor = ModernPalette.line.withAlphaComponent(0.5).cgColor
-      app.editor.textContainerInset = NSSize(width: 0, height: 4)
+      let inset = NSSize(width: standardLayout ? app.editor.textContainerInset.width : 0, height: ModernSpacing.xs)
+      if app.editor.textContainerInset != inset { app.editor.textContainerInset = inset }
     } else {
       restoreEditorLayout()
-      app.editor.textContainerInset = NSSize(width: 12, height: 12)
+      let inset = NSSize(width: standardLayout ? app.editor.textContainerInset.width : ModernSpacing.md, height: ModernSpacing.md)
+      if app.editor.textContainerInset != inset { app.editor.textContainerInset = inset }
     }
     for view in app.workspaceQuietViews { view.isHidden = compact }
     let stable = standardLayout && standardInstalled
@@ -3293,7 +3304,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       app.headerHeight.constant = 148 * max(0.7, app.defaults.double(forKey: "headerScale") == 0 ? 1 : app.defaults.double(forKey: "headerScale"))
     }
     updateEditorChrome()
-    applyStyle(); refreshControls()
+    applyStyle(); refreshControls(measureTitle: !deferTitleMeasurement)
   }
 }
 /// A shared tab strip for document-sized windows. Each controller keeps ownership
