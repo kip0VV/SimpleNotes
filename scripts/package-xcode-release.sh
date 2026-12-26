@@ -18,8 +18,8 @@ identifier="$(codesign -dv --verbose=4 "$app" 2>&1 | sed -n 's/^Authority=//p' |
 test -n "$identifier"
 staging="$work/disk"
 mkdir "$staging"
-ditto "$app" "$staging/SimpleNotes.app"
-app="$staging/SimpleNotes.app"
+ditto "$app" "$staging/knota.app"
+app="$staging/knota.app"
 shopt -s nullglob
 plugins=("$app"/Contents/PlugIns/*.appex)
 test "${#plugins[@]}" = 2
@@ -43,9 +43,9 @@ done
 codesign --force --sign "$identifier" --preserve-metadata=identifier,entitlements,flags,runtime "$app"
 codesign --verify --deep --strict "$app"
 ln -s /Applications "$staging/Applications"
-printf 'Перетащите SimpleNotes в «Программы». Для виджетов нужна macOS 14 или новее.\nРуководство: https://github.com/kip0VV/SimpleNotes#установка\n' > "$staging/Начните здесь.txt"
-name="SimpleNotes-$version-universal"
-hdiutil create -fs HFS+ -volname SimpleNotes -srcfolder "$staging" -format UDZO -ov "$out/$name.dmg"
+printf 'Перетащите knota в «Программы». Для виджетов нужна macOS 14 или новее.\nРуководство: https://github.com/kip0VV/knota#установка\n' > "$staging/Начните здесь.txt"
+name="knota-$version-universal"
+hdiutil create -fs HFS+ -volname knota -srcfolder "$staging" -format UDZO -ov "$out/$name.dmg"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$out/$name.zip"
 (cd "$out" && shasum -a 256 "$name.dmg" "$name.zip" > SHA256SUMS.txt)
-printf 'Packaged SimpleNotes %s (build %s)\n' "$version" "$build"
+printf 'Packaged knota %s (build %s)\n' "$version" "$build"

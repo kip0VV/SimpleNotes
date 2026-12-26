@@ -436,7 +436,7 @@ struct FreeCanvasStore {
     }
     let document = try JSONDecoder().decode(FreeCanvasDocument.self, from: bytes)
     guard (1...3).contains(document.version) else {
-      throw NSError(domain: "SimpleNotes.Canvas", code: 1, userInfo: [NSLocalizedDescriptionKey: "Эта доска сохранена в другой версии SimpleNotes. Исходный файл не изменён."])
+      throw NSError(domain: "SimpleNotes.Canvas", code: 1, userInfo: [NSLocalizedDescriptionKey: "Эта доска сохранена в другой версии knota. Исходный файл не изменён."])
     }
     guard document.objects.allSatisfy({ row in
       row.kind != .table || (document.version >= 3 && row.table != nil

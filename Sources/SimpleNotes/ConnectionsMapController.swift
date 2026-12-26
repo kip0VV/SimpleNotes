@@ -491,7 +491,7 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
       styleMask: [.titled,.closable,.miniaturizable,.resizable], backing: .buffered, defer: false)
     super.init(window: window)
     window.identifier = NSUserInterfaceItemIdentifier("connectionsMapWindow")
-    window.title = "Граф связей · SimpleNotes"
+    window.title = "Граф связей · knota"
     window.minSize = CGSize(width: 720,height: 430)
     window.isReleasedWhenClosed = false; window.delegate = self
     window.center()
@@ -713,7 +713,7 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
       selectedMapID=id; stale=false; loadFailed=false
       canvas.selectCard(nil); refreshCatalog(); refreshResolvedNotes(resetViewport:true)
       message("Карта «" + (session?.record.name ?? "") + "»")
-      window?.title=(session?.record.name ?? "Карта заметок")+" · SimpleNotes"
+      window?.title=(session?.record.name ?? "Карта заметок")+" · knota"
       return true
     } catch { message(error.localizedDescription,error:true); return false }
   }
@@ -734,7 +734,7 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
   @objc private func promptRename() {
     guard let session, let name=askName(title:"Переименовать карту",value:session.record.name) else { return }
     _ = change { try $0.rename(name) }
-    window?.title=(self.session?.record.name ?? "Карта заметок")+" · SimpleNotes"
+    window?.title=(self.session?.record.name ?? "Карта заметок")+" · knota"
   }
   @objc private func promptRemoveMap() {
     guard let session, canvas.flushViewport() else { return }

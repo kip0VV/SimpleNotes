@@ -1,8 +1,8 @@
-# AI Engineering Lab — SimpleNotes
+# AI Engineering Lab — knota (ранее SimpleNotes)
 
 ## Задача и новый вклад
 
-SimpleNotes — существующее нативное приложение заметок для macOS. Базовая версия до работы над заданием: [`67775cf`](https://github.com/kip0VV/SimpleNotes/commit/67775cf), 0.5.0. Существующие функции не выдаются за новый вклад.
+SimpleNotes (сейчас knota) — существующее нативное приложение заметок для macOS. Базовая версия до работы над заданием: [`67775cf`](https://github.com/kip0VV/knota/commit/67775cf), 0.5.0. Существующие функции не выдаются за новый вклад.
 
 В рамках задания добавлены:
 
@@ -14,8 +14,8 @@ SimpleNotes — существующее нативное приложение �
 
 ## Проверка преподавателем
 
-1. Откройте [Quality CI](https://github.com/kip0VV/SimpleNotes/actions/workflows/quality.yml): Ubuntu проверяет экспорт и рендер, macOS собирает приложение и запускает нативные тесты.
-2. Откройте [Project CI](https://github.com/kip0VV/SimpleNotes/actions/workflows/project.yml): workflow экспортирует `examples/notes` и сохраняет результат.
+1. Откройте [Quality CI](https://github.com/kip0VV/knota/actions/workflows/quality.yml): Ubuntu проверяет экспорт и рендер, macOS собирает приложение и запускает нативные тесты.
+2. Откройте [Project CI](https://github.com/kip0VV/knota/actions/workflows/project.yml): workflow экспортирует `examples/notes` и сохраняет результат.
 3. В успешном Project CI скачайте **simplenotes-demo-catalog** из раздела **Artifacts**, распакуйте ZIP и откройте `index.html`. Проверьте оглавление, поиск по слову «проект», формулу в плане и буквальное отображение `.txt`.
 4. Сверьте `manifest.json` с `examples/notes`: три заметки, относительные пути, SHA-256. Workflow выполняет эту сверку автоматически отдельным шагом. Summary запуска связывает артефакт с коммитом исходников.
 
@@ -23,15 +23,15 @@ SimpleNotes — существующее нативное приложение �
 
 ## Конкретные успешные запуски
 
-Контрольные запуски для версии кода [`90530c1`](https://github.com/kip0VV/SimpleNotes/commit/90530c1):
+Контрольные запуски для версии кода [`90530c1`](https://github.com/kip0VV/knota/commit/90530c1):
 
 | Процесс | Запуск и результат |
 | --- | --- |
-| Quality CI | [Журналы двух jobs и их статусы](https://github.com/kip0VV/SimpleNotes/actions/runs/46224224496) |
-| Project CI | [Экспорт, проверка manifest и загрузка результата](https://github.com/kip0VV/SimpleNotes/actions/runs/46224224530) |
-| Проверяемый результат Project CI | [Скачать simplenotes-demo-catalog](https://github.com/kip0VV/SimpleNotes/actions/runs/46224224530/artifacts/15294359897) — ZIP с `index.html`, `manifest.json`, CSS/JS и лицензиями |
+| Quality CI | [Журналы двух jobs и их статусы](https://github.com/kip0VV/knota/actions/runs/46224224496) |
+| Project CI | [Экспорт, проверка manifest и загрузка результата](https://github.com/kip0VV/knota/actions/runs/46224224530) |
+| Проверяемый результат Project CI | [Скачать simplenotes-demo-catalog](https://github.com/kip0VV/knota/actions/runs/46224224530/artifacts/15294359897) — ZIP с `index.html`, `manifest.json`, CSS/JS и лицензиями |
 
-Последующие коммиты документации автоматически проверяются этими же workflows; актуальные запуски видны по ссылкам в разделе «Проверка преподавателем». Код экспорта также проверен на скачанном артефакте [запуска 46224069657](https://github.com/kip0VV/SimpleNotes/actions/runs/46224069657): независимая проверка прошла, содержимое совпало с локальной сборкой побайтно.
+Последующие коммиты документации автоматически проверяются этими же workflows; актуальные запуски видны по ссылкам в разделе «Проверка преподавателем». Код экспорта также проверен на скачанном артефакте [запуска 46224069657](https://github.com/kip0VV/knota/actions/runs/46224069657): независимая проверка прошла, содержимое совпало с локальной сборкой побайтно.
 
 ## Реакция на замечания проверок
 
@@ -39,7 +39,7 @@ SimpleNotes — существующее нативное приложение �
 
 Следующий прогон обнаружил гонку в `FullWindowRuntimeChecks.swift`: тест ждал записи файла, но проверял `dirty` до завершения асинхронного callback сохранения в главной очереди. Добавлено ожидание `!saveInProgress && !dirty` с прежним ограничением времени; проверки содержимого файла, редактора и undo сохранены.
 
-Первый [Quality CI](https://github.com/kip0VV/SimpleNotes/actions/runs/46223706712) успешно выполнил Ubuntu-проверки, но GitHub отклонил конфигурацию `macos-14-arm64-us-default`. Выбран поддерживаемый `macos-26` согласно [официальному списку образов](https://github.com/actions/runner-images#available-images). Нативные проверки не отключались. Результат повторного запуска приведён выше.
+Первый [Quality CI](https://github.com/kip0VV/knota/actions/runs/46223706712) успешно выполнил Ubuntu-проверки, но GitHub отклонил конфигурацию `macos-14-arm64-us-default`. Выбран поддерживаемый `macos-26` согласно [официальному списку образов](https://github.com/actions/runner-images#available-images). Нативные проверки не отключались. Результат повторного запуска приведён выше.
 
 GitHub также сообщил предупреждение об устаревшем Node.js 20 внутри Actions v4. Обновлены официальные actions до конкретных актуальных релизов: checkout v7.0.1, setup-node v7.1.0 и upload-artifact v7.0.2. Версия Node.js для выполнения самого CLI остаётся 22.
 

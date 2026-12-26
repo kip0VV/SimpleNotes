@@ -1,4 +1,4 @@
-# Сопровождение SimpleNotes
+# Сопровождение knota
 
 [README для пользователей](../README.md) · [Правила изменений](../CONTRIBUTING.md) · [Что нового](../CHANGELOG.md)
 
@@ -47,4 +47,8 @@
 
 ## Почему так
 
-Ориентиры: [FSNotes](https://github.com/glushchenko/fsnotes) по короткому описанию локальных заметок, [MarkText](https://github.com/marktext/marktext) и [Zettlr](https://github.com/Zettlr/Zettlr) по разделению скачивания и разработки, [CotEditor](https://github.com/coteditor/CotEditor) по структуре Mac-приложения. У [Joplin](https://github.com/laurent22/joplin) и [Logseq](https://github.com/logseq/logseq) инфраструктура обслуживает несколько платформ или каналы предварительных сборок. SimpleNotes не нужен такой же процесс, пока нет похожей задачи.
+Ориентиры: [FSNotes](https://github.com/glushchenko/fsnotes) по короткому описанию локальных заметок, [MarkText](https://github.com/marktext/marktext) и [Zettlr](https://github.com/Zettlr/Zettlr) по разделению скачивания и разработки, [CotEditor](https://github.com/coteditor/CotEditor) по структуре Mac-приложения. У [Joplin](https://github.com/laurent22/joplin) и [Logseq](https://github.com/logseq/logseq) инфраструктура обслуживает несколько платформ или каналы предварительных сборок. knota не нужен такой же процесс, пока нет похожей задачи.
+
+## Ребрендинг knota
+
+Начиная с 0.12.0 пользовательское имя — `knota`, установщики и вложенный распространяемый bundle называются `knota`. Старое техническое имя `SimpleNotes` в Xcode-схеме, исполняемом файле, bundle ID `io.github.kip0vv.SimpleNotes`, App Group, видах WidgetKit, `simplenotes://`, служебных путях, xattr и autosave-ключах намеренно сохраняется. Они нужны для совместимости существующих заметок, настроек, ссылок, карт, планирования, виджетов и разрешений macOS. Не делать глобальную замену этих значений. Старая запись системной горячей клавиши услуги копируется к переименованной записи только при её отсутствии. Старые релизы и теги сохраняются.

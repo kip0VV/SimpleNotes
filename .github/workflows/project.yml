@@ -25,7 +25,7 @@ jobs:
         run: node scripts/verify-catalog.cjs examples/notes build/catalog
       - name: Record source revision and result in run summary
         run: |
-          echo "## SimpleNotes HTML catalog" >> "$GITHUB_STEP_SUMMARY"
+          echo "## knota HTML catalog" >> "$GITHUB_STEP_SUMMARY"
           echo "Source commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
           echo 'Download **simplenotes-demo-catalog**, unzip it and open **index.html**. See **manifest.json** for source paths and SHA-256 checksums.' >> "$GITHUB_STEP_SUMMARY"
           echo '```json' >> "$GITHUB_STEP_SUMMARY"

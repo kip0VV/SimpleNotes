@@ -833,7 +833,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     self.app = app; store = DateBoardStore(defaults: app.defaults); library = app.root
     let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 480),
       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-    panel.title = "Полотно дат · SimpleNotes"
+    panel.title = "Полотно дат · knota"
     panel.appearance = NSApp.appearance
     panel.minSize = NSSize(width: 350, height: 300)
     panel.isReleasedWhenClosed = false
@@ -2438,7 +2438,7 @@ final class DayPlanWindowController: NSWindowController, NSWindowDelegate {
     self.hosting = hosting
     let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 510, height: 510),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-    panel.title = "План на день · SimpleNotes"
+    panel.title = "План на день · knota"
     panel.minSize = NSSize(width: 450, height: 390)
     panel.isReleasedWhenClosed = false
     panel.appearance = NSApp.appearance

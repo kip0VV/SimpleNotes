@@ -1,6 +1,6 @@
 import Cocoa
 
-/// SimpleNotes chrome uses logical macOS points. See docs/design-system.md.
+/// knota chrome uses logical macOS points. See docs/design-system.md.
 /// Do not apply these to document coordinates, saved layout geometry, or the
 /// system's own controls. Optical corrections may use half a grid step.
 enum ModernSpacing {

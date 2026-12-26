@@ -64,6 +64,10 @@ jobs:
         run: bash scripts/test-library-tree-revision.sh
       - name: Test native layout and navigation grid
         run: bash scripts/test-navigation-revision.sh
+      - name: Test editor library resize
+        run: bash scripts/test-library-editor-resize.sh
+      - name: Test Markdown reading library resize
+        run: bash scripts/test-reading-library-resize.sh
       - name: Show native test diagnostics
         if: always()
         run: |

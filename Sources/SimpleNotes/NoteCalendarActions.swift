@@ -223,7 +223,7 @@ extension NotesApp {
     guard let (library, path) = NoteCalendarText.destination(link) else { return }
     guard library.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path else {
       showWindow()
-      showError("Эта заметка находится в библиотеке «\(library.lastPathComponent)». Выбери её папку в настройках SimpleNotes.")
+      showError("Эта заметка находится в библиотеке «\(library.lastPathComponent)». Выбери её папку в настройках knota.")
       return
     }
     if quickMode { expandQuickNote() }

@@ -112,7 +112,7 @@ extension NotesApp: UNUserNotificationCenterDelegate {
     let alert = NSAlert()
     alert.messageText = "Горячая клавиша быстрой заметки"
     alert.informativeText =
-      "Работает даже когда SimpleNotes закрыта."
+      "Работает даже когда knota закрыта."
     let recorder = ShortcutRecorder(frame: NSRect(x: 0, y: 0, width: 380, height: 54))
     alert.accessoryView = recorder
     alert.addButton(withTitle: "Назначить")
@@ -223,7 +223,7 @@ extension NotesApp: UNUserNotificationCenterDelegate {
         if !granted {
           self.showError(
             error?.localizedDescription
-              ?? "Разреши уведомления для SimpleNotes в системных настройках macOS → Уведомления.")
+              ?? "Разреши уведомления для knota в системных настройках macOS → Уведомления.")
         }
         completion(granted)
       }

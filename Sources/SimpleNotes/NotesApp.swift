@@ -295,7 +295,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       contentRect: NSRect(x: 0, y: 0, width: 1060, height: 680),
       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
     )
-    window.title = "SimpleNotes"
+    window.title = "knota"
     window.minSize = Self.regularWindowMinimum
     window.delegate = self
     window.isReleasedWhenClosed = false
@@ -616,7 +616,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     }
     NSApp.activate(ignoringOtherApps: true)
     let panel = NSOpenPanel()
-    panel.title = window == nil ? "Добро пожаловать в SimpleNotes" : "Папка заметок"
+    panel.title = window == nil ? "Добро пожаловать в knota" : "Папка заметок"
     panel.message =
       "Выбери или создай папку для заметок. Темы станут подпапками, записи будут обычными Markdown-файлами."
     panel.prompt = "Выбрать папку"
@@ -2116,7 +2116,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       status.stringValue =
         source == target
         ? "Порядок сохранён"
-        : "Перемещено в «\(parent == root ? "SimpleNotes" : parent.lastPathComponent)»"
+        : "Перемещено в «\(parent == root ? "knota" : parent.lastPathComponent)»"
       return true
     } catch {
       showError(error.localizedDescription)
@@ -3024,7 +3024,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   }
   func showError(_ message: String) {
     let alert = NSAlert()
-    alert.messageText = "SimpleNotes"
+    alert.messageText = "knota"
     alert.informativeText = message
     alert.runModal()
   }

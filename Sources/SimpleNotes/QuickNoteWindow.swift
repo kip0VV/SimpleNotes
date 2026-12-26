@@ -242,7 +242,7 @@ extension NotesApp {
     editorScroll.borderType = .noBorder
     editor.textContainerInset = NSSize(width: 12, height: 12)
     window.minSize = Self.regularWindowMinimum
-    window.title = "SimpleNotes"
+    window.title = "knota"
     window.setFrame(regularFrame, display: true)
     floatingWorkspace?.endQuickWorkspace()
     window.setFrameAutosaveName("NotesWindowLayout")

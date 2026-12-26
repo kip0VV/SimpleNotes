@@ -166,7 +166,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       contentRect: NSRect(origin: .zero, size: initialSize),
       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     window.minSize = NSSize(width: 820, height: 560)
-    window.title = "Настройки SimpleNotes"
+    window.title = "Настройки knota"
     window.isReleasedWhenClosed = false
     super.init(window: window)
     window.delegate = self

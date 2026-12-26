@@ -2925,7 +2925,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     guard let navigation = standardNavigation, app.window.attachedSheet == nil else { return }
     if detachedDockTabs.contains("folders") { detachedFolderWindow?.makeKeyAndOrderFront(nil); return }
     let window = detachedFolderWindow ?? NSPanel(contentRect: NSRect(x: 0, y: 0, width: 280, height: 420), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-    detachedFolderWindow = window; window.title = "Папки · SimpleNotes"; window.isReleasedWhenClosed = false
+    detachedFolderWindow = window; window.title = "Папки · knota"; window.isReleasedWhenClosed = false
     window.minSize = NSSize(width: 210, height: 240); window.center()
     navigation.removeFromSuperview(); window.contentView = navigation; navigation.isHidden = false
     trackDetachedPanel("folders", window: window)
