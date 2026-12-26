@@ -113,7 +113,7 @@ extension NotesApp {
   }
   func restoreEditorScrollAnchor(_ anchor: EditorScrollAnchor) {
     guard mode.selectedSegment == 0, !quickMode, !editorScroll.isHiddenOrHasHiddenAncestor,
-      let manager = editor.layoutManager, let container = editor.textContainer,
+      let manager = editor.layoutManager, editor.textContainer != nil,
       anchor.character < (editor.string as NSString).length else { return }
     manager.ensureLayout(forCharacterRange: NSRange(location: anchor.character, length: 1))
     let glyph = manager.glyphIndexForCharacter(at: anchor.character)
