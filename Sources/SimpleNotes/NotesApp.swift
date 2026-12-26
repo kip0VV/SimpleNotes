@@ -12,9 +12,11 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   var startupComplete = false
   var pendingQuickNote = false
   var pendingRegularWindow = false
+  private var regularWindowRevealWork: DispatchWorkItem?
   let quickTopics = ModernPopUpButton(frame: .zero, pullsDown: false)
   let quickMore = ModernPopUpButton(frame: .zero, pullsDown: true)
   let quickStatus = NSTextField(labelWithString: "Сохраняется автоматически")
+  let quickReadingButton = ModernButton()
   var quickChrome: [NSView] = []
   var quickSaveTimer: Timer?
   var quickAutomaticTitle = false
@@ -54,7 +56,35 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   var historyController: NoteHistoryController?
   let dateBoardButton = ModernButton(title: "Полотно дат", target: nil, action: nil)
   var notesActionsMenu: NSMenu?
+  var insertionActionsMenu: NSMenu?
   var floatingWorkspace: FloatingWorkspace?
+  private(set) var homeView: NativeHomeView?
+  private(set) var isHomeVisible = false
+  private weak var homeReturnResponder: NSResponder?
+  private var homeTitlebarAccessory: NSTitlebarAccessoryViewController?
+  private var homeIndexLoading = true
+  private var requestedLegacyBoardSeparationRoot: URL?
+  private var homeIndexError: String?
+  private var homePlan: [NativeHomePlanPreview] = []
+  private var homePlanRoot: URL?
+  private var homeDateBoard: [DateBoardCard]?
+  private var homePlanError: String?
+  private var homePlanLoading = true
+  private var homePlanGeneration = 0
+  private let homePlanQueue = DispatchQueue(label: "SimpleNotes.homePlan", qos: .utility)
+  var shouldShowHomeOnStartup: Bool { defaults.bool(forKey: "startupShowHome") }
+  private(set) var noteLinkGraph: NoteLinkGraph?
+  private var noteLinkGraphError: String?
+  private var pendingInternalNoteLink: (root: URL, url: URL)?
+  private var noteLinkPicker: NativeNoteLinkPicker?
+  private var connectionsMapController: ConnectionsMapController?
+  private var materialAttachmentsController: NativeAttachmentsController?
+  private var recentMaterialIDs: [UUID: URL] = [:]
+  var previewLinkAvailabilityGeneration = 0
+
+  var nativeLibraryNavigation: NativeLibraryNavigation?
+  var stableLibraryLegacyControls: [NSView] = []
+  var stableLibraryCollapse: [NSLayoutConstraint] = []
   var workspaceFormattingBar: NSView?
   var workspaceFormattingHeight: NSLayoutConstraint?
   var workspaceQuietViews: [NSView] = []
@@ -134,6 +164,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     forResource: "markdown-it.min", withExtension: "js"
   )
   .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+  lazy var linkParserPlugins: [String] = ["markdown-math", "note-colors"].compactMap {
+    Bundle.main.url(forResource: $0, withExtension: "js").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+  }
   var indexGeneration = 0
   var indexedRoot: URL?
   var savedNoteToReveal: URL?
@@ -171,6 +204,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   let searchField = NSSearchField()
   let searchStatus = NSTextField(labelWithString: "")
   var searchWork: DispatchWorkItem?
+  private var searchDebounceGeneration = 0
   var searchQuery: String {
     searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
   }
@@ -187,7 +221,13 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       }
     }
   }
-  var loadedContent: String?
+  private var loadedDocumentKind: NoteDocumentKind = .note
+  private var draftBoardOnly = false
+  var currentDocumentKind: NoteDocumentKind { draftBoardOnly ? .board : loadedDocumentKind }
+  var isBoardWorkspaceActive: Bool { currentDocumentKind == .board || floatingWorkspace?.isEmptyBoardScopeVisible == true }
+  var loadedContent: String? {
+    didSet { loadedDocumentKind = loadedContent.map(NoteLinkIdentity.documentKind(from:)) ?? .note }
+  }
   var externalUpdatesEnabled = false
   var externalFileWatch: DispatchSourceFileSystemObject?
   var externalDirectoryWatch: DispatchSourceFileSystemObject?
@@ -204,10 +244,15 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       window?.isDocumentEdited = dirty
       if dirty {
         saveFeedbackWork?.cancel()
-        status.stringValue = "Изменено · не сохранено"
+        // A subsequent edit is not evidence that a failed write was fixed.
+        if status.stringValue != "Не сохранено · ошибка записи" {
+          status.stringValue = "Изменено · не сохранено"
+        }
         floatingWorkspace?.canvasBoard?.showSaveStatus(status.stringValue)
-      } else if status.stringValue == "Изменено · не сохранено" {
+      } else if ["Изменено · не сохранено", "Не сохранено · ошибка записи"].contains(status.stringValue) {
         status.stringValue = ""
+        status.toolTip = nil
+        status.textColor = ModernPalette.muted
         floatingWorkspace?.canvasBoard?.showSaveStatus("")
       }
     }
@@ -236,9 +281,13 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.regular)
+    let firstLibrarySetup = defaults.object(forKey: "notesDirectory") == nil
     guard configureStorage() else {
       NSApp.terminate(nil)
       return
+    }
+    if firstLibrarySetup && defaults.object(forKey: "startupShowHome") == nil {
+      defaults.set(true, forKey: "startupShowHome")
     }
     buildMenu()
     prepareRemindersAndShortcut()
@@ -455,7 +504,13 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       quickMore.centerYAnchor.constraint(equalTo: quickTopics.centerYAnchor),
       expandButton.trailingAnchor.constraint(equalTo: quickMore.leadingAnchor, constant: -8),
       expandButton.centerYAnchor.constraint(equalTo: quickTopics.centerYAnchor),
-      quickTopics.trailingAnchor.constraint(lessThanOrEqualTo: expandButton.leadingAnchor, constant: -12),
+      quickReadingButton.trailingAnchor.constraint(equalTo: expandButton.leadingAnchor, constant: -8),
+      quickReadingButton.centerYAnchor.constraint(equalTo: quickTopics.centerYAnchor),
+      quickTopics.trailingAnchor.constraint(lessThanOrEqualTo: quickReadingButton.leadingAnchor, constant: -8),
+      previewContainer.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+      previewContainer.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+      previewContainer.topAnchor.constraint(equalTo: scroll.topAnchor),
+      previewContainer.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
       scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       scroll.topAnchor.constraint(equalTo: quickTopics.bottomAnchor, constant: 8),
@@ -504,10 +559,19 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     startExternalNoteUpdates()
     startupComplete = true
     publishDateWidgets()
+    if let menu = NSApp.mainMenu, let initialView = menu.items.first(where: { $0.submenu?.title == "Вид" }) {
+      menu.removeItem(initialView)
+    }
     floatingWorkspace = FloatingWorkspace.install(app: self)
+    installHome()
+    if let workspace = floatingWorkspace { appendViewActionShortcuts(to: workspace.viewMenu) }
     floatingWorkspace?.showSavedCanvasMode(for: currentURL)
     floatingWorkspace?.layout()
     refreshCalendarControls()
+    if pendingCalendarNoteURL == nil && !pendingQuickNote && pendingRegularWindow {
+      floatingWorkspace?.restoreStandardDestination()
+      if shouldShowHomeOnStartup { showHome() }
+    }
     if let link = pendingCalendarNoteURL {
       pendingCalendarNoteURL = nil
       if Self.isUtilityWidgetLink(link) { pendingRegularWindow = false }
@@ -519,7 +583,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       openQuickNote()
     } else if pendingRegularWindow {
       pendingRegularWindow = false
-      showWindow()
+      scheduleRegularWindowReveal()
     }
   }
 
@@ -535,7 +599,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   private func publishDateWidgets() {
     guard defaults.bool(forKey: "widgetEnabled"), WidgetBoardBridge.available else { return }
     // Never leave a snapshot from the previous library visible if the new one cannot be read.
-    WidgetBoardBridge.publish((try? DateBoardStore(defaults: defaults).load(root)) ?? [])
+    WidgetBoardBridge.publish((try? DateBoardStore(defaults: defaults).load(root)) ?? [], library: root)
     do { try DateDayPlanStore(defaults: defaults).publish(root) }
     catch { WidgetBoardBridge.publishDayPlan([], library: root) }
   }
@@ -579,18 +643,28 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       return
     }
     guard root != oldRoot else { return }
+    if floatingWorkspace?.isFullGraphVisible == true { floatingWorkspace?.leaveFullPlanning() }
+    connectionsMapController?.closeAll(); connectionsMapController = nil
+    materialAttachmentsController?.close(); materialAttachmentsController = nil
+    recentMaterialIDs.removeAll()
+    floatingWorkspace?.closeCanvas()
+    // Invalidate snapshots before publishing the replacement library.
+    WidgetBoardBridge.clearSnapshots()
     dateBoardController?.close()
     storeLibraryState(at: oldRoot)
     restoreLibraryState(at: root)
     publishDateWidgets()
     noteBodyCache.removeAll()
+    homePlan = []; homeDateBoard = nil; homePlanRoot = nil; homePlanGeneration += 1
+    noteLinkGraph = nil; noteLinkGraphError = nil; pendingInternalNoteLink = nil
     noteNotifications.removeAllPendingNotificationRequests()
     if notificationsEnabled { rescheduleReminders() }
     quickSaveTimer?.invalidate()
     quickSaveTimer = nil
     quickAutomaticTitle = quickMode
     quickTopicChanged = false
-    quickStatus.stringValue = "Сохраняется автоматически"
+    updateQuickSaveFeedback(.draft)
+    draftBoardOnly = false
     currentURL = nil
     loadedContent = nil
     noteDate = ""
@@ -608,7 +682,10 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     mode.selectedSegment = 0
     changeMode()
     persistDraft()
+    floatingWorkspace?.showSavedCanvasMode(for: currentURL)
+    floatingWorkspace?.recordActiveNote()
     status.stringValue = "Выбрана папка — " + root.lastPathComponent
+    if isHomeVisible { refreshHomePlan() }
   }
 
   func configureResizing(outer: NSView, main: NSView) {
@@ -652,12 +729,17 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       main.layoutSubtreeIfNeeded()
     }
   }
+  func applyWorkspaceTitleStyle(scale: CGFloat? = nil) {
+    let configured = scale ?? CGFloat(defaults.object(forKey: "headerScale") as? Double ?? 1)
+    let standard = floatingWorkspace?.standardLayout ?? (defaults.object(forKey: "standardWorkspaceLayout") as? Bool ?? true)
+    titleField.font = .systemFont(ofSize: (standard ? 24 : 28) * configured, weight: .semibold)
+  }
   func applyHeaderScale(_ requested: CGFloat) {
     let widthLimit = max(
       0.9, (window.contentView!.bounds.width - (menuVisible ? savedSidebarWidth : 0)) / 520)
     let scale = min(max(0.9, requested), min(1.55, widthLimit))
     headingLabel.font = .systemFont(ofSize: 24 * scale, weight: .bold)
-    titleField.font = .systemFont(ofSize: 28 * scale, weight: .semibold)
+    applyWorkspaceTitleStyle(scale: scale)
     headerLabels.forEach { $0.font = .systemFont(ofSize: 13 * scale) }
     scaledConstraints.forEach { $0.0.constant = $0.1 * scale }
     titleHeight.constant = 44 * scale
@@ -687,7 +769,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   func handleHover(_ point: NSPoint, in outer: NSView) {
     // The full canvas shares the window edge with the library hot zone.
     // While drawing, keep the library under explicit user control.
-    guard floatingWorkspace?.canvasBoard == nil else { cancelSidebarHover(); return }
+    guard floatingWorkspace?.canvasBoard == nil, floatingWorkspace?.standardLayout != true else { cancelSidebarHover(); return }
     guard !sidebarResizeActive, floatingWorkspace?.groupedPanels.contains("sidebar") != true else { return }
     guard !quickMode, !readingFocus.isActive, !menuTracking, Date() >= suppressHoverUntil else { return }
     if menuVisible && Date() < manualRevealUntil { return }
@@ -720,7 +802,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     cancelSidebarHover()
     // On the canvas, only commands that explicitly show or hide the library
     // may change its visibility. This also covers non-hover callbacks.
-    guard !automatic || floatingWorkspace?.canvasBoard == nil else { return }
+    guard !automatic || (floatingWorkspace?.canvasBoard == nil && floatingWorkspace?.standardLayout != true) else { return }
     if let workspace = floatingWorkspace, !quickMode, !readingFocus.isActive { workspace.setSidebarVisible(visible); return }
     guard !quickMode, !readingFocus.isActive else { return }
     animationGeneration += 1
@@ -765,6 +847,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     defaults.set(!showDates, forKey: "showDates")
     status.stringValue =
       showDates && !noteDate.isEmpty ? "\(noteDate)" : "Готово"
+    if nativeLibraryRowsActive { outline.reloadData(); synchronizeLibrarySelection() }
     if mode.selectedSegment == 1 { renderMarkdown() }
   }
   @objc func changeTheme(_ sender: NSMenuItem) {
@@ -785,11 +868,22 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     applyEditorStyle()
     updateReadingFocusButton()
     applyModernChrome()
+    if status.stringValue == "Не сохранено · ошибка записи" { status.textColor = .systemRed }
+    if quickStatus.stringValue == "Не сохранено · ошибка записи" { updateQuickSaveFeedback(.failed) }
+    dateBoardController?.applyStyle()
+    remindersController?.applyStyle()
     floatingWorkspace?.applyStyle()
+    connectionsMapController?.applyTheme(owner: window)
+    homeView?.refreshAppearance()
+    refreshHomeIfVisible(forceSketchRefresh: true)
+    // Row attributed colors are resolved on creation; never leave old-theme
+    // text visible while an indexed refresh is still running.
+    if nativeLibraryRowsActive { applySearch() }
     if startupComplete { publishDateWidgets() }
   }
   func windowDidResize(_ notification: Notification) {
     floatingWorkspace?.layout()
+    guard floatingWorkspace?.standardLayout != true else { return }
     guard !quickMode, !readingFocus.isActive, sidebarWidth != nil, headerHeight != nil else { return }
     setMenuVisible(menuVisible)
     applyHeaderScale(CGFloat(defaults.object(forKey: "headerScale") as? Double ?? 1))
@@ -878,6 +972,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     defaults.set(loadedContent, forKey: "draftBaseline")
     defaults.set(noteDate, forKey: "draftDate")
     defaults.set(dirty, forKey: "draftDirty")
+    defaults.set(draftBoardOnly, forKey: "draftBoardOnly")
   }
   func textDidChange(_ notification: Notification) {
     dirty = true
@@ -893,9 +988,17 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       return
     }
     if notification.object as? NSSearchField === searchField {
-      searchWork?.cancel()
-      let work = DispatchWorkItem { [weak self] in self?.applySearch() }
+      searchWork?.cancel(); searchWork = nil
+      searchDebounceGeneration += 1
+      if searchQuery.isEmpty { applySearch(); return }
+      let generation = searchDebounceGeneration
+      let work = DispatchWorkItem { [weak self] in
+        guard let self, self.searchDebounceGeneration == generation else { return }
+        self.searchWork = nil
+        self.applySearch()
+      }
       searchWork = work
+      nativeLibraryNavigation?.refreshLibraryChrome()
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
       return
     }
@@ -924,8 +1027,34 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     persistDraft()
   }
   func showWindow() {
+    regularWindowRevealWork?.cancel(); regularWindowRevealWork = nil
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
+  }
+  /// LaunchServices can deliver an ordinary reopen just before the utility
+  /// URL. Give that URL an opportunity to cancel only the pending hidden
+  /// main-window reveal; never hide an already visible user window.
+  func cancelPendingRegularWindowForUtilityWidget() {
+    pendingRegularWindow = false
+    regularWindowRevealWork?.cancel(); regularWindowRevealWork = nil
+  }
+  private func scheduleRegularWindowReveal(prepareReopen: Bool = false) {
+    func reveal(_ app: NotesApp) {
+      if prepareReopen {
+        app.expandQuickNote()
+        app.refreshTopics(select: app.selectedTopicPath)
+        app.refreshTree()
+      }
+      app.showWindow()
+    }
+    if window.isVisible { reveal(self); return }
+    regularWindowRevealWork?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self, self.regularWindowRevealWork != nil else { return }
+      reveal(self)
+    }
+    regularWindowRevealWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
   }
   static func isServiceLaunch(_ event: NSAppleEventDescriptor?) -> Bool {
     event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
@@ -936,7 +1065,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     // Services request their own compact window after startup has completed.
     guard !Self.isServiceLaunch(NSAppleEventManager.shared().currentAppleEvent) else { return false }
     if startupComplete {
-      showWindow()
+      scheduleRegularWindowReveal()
     } else {
       pendingRegularWindow = true
     }
@@ -949,10 +1078,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       pendingRegularWindow = true
       return true
     }
-    expandQuickNote()
-    refreshTopics(select: selectedTopicPath)
-    refreshTree()
-    showWindow()
+    scheduleRegularWindowReveal(prepareReopen: true)
     return true
   }
 
@@ -990,10 +1116,12 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   }
 
   @objc func saveNote() {
-    if let workspace = floatingWorkspace, let board = workspace.canvasBoard, !quickMode {
-      board.finishEditing()
+    guard floatingWorkspace?.isEmptyBoardScopeVisible != true, floatingWorkspace?.isFullPlanningVisible != true else { return }
+    if let workspace = floatingWorkspace, !quickMode {
+      workspace.canvasBoard?.finishEditing()
       guard workspace.flushPendingCanvases() else {
-        board.showSaveStatus("Изменено · не сохранено")
+        status.stringValue = "Доска не сохранена"
+        workspace.canvasBoard?.showSaveStatus("Изменено · не сохранено")
         return
       }
     }
@@ -1011,6 +1139,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       floatingWorkspace?.canvasBoard?.showSaveStatus(status.stringValue)
       return
     }
+    status.toolTip = nil
+    status.textColor = ModernPalette.muted
     let message = "Сохранено: " + note.deletingPathExtension().lastPathComponent
     status.stringValue = message
     floatingWorkspace?.canvasBoard?.showSaveStatus(message)
@@ -1028,6 +1158,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     guard !saveInProgress else { status.stringValue = "Дождись завершения сохранения…"; return false }
     floatingWorkspace?.canvasBoard?.finishEditing()
     let body = editor.string
+    let boardOnly = currentDocumentKind == .board
     let previousTitle = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     var title = previousTitle
     let firstLine = String(body.split(whereSeparator: \.isNewline).first ?? "")
@@ -1057,10 +1188,23 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     let preservePlainText = currentURL != nil && !hasMetadata
     let date =
       preservePlainText ? "" : (noteDate.isEmpty ? formatter.string(from: Date()) : noteDate)
-    let content =
+    let bodyWithHeader =
       preservePlainText
       ? body : "\(title)\n\(date)\nТема — \(topic.isEmpty ? "Без папки" : topic)\n\n\(body)"
+    let content: String
+    do {
+      // If the original is malformed it remains editable verbatim, but
+      // does not acquire a randomly chosen identity. A valid original UUID
+      // is never dropped on save or automatic title change.
+      if boardOnly {
+        let identity = try NoteLinkIdentity.read(from: loadedContent ?? "") ?? UUID()
+        content = try NoteLinkIdentity.attachBoard(identity, to: bodyWithHeader)
+      } else if let identity = try? NoteLinkIdentity.read(from: loadedContent ?? "") {
+        content = try NoteLinkIdentity.attach(identity, to: bodyWithHeader)
+      } else { content = bodyWithHeader }
+    } catch { showError(error.localizedDescription); return false }
     let oldURL = currentURL, baseline = loadedContent, directory = root
+    let newBoardCanvasID: UUID? = boardOnly && oldURL == nil ? UUID() : nil
     let originalTitle = titleField.stringValue
     var versionWarning: String?
     let write = { () throws -> URL in
@@ -1069,7 +1213,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
           throw SafeNoteWrite.conflict(oldURL)
         }
       }
-      let canvasID = try oldURL.flatMap { try FreeCanvasStore.id(for: $0) }
+      let canvasID = try oldURL.flatMap { try FreeCanvasStore.id(for: $0) } ?? newBoardCanvasID
+      let originalPermissions = try oldURL.flatMap { try FileManager.default.attributesOfItem(atPath: $0.path)[.posixPermissions] as? NSNumber }
       let folder = existingURL?.deletingLastPathComponent() ?? directory.appendingPathComponent(topic)
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
       let fileExtension = oldURL?.pathExtension ?? "md"
@@ -1091,7 +1236,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
             break
           }
           do {
-            try SafeNoteWrite.publish(content, to: destination, canvasID: canvasID)
+            try SafeNoteWrite.publish(content, to: destination, canvasID: canvasID, permissions: originalPermissions)
             break
           } catch let error as NSError
             where (error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError) || (error.domain == NSPOSIXErrorDomain && error.code == Int(EEXIST))
@@ -1124,21 +1269,25 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       guard self.root == directory, self.currentURL == oldURL else { return false }
       switch result {
       case .failure(let error):
-        status.stringValue = dirty ? "Изменено · не сохранено" : ""
+        status.stringValue = "Не сохранено · ошибка записи"
+        status.toolTip = error.localizedDescription
+        status.textColor = .systemRed
+        if quickMode { updateQuickSaveFeedback(.failed, detail: error.localizedDescription) }
         floatingWorkspace?.canvasBoard?.showSaveStatus(status.stringValue)
         self.showError(error.localizedDescription)
         return false
       case .success(let destination):
         if let old = oldURL { remapColors(from: old, to: destination) }
+        loadedContent = content
+        draftBoardOnly = false
         currentURL = destination
         recordRecent(destination)
-        loadedContent = content
         noteDate = date
         let unchanged = editor.string == body && titleField.stringValue == originalTitle && selectedTopicPath == topic
         if titleField.stringValue == originalTitle { titleField.stringValue = title }
         dirty = !unchanged
         if quickMode {
-          quickStatus.stringValue = dirty ? "Сохранение…" : "✓ Сохранено: " + destination.lastPathComponent
+          updateQuickSaveFeedback(dirty ? .modified : .saved)
           if dirty { scheduleQuickSave() } else { quickTopicChanged = false }
         }
         persistDraft()
@@ -1157,6 +1306,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     if asynchronously {
       saveInProgress = true
       status.stringValue = "Сохранение…"
+      status.toolTip = nil
+      status.textColor = ModernPalette.muted
+      if quickMode { updateQuickSaveFeedback(.saving) }
       saveQueue.async {
         let result = Result { try write() }
         DispatchQueue.main.async { _ = finish(result) }
@@ -1172,6 +1324,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     label.font = .systemFont(ofSize: 16, weight: .semibold)
     let boardShortcut = ModernButton(title: "Полотно дат", target: self, action: #selector(showDateBoard))
     boardShortcut.role = .secondary
+    stableLibraryLegacyControls = [boardShortcut]
+    stableLibraryCollapse = [boardShortcut.heightAnchor.constraint(equalToConstant: 0)]
     boardShortcut.image = NSImage(systemSymbolName: "calendar", accessibilityDescription: nil)
     boardShortcut.imagePosition = .imageLeading
     let newButton = ModernButton(title: "Новая заметка", target: self, action: #selector(newNote))
@@ -1314,7 +1468,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       let token = self.manualRefreshFeedbackToken
       DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
         guard let self, self.manualRefreshFeedbackToken == token else { return }
-        self.clearManualRefreshFeedback()
+        if succeeded { self.clearManualRefreshFeedback() }
         self.floatingWorkspace?.refreshControls()
       }
     }
@@ -1332,17 +1486,27 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
 
   @objc func refreshTree() {
     refreshReminderList()
+    nativeLibraryNavigation?.setIndexLoading(true)
+    homeIndexLoading = true
+    homeIndexError = nil
     if indexedRoot != root {
       indexedRoot = root
       allNotes = []
       noteBodyCache.removeAll()
+      homePlan = []
+      homePlanRoot = nil
+      homePlanGeneration += 1
+      noteLinkGraph = nil; noteLinkGraphError = nil
       applySearch()
     }
+    refreshHomeIfVisible()
     indexGeneration += 1
     let generation = indexGeneration
     let directory = root
     let order = customOrder
     let cached = noteBodyCache
+    let linkParserScript = markdownScript
+    let parserPlugins = linkParserPlugins
     indexQueue.cancelAllOperations()
     let operation = BlockOperation()
     operation.addExecutionBlock { [weak self, weak operation] in
@@ -1351,16 +1515,50 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       let result = Result { try scanner.scan() }
       let updatedCache = scanner.cache
       let issues = scanner.issues
+      let graphResult: Result<NoteLinkGraph, Error>? = operation?.isCancelled == true ? nil :
+        result.flatMap { notes in
+          Result {
+            guard let linkParserScript else { throw CocoaError(.fileReadNoSuchFile) }
+            return try NoteLinkGraph(root: directory, nodes: notes, markdownScript: linkParserScript, pluginScripts: parserPlugins, isCancelled: { operation?.isCancelled ?? true })
+          }
+        }
       DispatchQueue.main.async { [weak self] in
         guard let self = self, self.indexGeneration == generation, self.root == directory else {
           return
         }
         switch result {
         case .success(let notes):
+          self.nativeLibraryNavigation?.setIndexLoading(false)
           self.indexIssues = issues
           self.allNotes = notes
           self.noteBodyCache = updatedCache
+          self.homeIndexLoading = false
+          self.homeIndexError = issues.isEmpty ? nil : "Не удалось прочитать некоторые заметки"
+          switch graphResult {
+          case .success(let graph): self.noteLinkGraph = graph; self.noteLinkGraphError = nil
+          case .failure(let error): self.noteLinkGraph = nil; self.noteLinkGraphError = error.localizedDescription
+          case nil: self.noteLinkGraph = nil
+          }
+          self.recentMaterialIDs.removeAll()
+          self.connectionsMapController?.refreshResolvedNotes()
+          if self.materialAttachmentsController?.window?.isVisible == true { self.materialAttachmentsController?.reload() }
+          self.refreshLinkAvailability()
           self.applySearch()
+          self.refreshHomeIfVisible(forceSketchRefresh: true)
+          if self.requestedLegacyBoardSeparationRoot == directory {
+            self.requestedLegacyBoardSeparationRoot = nil
+            // The user explicitly entered Boards while the index was loading.
+            // Never run the migration on a routine watcher refresh or if they left.
+            if !self.isHomeVisible, self.nativeLibraryNavigation?.scope == .boards {
+              let created = self.separateLegacyBoards()
+              if self.floatingWorkspace?.isEmptyBoardScopeVisible == true, !self.dirty,
+                 let first = created.first { self.openNote(first) }
+            }
+          }
+          if let pending = self.pendingInternalNoteLink, pending.root == self.root {
+            self.pendingInternalNoteLink = nil
+            self.openInternalNoteLink(pending.url)
+          }
           if let saved = self.savedNoteToReveal {
             self.savedNoteToReveal = nil
             if self.currentURL == saved, let node = self.findNode(saved, in: self.tree) {
@@ -1381,6 +1579,13 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
           try? DateDayPlanStore(defaults: self.defaults).publish(self.root)
           self.finishManualRefresh(generation: generation, directory: directory, succeeded: issues.isEmpty)
         case .failure(let error):
+          self.nativeLibraryNavigation?.setIndexLoading(false, error: error.localizedDescription)
+          self.homeIndexLoading = false
+          self.homeIndexError = error.localizedDescription
+          self.noteLinkGraph = nil; self.noteLinkGraphError = error.localizedDescription
+          self.pendingInternalNoteLink = nil
+          self.refreshLinkAvailability()
+          self.refreshHomeIfVisible()
           self.loadingTree = false
           self.finishManualRefresh(generation: generation, directory: directory, succeeded: false)
           self.showError(error.localizedDescription)
@@ -1390,6 +1595,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     indexQueue.addOperation(operation)
   }
   func applySearch() {
+    // Any direct search/refresh wins over an older queued keyboard query.
+    searchWork?.cancel(); searchWork = nil
+    searchDebounceGeneration += 1
     let selectedURLs = outline.selectedRowIndexes.compactMap {
       (outline.item(atRow: $0) as? NoteNode)?.url
     }
@@ -1443,10 +1651,10 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       }
       let notes = nodes.filter { !$0.isFolder }
       let rows = notes.enumerated().map { index, node in
-        let dates = sort == .modified || sort == .added
+        let dates = !nativeLibraryRowsActive && (sort == .modified || sort == .added)
           ? try? FileManager.default.attributesOfItem(atPath: node.url.path) : nil
         return (node: node, index: index, path: relativePath(node.url),
-          modified: dates?[.modificationDate] as? Date ?? .distantPast, added: dates?[.creationDate] as? Date ?? .distantPast)
+          modified: node.modifiedAt ?? dates?[.modificationDate] as? Date ?? .distantPast, added: node.createdAt ?? dates?[.creationDate] as? Date ?? .distantPast)
       }.sorted { lhs, rhs in
         sort.precedes(lhs.path, rhs.path, lhs.modified, rhs.modified,
           lhs.added, rhs.added, lhs.index, rhs.index, priorities)
@@ -1462,9 +1670,23 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       return pinned + siblings
     }
     tree = arranged(filter(allNotes))
+    if nativeLibraryRowsActive, let nav = nativeLibraryNavigation {
+      tree = nav.visibleNotes(from: tree)
+      count = tree.count
+    }
+    nativeLibraryNavigation?.refresh()
     searchStatus.stringValue =
       favoritesOnly ? "Избранное — \(count)" :
       query.isEmpty ? "" : (count == 0 ? "Ничего не найдено" : "Найдено заметок — \(count)")
+    if nativeLibraryRowsActive, query.isEmpty, count == 0, indexQueue.operationCount == 0 {
+      switch nativeLibraryNavigation?.scope {
+      case .favorites?: searchStatus.stringValue = "Нет избранных заметок"
+      case .recent?: searchStatus.stringValue = "Нет недавних заметок"
+      case .sketches?: searchStatus.stringValue = "Пока нет набросков"
+      default: searchStatus.stringValue = "Пока нет заметок"
+      }
+    }
+    searchField.placeholderString = nativeLibraryRowsActive && nativeLibraryNavigation?.scope != .all ? "Поиск в списке" : "Поиск заметок"
     if !indexIssues.isEmpty {
       searchStatus.stringValue += " · Не прочитано: \(indexIssues.count)"
       searchStatus.toolTip = indexIssues.joined(separator: "\n")
@@ -1481,13 +1703,14 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       }
     }
     let selection = IndexSet(
-      selectedURLs.compactMap { url in
+      (nativeLibraryRowsActive ? currentURL.map { [$0] } ?? [] : selectedURLs).compactMap { url in
         guard let node = findNode(url, in: tree) else { return nil }
         let row = outline.row(forItem: node)
         return row >= 0 ? row : nil
       })
     outline.selectRowIndexes(selection, byExtendingSelection: false)
     loadingTree = false
+    nativeLibraryNavigation?.refreshLibraryChrome()
     publishFavoriteNotes()
   }
   func outlineViewItemDidExpand(_ notification: Notification) {
@@ -1537,6 +1760,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     _ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
     proposedChildIndex index: Int
   ) -> NSDragOperation {
+    if nativeLibraryRowsActive { return item == nil ? validateNativeLibraryDrop(info, childIndex: index) : [] }
     guard searchQuery.isEmpty, let source = draggedURL(info) else { return [] }
     if !NSEvent.modifierFlags.contains(.option) {
       let parentURL = source.deletingLastPathComponent()
@@ -1587,6 +1811,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   func outlineView(
     _ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int
   ) -> Bool {
+    if nativeLibraryRowsActive { return item == nil && acceptNativeLibraryDrop(info, childIndex: index) }
     guard searchQuery.isEmpty, var source = draggedURL(info) else { return false }
     let parentNode = item as? NoteNode
     guard item == nil || parentNode?.isFolder == true else { return false }
@@ -1677,6 +1902,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   }
   func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
     guard let node = item as? NoteNode else { return 32 }
+    if nativeLibraryRowsActive && !node.isFolder { return nativeLibraryNoteRowHeight(node) }
     return node.snippet.isEmpty ? 32 : 76
   }
   func highlighted(_ text: String, font: NSFont, color: NSColor) -> NSAttributedString {
@@ -1708,6 +1934,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     -> NSView?
   {
     guard let node = item as? NoteNode else { return nil }
+    if nativeLibraryRowsActive && !node.isFolder { return nativeLibraryNoteRow(node) }
     let cell = NSTableCellView()
     let field = NSTextField(
       labelWithString: node.isFolder
@@ -1851,6 +2078,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     remapCalendarLinks(from: source, to: target)
     remapReminders(from: source, to: target)
     remapGroupingExclusions(from: source, to: target)
+    nativeLibraryNavigation?.remapPaths(from: source, to: target)
     guard source != target else { return }
     var colors = itemColors
     let oldKey = relativePath(source)
@@ -1898,7 +2126,13 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   }
   func menuDidClose(_ menu: NSMenu) { menuTracking = false }
   func menuNeedsUpdate(_ menu: NSMenu) {
-    if menu === notesActionsMenu { return }
+    if menu === notesActionsMenu { updateNoteActionMenu(menu); return }
+    if menu === insertionActionsMenu {
+      if let item = menu.items.first(where: { $0.action == #selector(showNoteBoardFromMenu) }) {
+        item.title = currentDocumentKind == .board ? "Открыть доску" : "Создать доску…"
+      }
+      return
+    }
     if menu === recentButton.menu {
       rebuildRecentMenu()
       return
@@ -1970,7 +2204,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       && target != node.url.deletingLastPathComponent()
     {
       let item = NSMenuItem(
-        title: target == root ? "SimpleNotes" : relativePath(target),
+        title: target == root ? "Без папки" : relativePath(target),
         action: #selector(contextMove(_:)), keyEquivalent: "")
       item.target = self
       item.representedObject = [
@@ -2132,13 +2366,8 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         throw CocoaError(.fileWriteFileExists)
       }
     }
-    let renamedContent: String?
-    if let title = newTitle {
-      renamedContent = contentWithTitle(
-        title, content: try String(contentsOf: source, encoding: .utf8))
-    } else {
-      renamedContent = nil
-    }
+    let originalContent = try newTitle.map { _ in try String(contentsOf: source, encoding: .utf8) }
+    let renamedContent = originalContent.flatMap { content in newTitle.map { contentWithTitle($0, content: content) } }
     if targetExists {
       let temporary = source.deletingLastPathComponent().appendingPathComponent(
         ".rename-" + UUID().uuidString)
@@ -2150,16 +2379,36 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     } else {
       try FileManager.default.moveItem(at: source, to: target)
     }
+    var rewritten = false
     do {
-      if let content = renamedContent, content != (try String(contentsOf: target, encoding: .utf8)) {
-        let baseline = try String(contentsOf: target, encoding: .utf8)
+      if let content = renamedContent, let baseline = originalContent, content != baseline {
         try SafeNoteWrite.replace(target, expected: baseline, content: content, root: root)
+        rewritten = true
       }
+      try NoteVersionHistory(root: root).remap(from: source, to: target)
     } catch {
-      try FileManager.default.moveItem(at: target, to: source)
-      throw error
+      let operationError = error
+      // Only remap preferences after both the file and its history succeeded.
+      // Keep externally edited content safe rather than rewriting the wrong version.
+      do {
+        if rewritten, let content = renamedContent, let baseline = originalContent {
+          try SafeNoteWrite.replace(target, expected: content, content: baseline, root: root)
+        }
+        if targetExists {
+          let temporary = source.deletingLastPathComponent().appendingPathComponent(".rename-" + UUID().uuidString)
+          try FileManager.default.moveItem(at: target, to: temporary)
+          do { try FileManager.default.moveItem(at: temporary, to: source) }
+          catch { try? FileManager.default.moveItem(at: temporary, to: target); throw error }
+        } else {
+          try FileManager.default.moveItem(at: target, to: source)
+        }
+      } catch {
+        throw NSError(domain: "SimpleNotes.Move", code: 1, userInfo: [
+          NSLocalizedDescriptionKey: "Не удалось завершить перенос или вернуть файл. Проверь «\(source.lastPathComponent)» и «\(target.lastPathComponent)» в Finder. \(operationError.localizedDescription); \(error.localizedDescription)"
+        ])
+      }
+      throw operationError
     }
-    try NoteVersionHistory(root: root).remap(from: source, to: target)
     remapColors(from: source, to: target)
     if let opened = currentURL, opened == source || opened.path.hasPrefix(source.path + "/") {
       let suffix = String(opened.path.dropFirst(source.path.count))
@@ -2194,27 +2443,31 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       isFolder ? source.lastPathComponent : source.deletingPathExtension().lastPathComponent
     var number = 1
     var target: URL
+    let stageName = ".simplenotes-copy-" + UUID().uuidString + (isFolder ? "" : "." + source.pathExtension)
+    let stage = source.deletingLastPathComponent().appendingPathComponent(stageName, isDirectory: isFolder)
+    defer { try? FileManager.default.removeItem(at: stage) }
+    try FileManager.default.copyItem(at: source, to: stage)
+    // The staged copy has no live identities before it is visible to the
+    // index. Its authored links continue to refer to their original targets.
+    try NoteLinkIdentity.clearCopiedNotes(at: stage, root: root)
+    try FreeCanvasStore(root: root).cloneTree(from: source, to: stage)
+    let copiedCanvasID = isFolder ? nil : try FreeCanvasStore.id(for: stage)
     while true {
       let name = stem + " — копия" + (number == 1 ? "" : " (\(number))")
       target = source.deletingLastPathComponent().appendingPathComponent(
         isFolder ? name : name + "." + source.pathExtension)
+      if !isFolder {
+        let content = try String(contentsOf: stage, encoding: .utf8)
+        try Data(contentWithTitle(name, content: content).utf8).write(to: stage, options: .atomic)
+        // Data.atomic can replace the inode: restore the distinct clone ID,
+        // never the original, after modifying its title.
+        if let copiedCanvasID { try FreeCanvasStore.setID(copiedCanvasID, on: stage) }
+      }
       do {
-        try FileManager.default.copyItem(at: source, to: target)
+        try SafeNoteWrite.moveExclusively(stage, to: target)
         break
       } catch let error as NSError
-        where (error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError) || (error.domain == NSPOSIXErrorDomain && error.code == Int(EEXIST))
-      { number += 1 }
-    }
-    do {
-      if !isFolder {
-        let content = try String(contentsOf: target, encoding: .utf8)
-        let title = target.deletingPathExtension().lastPathComponent
-        try Data(contentWithTitle(title, content: content).utf8).write(to: target, options: .atomic)
-      }
-      try FreeCanvasStore(root: root).cloneTree(from: source, to: target)
-    } catch {
-      try? FileManager.default.removeItem(at: target)
-      throw error
+        where error.domain == NSPOSIXErrorDomain && error.code == Int(EEXIST) { number += 1 }
     }
     let sourceKey = relativePath(source)
     let targetKey = relativePath(target)
@@ -2269,6 +2522,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     } catch { showError(error.localizedDescription); return false }
   }
   func removeEntryPreferences(_ source: URL) {
+    nativeLibraryNavigation?.remapPaths(from: source, to: nil)
     removeCalendarLinks(in: source)
     cancelReminders(in: source)
     let excludedPath = relativePath(source)
@@ -2338,8 +2592,13 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     openNote(node.url)
   }
   func openNote(_ url: URL) {
-    leaveReadingFocus()
+    defer { synchronizeLibrarySelection() }
     if url == currentURL, loadedContent != nil {
+      floatingWorkspace?.hideEmptyBoardScope()
+      alignDocumentScopeToCurrentNote()
+      showWorkArea()
+      leaveReadingFocus()
+      floatingWorkspace?.recordActiveNote()
       refreshOpenNoteFromDisk(force: true)
       recordRecent(url)
       revealSearchMatch()
@@ -2348,18 +2607,45 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     guard canLeaveNote() else { return }
     do {
       let content = try String(contentsOf: url, encoding: .utf8)
+      floatingWorkspace?.hideEmptyBoardScope()
+      showWorkArea()
+      leaveReadingFocus()
       loadNote(content, url: url)
+      alignDocumentScopeToCurrentNote()
       recordRecent(url)
       dirty = false
       persistDraft()
       revealSearchMatch()
     } catch { showError(error.localizedDescription) }
   }
+  private func alignDocumentScopeToCurrentNote() {
+    guard let navigation = nativeLibraryNavigation else { return }
+    if currentDocumentKind == .board {
+      switch navigation.scope {
+      case .all, .folder, .sketches: navigation.selectScope(.boards)
+      default: break
+      }
+    } else if navigation.scope == .boards {
+      navigation.selectScope(.all)
+    }
+  }
+  func synchronizeLibrarySelection() {
+    guard nativeLibraryRowsActive, !loadingTree else { return }
+    if nativeLibraryNavigation?.scope == .recent { applySearch(); return }
+    loadingTree = true
+    defer { loadingTree = false }
+    if let url = currentURL, let node = findNode(url, in: tree), outline.row(forItem: node) >= 0 {
+      let row = outline.row(forItem: node)
+      outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+      outline.scrollRowToVisible(row)
+    } else { outline.deselectAll(nil) }
+  }
   func revealSearchMatch() {
-    guard !searchQuery.isEmpty else { return }
+    guard !isBoardWorkspaceActive, !searchQuery.isEmpty else { return }
     let range = (editor.string as NSString).range(
       of: searchQuery, options: [.caseInsensitive, .diacriticInsensitive])
     guard range.location != NSNotFound else { return }
+    if floatingWorkspace?.canvasBoard != nil { floatingWorkspace?.showRegularNote() }
     mode.selectedSegment = 0
     changeMode()
     editor.setSelectedRange(range)
@@ -2369,18 +2655,24 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   func loadNote(_ content: String, url: URL) {
     let switchingNote = url != currentURL
     if switchingNote { preparePreviewForNoteSwitch() }
-    let lines = content.components(separatedBy: "\n")
+    let visibleContent = NoteLinkIdentity.displayContent(content)
+    let lines = visibleContent.components(separatedBy: "\n")
     quickAutomaticTitle = false
     let hasHeader = NoteMetadata.hasHeader(lines)
     titleField.stringValue = hasHeader ? lines[0] : url.deletingPathExtension().lastPathComponent
     editor.string =
-      hasHeader ? lines.dropFirst(lines[3].isEmpty ? 4 : 3).joined(separator: "\n") : content
+      hasHeader ? lines.dropFirst(lines[3].isEmpty ? 4 : 3).joined(separator: "\n") : visibleContent
     updateNoteFind(reset: true)
     noteDate = hasHeader ? lines[1] : ""
+    draftBoardOnly = false
+    loadedContent = content
+    if currentDocumentKind != .board {
+      editorScroll.isHidden = mode.selectedSegment == 1
+      previewContainer.isHidden = mode.selectedSegment != 1
+    }
     installingNoteSelection = true
     currentURL = url
     installingNoteSelection = false
-    loadedContent = content
     refreshTopics(
       select: String(url.deletingLastPathComponent().path.dropFirst(root.path.count + 1)))
     editor.undoManager?.removeAllActions()
@@ -2397,23 +2689,57 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   }
   func restoreEditingState() {
     guard let path = defaults.string(forKey: "draftPath") else {
+      draftBoardOnly = defaults.bool(forKey: "draftBoardOnly")
       dirty = !titleField.stringValue.isEmpty || !editor.string.isEmpty
       return
     }
-    currentURL = URL(fileURLWithPath: path)
+    draftBoardOnly = false
     loadedContent = defaults.string(forKey: "draftBaseline")
+    currentURL = URL(fileURLWithPath: path)
     noteDate = defaults.string(forKey: "draftDate") ?? ""
     dirty = defaults.bool(forKey: "draftDirty")
     if let url = currentURL, FileManager.default.fileExists(atPath: url.path) { recordRecent(url) }
   }
   @objc func newNote() {
+    if !quickMode && nativeLibraryNavigation?.scope == .boards {
+      _ = createBoardNote(); return
+    }
     guard canLeaveNote() else { return }
+    showWorkArea()
     resetNoteForWriting()
+    if let folder = nativeLibraryNavigation?.creationFolder {
+      refreshTopics(select: folder)
+      persistDraft()
+    }
+    synchronizeLibrarySelection()
+  }
+
+  /// Explicit creation writes the portable UUID, board kind and new canvas
+  /// xattr together. Merely opening Boards or a missing imported board never
+  /// allocates an invisible drawing or mutates a previously authored note.
+  @objc @discardableResult func createBoardNote() -> Bool {
+    if quickMode { expandQuickNote() }
+    guard canLeaveNote() else { return false }
+    showWorkArea()
+    resetNoteForWriting()
+    nativeLibraryNavigation?.selectScope(.boards)
+    draftBoardOnly = true
+    titleField.stringValue = "Новая доска"
+    dirty = true
+    persistDraft()
+    guard saveCurrent() else { return false }
+    floatingWorkspace?.createCanvasForBoard()
+    synchronizeLibrarySelection()
+    return floatingWorkspace?.canvasBoard != nil
   }
 
   func resetNoteForWriting() {
+    floatingWorkspace?.hideEmptyBoardScope()
+    floatingWorkspace?.leaveFullPlanning()
     leaveReadingFocus()
+    floatingWorkspace?.closeCanvas()
     quickAutomaticTitle = false
+    draftBoardOnly = false
     currentURL = nil
     loadedContent = nil
     noteDate = ""
@@ -2425,13 +2751,21 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     changeMode()
     persistDraft()
     status.stringValue = "Новая заметка"
+    if floatingWorkspace?.standardLayout == true { floatingWorkspace?.recordActiveNote() }
     window.makeFirstResponder(titleField)
   }
   @objc func changeMode() {
+    if isBoardWorkspaceActive {
+      mode.selectedSegment = 0
+      editorScroll.isHidden = true; previewContainer.isHidden = true
+      floatingWorkspace?.refreshControls()
+      return
+    }
     let isPreview = mode.selectedSegment == 1
     editorScroll.isHidden = isPreview
     previewContainer.isHidden = !isPreview
     if isPreview { renderMarkdown() }
+    updateQuickReadingButton()
     updateNoteFind(reset: true)
     floatingWorkspace?.refreshControls()
   }
@@ -2440,5 +2774,582 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     alert.messageText = "SimpleNotes"
     alert.informativeText = message
     alert.runModal()
+  }
+
+  // The home router is an overlay on the same live workspace. Neither
+  // showing it nor continuing the current note reloads a file/editor.
+  private func installHome() {
+    guard homeView == nil, let host = window.contentView else { return }
+    let home = NativeHomeView(onAction: { [weak self] action in
+      self?.routeHome(action) ?? false
+    })
+    home.translatesAutoresizingMaskIntoConstraints = false
+    home.isHidden = true
+    host.addSubview(home, positioned: .above, relativeTo: nil)
+    NSLayoutConstraint.activate([
+      home.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+      home.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+      home.topAnchor.constraint(equalTo: host.topAnchor),
+      home.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+    ])
+    homeView = home
+    home.enableConnectionMap()
+    let accessory = NSTitlebarAccessoryViewController()
+    accessory.layoutAttribute = .left
+    let button = ModernButton(title: "Главная", target: self, action: #selector(showHomeFromMenu))
+    button.image = NSImage(systemSymbolName: "house", accessibilityDescription: nil)
+    button.imagePosition = .imageLeading
+    button.role = .muted
+    button.controlSize = .small
+    button.font = .systemFont(ofSize: 13, weight: .medium)
+    button.compactTitlebar = true
+    button.frame = NSRect(origin: .zero, size: NSSize(width: button.intrinsicContentSize.width, height: 26))
+    button.isBordered = false
+    button.setAccessibilityLabel("Главная")
+    button.setAccessibilityIdentifier("workspaceHome")
+    button.identifier = NSUserInterfaceItemIdentifier("workspaceHome")
+    accessory.view = button
+    window.addTitlebarAccessoryViewController(accessory)
+    homeTitlebarAccessory = accessory
+    refreshHomeTitlebar()
+  }
+
+  func refreshHomeTitlebar() {
+    homeTitlebarAccessory?.view.isHidden = isHomeVisible || quickMode
+  }
+
+  @objc func showHomeFromMenu() { showHome() }
+
+  func showHome() {
+    guard startupComplete, let home = homeView, let host = window.contentView else { return }
+    if quickMode { expandQuickNoteImmediately() }
+    guard !quickMode else { return }
+    if !isHomeVisible {
+      let responder: NSResponder? = floatingWorkspace?.isFullPlanningVisible == true
+        ? (floatingWorkspace?.planningReturnResponder ?? (mode.selectedSegment == 0 ? editor : previewContainer))
+        : window.firstResponder
+      // Shared AppKit field editors can be reused by Home's search/capture;
+      // keep the actual original field instead of a reused field editor.
+      if let field = [titleField, searchField, noteFindField].first(where: { $0.currentEditor() === responder }) {
+        homeReturnResponder = field
+      } else { homeReturnResponder = responder }
+      isHomeVisible = true
+      floatingWorkspace?.setHomeVisible(true)
+      host.addSubview(home, positioned: .above, relativeTo: nil)
+      home.isHidden = false
+      home.showLanding()
+      home.focusCapture()
+      // State commits immediately; optional transition is only the new chrome.
+      home.layer?.removeAnimation(forKey: "homeTransition")
+      if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.88; fade.toValue = 1; fade.duration = 0.18
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        home.layer?.add(fade, forKey: "homeTransition")
+      }
+    } else { home.showLanding() }
+    refreshHomeTitlebar()
+    refreshHomePlan()
+    refreshHomeIfVisible(forceSketchRefresh: true)
+  }
+
+  func showWorkArea() {
+    floatingWorkspace?.leaveFullPlanning()
+    guard isHomeVisible else { refreshHomeTitlebar(); return }
+    isHomeVisible = false
+    homeView?.layer?.removeAnimation(forKey: "homeTransition")
+    homeView?.isHidden = true
+    floatingWorkspace?.setHomeVisible(false)
+    refreshHomeTitlebar()
+    if let responder = homeReturnResponder, responder !== homeView,
+       window.makeFirstResponder(responder) {
+      // The exact existing responder remains available; selection/scroll/undo
+      // belong to the unchanged live editor.
+    } else if mode.selectedSegment == 0 && floatingWorkspace?.canvasBoard == nil {
+      window.makeFirstResponder(editor)
+    }
+    homeReturnResponder = nil
+  }
+
+  private func refreshHomeIfVisible(forceSketchRefresh: Bool = false) {
+    guard isHomeVisible, let home = homeView else { return }
+    home.refresh(root: root, notes: indexedRoot == root ? allNotes : [],
+      recent: defaults.stringArray(forKey: "recentNotes") ?? [],
+      currentURL: currentURL, plan: homePlanRoot == root ? homePlan : [],
+      indexLoading: homeIndexLoading, indexError: homeIndexError,
+      forceSketchRefresh: forceSketchRefresh,
+      hasDraft: currentURL == nil && (dirty || !editor.string.isEmpty || !titleField.stringValue.isEmpty),
+      planError: homePlanError, planLoading: homePlanLoading,
+      dateBoard: homePlanRoot == root ? homeDateBoard : nil)
+    home.refreshConnections(graph: noteLinkGraph, currentURL: currentURL, loading: homeIndexLoading, error: noteLinkGraphError)
+  }
+
+  func refreshVisibleHomeOnActivation() { if isHomeVisible { refreshHomePlan() } }
+
+  private func refreshHomePlan() {
+    let directory = root, preferences = defaults
+    homePlanGeneration += 1
+    homePlanLoading = true
+    let generation = homePlanGeneration
+    if homePlanRoot != directory { homePlan = []; homeDateBoard = nil; homePlanRoot = directory; homePlanError = nil }
+    homePlanQueue.async { [weak self] in
+      let result = Result { try DateDayPlanStore(defaults: preferences).previewTasks(directory) }
+      let dateBoard = try? DateBoardStore(defaults: preferences).load(directory)
+      let tasks = (try? result.get()) ?? []
+      let today = DateBoardCard.day(Date())
+      let upcoming = tasks.filter { !$0.completed && $0.day >= today }
+        .sorted { ($0.day, $0.time.isEmpty ? "99:99" : $0.time) < ($1.day, $1.time.isEmpty ? "99:99" : $1.time) }
+      let preview = upcoming.prefix(3).map { NativeHomePlanPreview(day: $0.day, time: $0.time, text: $0.text) }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.root == directory, self.homePlanGeneration == generation else { return }
+        self.homePlan = preview
+        self.homeDateBoard = dateBoard
+        self.homePlanLoading = false
+        if case .failure(let error) = result { self.homePlanError = error.localizedDescription } else { self.homePlanError = nil }
+        self.refreshHomeIfVisible()
+      }
+    }
+  }
+
+  /// Home's document routes intentionally switch scopes. Preserve dirty
+  /// changes before choosing a document of the other kind; entering an empty
+  /// Boards section does not manufacture a file.
+  @objc func showBoardsFromLibrary() { _ = openDocumentScope(.boards, kind: .board) }
+  @objc func showNotesFromLibrary() { _ = showNotesFromLibrary(scope: .all) }
+  @discardableResult func showNotesFromLibrary(scope: NativeLibraryScope) -> Bool { openDocumentScope(scope, kind: .note) }
+  // Only an explicit entrance into Boards separates previously authored
+  // drawings. The migrator never edits original Markdown or its artwork.
+  private func separateLegacyBoards() -> [URL] {
+    let report = LegacyCanvasSeparation.migrate(nodes: allNotes, root: root)
+    if !report.createdURLs.isEmpty { refreshTree() }
+    if !report.errors.isEmpty {
+      let summary = report.errors.prefix(4).joined(separator: "\n")
+      showError("Не удалось перенести некоторые старые рисунки. Оригиналы сохранены.\n" + summary)
+    }
+    return report.createdURLs
+  }
+  private func openDocumentScope(_ scope: NativeLibraryScope, kind: NoteDocumentKind) -> Bool {
+    var created: [URL] = []
+    if kind == .board {
+      if homeIndexLoading { requestedLegacyBoardSeparationRoot = root }
+      else { created = separateLegacyBoards() }
+    }
+    func documents(_ nodes: [NoteNode]) -> [NoteNode] {
+      nodes.flatMap { $0.isFolder ? documents($0.children) : [$0] }
+    }
+    let next = documents(allNotes).first(where: { node in
+      guard node.documentKind == kind else { return false }
+      switch scope {
+      case .folder(let path): return node.url.deletingLastPathComponent().standardizedFileURL == root.appendingPathComponent(path).standardizedFileURL
+      case .sketches: return node.sketchID != nil
+      default: return true
+      }
+    })
+    let nextURL = next?.url ?? created.first
+    let wasEmptyBoardScope = floatingWorkspace?.isEmptyBoardScopeVisible == true
+    let matchesCurrent = currentDocumentKind == kind && (currentURL != nil || kind == .note)
+    // An empty board section overlays the existing note; simply entering it
+    // is not a request to discard a draft or to manufacture a board file.
+    let emptyBoards = kind == .board && !matchesCurrent && nextURL == nil
+    if !matchesCurrent && !emptyBoards && !canLeaveNote() { return false }
+    showWorkArea()
+    if readingFocus.isActive { leaveReadingFocus() }
+    floatingWorkspace?.recordActiveNote()
+    floatingWorkspace?.setVisible("sidebar", true)
+    nativeLibraryNavigation?.selectScope(scope)
+    if emptyBoards {
+      floatingWorkspace?.showEmptyBoardScope()
+      synchronizeLibrarySelection()
+      return true
+    }
+    floatingWorkspace?.hideEmptyBoardScope()
+    if matchesCurrent {
+      if wasEmptyBoardScope { floatingWorkspace?.showSavedCanvasMode(for: currentURL); if floatingWorkspace?.canvasBoard == nil { changeMode() } }
+      return true
+    }
+    if let nextURL {
+      // Earlier canLeaveNote() saved or explicitly discarded the draft; avoid
+      // a second confirmation on the same abandoned document.
+      dirty = false
+      openNote(nextURL)
+      return currentURL == nextURL
+    }
+    resetNoteForWriting()
+    synchronizeLibrarySelection()
+    return true
+  }
+
+  @discardableResult private func routeHome(_ action: NativeHomeAction) -> Bool {
+    switch action {
+    case .settings:
+      showSettings(); return true
+    case .resume:
+      showWorkArea(); return true
+    case .openBoardScope:
+      return openDocumentScope(.boards, kind: .board)
+    case .notes:
+      return openDocumentScope(.all, kind: .note)
+    case .taskBoard:
+      showWorkArea()
+      if readingFocus.isActive { leaveReadingFocus() }
+      showDateBoard(); return true
+    case .openMap:
+      showNoteMap(); return true
+    case .sketchFilter:
+      return openDocumentScope(.boards, kind: .board)
+    case .plan:
+      showWorkArea()
+      if readingFocus.isActive { leaveReadingFocus() }
+      showDayPlan(day: nil); return true
+    case .search(let query):
+      showWorkArea()
+      if readingFocus.isActive { leaveReadingFocus() }
+      searchField.stringValue = query
+      if nativeLibraryRowsActive { focusNativeLibrarySearch() }
+      else { setMenuVisible(true, animated: true); window.makeFirstResponder(searchField); applySearch() }
+      return true
+    case .insertLink(let source):
+      return showNoteLinkPicker(source: source)
+    case .continueNote(let url):
+      if url == currentURL { showWorkArea(); return true }
+      openNote(url)
+      return currentURL == url && !isHomeVisible
+    case .capture(let text):
+      guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            canLeaveNote() else { return false }
+      showWorkArea()
+      resetNoteForWriting()
+      if let folder = nativeLibraryNavigation?.creationFolder { refreshTopics(select: folder) }
+      window.makeFirstResponder(editor)
+      editor.insertText(text, replacementRange: NSRange(location: 0, length: 0))
+      dirty = true
+      persistDraft()
+      scheduleMarkdownRender()
+      return true
+    case .openSketch(let url):
+      guard let raw = try? String(contentsOf: url, encoding: .utf8),
+            NoteLinkIdentity.documentKind(from: raw) == .board else { return false }
+      if url != currentURL { openNote(url) } else { showWorkArea() }
+      return currentURL == url && currentDocumentKind == .board && !isHomeVisible
+    case .createSketch:
+      return createBoardNote()
+    }
+  }
+
+  private func materialError(_ text: String) -> NSError {
+    NSError(domain: "SimpleNotes.Materials", code: 1, userInfo: [NSLocalizedDescriptionKey: text])
+  }
+
+  /// Allocating the identity must not discard the open editor's dirty buffer.
+  /// Only the invisible marker is written to the exact disk baseline; the
+  /// in-memory baseline advances without replacing text, selection or undo.
+  func ensureMaterialNoteID(_ url: URL, library: URL) throws -> UUID {
+    let target = url.standardizedFileURL
+    guard root == library, !saveInProgress,
+      NoteLinkIdentity.containedRegularNote(target, root: library) else {
+      throw materialError("Заметка недоступна в этой библиотеке.")
+    }
+    let raw = try String(contentsOf: target, encoding: .utf8)
+    let active = currentURL?.standardizedFileURL == target
+    if let id = try NoteLinkIdentity.read(from: raw) {
+      guard try freshMaterialIdentities(library: library)[id] == target else {
+        throw materialError("Идентификатор заметки неоднозначен или индекс устарел. Обнови библиотеку.")
+      }
+      return id
+    }
+    if active && loadedContent != raw { throw SafeNoteWrite.conflict(target) }
+    let id = try NoteLinkIdentity.ensure(for: target, root: library, expected: raw)
+    let expected = try NoteLinkIdentity.attach(id, to: raw)
+    guard try String(contentsOf: target, encoding: .utf8) == expected else { throw SafeNoteWrite.conflict(target) }
+    if active {
+      loadedContent = expected
+      configureExternalNoteWatchers(force: true)
+      persistDraft()
+    }
+    recentMaterialIDs[id] = target
+    noteBodyCache.removeValue(forKey: target)
+    refreshTree()
+    return id
+  }
+
+  /// Use the fast index for presentation, but never trust a possibly stale
+  /// index for an explicit document operation. A copied UUID in another file
+  /// (even before the asynchronous index has refreshed) invalidates all owners.
+  /// Unreadable files prevent proving uniqueness; no arbitrary owner wins.
+  func freshMaterialIdentities(library: URL) throws -> [UUID: URL] {
+    guard root == library else { throw materialError("Библиотека изменилась.") }
+    var result: [UUID: URL] = [:], conflicts = Set<UUID>()
+    func scan(_ folder: URL) throws {
+      for url in try orderedNoteEntries(in: folder, root: library, order: [:]) {
+        let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey])
+        if values.isSymbolicLink == true { continue }
+        if values.isDirectory == true { try scan(url); continue }
+        guard values.isRegularFile == true, NoteLinkIdentity.containedRegularNote(url, root: library) else { continue }
+        let raw = try String(contentsOf: url, encoding: .utf8)
+        do {
+          if let id = try NoteLinkIdentity.read(from: raw) {
+            if result[id] != nil { conflicts.insert(id) }
+            result[id] = url.standardizedFileURL
+          }
+        } catch { conflicts.formUnion(NoteLinkIdentity.conflictingIDs(in: raw)) }
+      }
+    }
+    try scan(library)
+    for id in conflicts { result.removeValue(forKey: id) }
+    return result
+  }
+
+  func resolveMaterialNote(_ id: UUID, library: URL) -> URL? {
+    guard root == library, noteLinkGraph?.ambiguousIDs.contains(id) != true,
+          let target = noteLinkGraph?.resolve(id: id) ?? recentMaterialIDs[id],
+          NoteLinkIdentity.containedRegularNote(target, root: library),
+          let raw = try? String(contentsOf: target, encoding: .utf8),
+          (try? NoteLinkIdentity.read(from: raw)) == id else { return nil }
+    return target.standardizedFileURL
+  }
+
+  @discardableResult private func openMaterialNote(_ id: UUID, library: URL) -> Bool {
+    let target: URL
+    do {
+      guard let unique = try freshMaterialIdentities(library: library)[id],
+        NoteLinkIdentity.containedRegularNote(unique, root: library),
+        (try? NoteLinkIdentity.read(from: String(contentsOf: unique, encoding: .utf8))) == id else {
+        refreshTree(); return false
+      }
+      target = unique
+    } catch { showError(error.localizedDescription); return false }
+    if quickMode { expandQuickNoteImmediately() }
+    showWindow()
+    openNote(target)
+    return currentURL?.standardizedFileURL == target && !isHomeVisible
+  }
+
+  @objc func showNoteMap() {
+    let directory = root
+    if connectionsMapController == nil {
+      connectionsMapController = ConnectionsMapController(root: directory,
+        candidates: { [weak self] in
+          guard let self, self.root == directory else { return [] }
+          return self.noteLinkGraph?.nodes ?? []
+        }, ensureID: { [weak self] url in
+          guard let self else { throw CocoaError(.fileNoSuchFile) }
+          return try self.ensureMaterialNoteID(url, library: directory)
+        }, resolve: { [weak self] id in self?.resolveMaterialNote(id, library: directory) },
+        openNote: { [weak self] id in self?.openMaterialNote(id, library: directory) ?? false },
+        exportResolver: { [weak self] in
+          guard let self else { throw CocoaError(.fileNoSuchFile) }
+          let snapshot = try self.freshMaterialIdentities(library: directory)
+          return { snapshot[$0] }
+        }, prepareExport: { [weak self] in
+          guard let self, self.root == directory else { throw CocoaError(.fileNoSuchFile) }
+          guard !self.dirty, !self.saveInProgress else {
+            throw self.materialError("Сначала сохрани текущую заметку, затем экспортируй карту.")
+          }
+          self.floatingWorkspace?.canvasBoard?.finishEditing()
+          guard self.floatingWorkspace?.flushPendingCanvases() != false else {
+            throw self.materialError("Не удалось сохранить наброски. Экспорт отменён.")
+          }
+        })
+    }
+    if let controller = connectionsMapController {
+      _ = floatingWorkspace?.showFullGraph(controller)
+    }
+  }
+
+  private func attachmentResolution(_ id: UUID, library: URL) -> AttachmentTargetResolution {
+    guard root == library else { return .missing }
+    if noteLinkGraph?.ambiguousIDs.contains(id) == true { return .ambiguous }
+    return resolveMaterialNote(id, library: library).map { .resolved($0) } ?? .missing
+  }
+
+  func describeAttachmentSource(_ item: AttachmentSource, library: URL) -> String? {
+    guard root == library else { return nil }
+    switch item.kind {
+    case .note:
+      return resolveMaterialNote(item.id, library: library)?.deletingPathExtension().lastPathComponent
+    case .dateCard:
+      return (try? DateBoardStore(defaults: defaults).load(library))?.first(where: { UUID(uuidString: $0.id) == item.id })?.text
+    case .dayTask:
+      return (try? DateDayPlanStore(defaults: defaults).previewTasks(library))?.first(where: { $0.id == item.id })?.text
+    }
+  }
+
+  private func openAttachmentSource(_ item: AttachmentSource, library: URL) {
+    guard root == library else { return }
+    switch item.kind {
+    case .note: _ = openMaterialNote(item.id, library: library)
+    case .dateCard:
+      showWorkArea(); showDateBoard()
+      dateBoardController?.revealMaterialCard(id: item.id)
+    case .dayTask:
+      guard let task = (try? DateDayPlanStore(defaults: defaults).previewTasks(library))?.first(where: { $0.id == item.id }) else { return }
+      showWorkArea(); showDayPlan(day: task.day)
+    }
+  }
+
+  @objc func showNoteAttachments() {
+    guard floatingWorkspace?.isEmptyBoardScopeVisible != true, floatingWorkspace?.isFullPlanningVisible != true else { return }
+    guard let target = menuDocumentURL(), NoteLinkIdentity.containedRegularNote(target, root: root) else {
+      status.stringValue = "Сначала сохрани заметку"; return
+    }
+    let targetURL = target.standardizedFileURL, directory = root
+    let existingID: UUID?, originalRaw: String
+    do { originalRaw = try String(contentsOf: targetURL, encoding: .utf8); existingID = try NoteLinkIdentity.read(from: originalRaw) }
+    catch { showError(error.localizedDescription); return }
+    let source = existingID.map { AttachmentSource(kind: .note, id: $0) }
+    let originalStamp = try? ExternalNoteStamp(targetURL)
+    var assignedByPanel: UUID?
+    presentAttachments(source: source, currentNote: targetURL,
+      title: "Материалы · " + targetURL.deletingPathExtension().lastPathComponent,
+      owner: window,
+      validateSource: { [weak self] in
+        guard let self, self.root == directory, NoteLinkIdentity.containedRegularNote(targetURL, root: directory) else { return false }
+        if let existingID { return self.resolveMaterialNote(existingID, library: directory) == targetURL }
+        return true
+      }, ensureSource: { [weak self] in
+        guard let self else { throw CocoaError(.fileNoSuchFile) }
+        if existingID == nil {
+          let currentRaw = try String(contentsOf: targetURL, encoding: .utf8)
+          if let assignedByPanel {
+            guard try NoteLinkIdentity.read(from: currentRaw) == assignedByPanel else { throw SafeNoteWrite.conflict(targetURL) }
+          } else {
+            guard originalStamp != nil, try ExternalNoteStamp(targetURL) == originalStamp,
+                  currentRaw == originalRaw else { throw SafeNoteWrite.conflict(targetURL) }
+          }
+        }
+        let identity = try self.ensureMaterialNoteID(targetURL, library: directory)
+        assignedByPanel = identity
+        return AttachmentSource(kind: .note, id: identity)
+      })
+  }
+
+  func showAttachments(for source: AttachmentSource, title: String, owner: NSWindow,
+                       validateSource: @escaping () -> Bool) {
+    let directory = root
+    presentAttachments(source: source, currentNote: nil, title: "Материалы · " + title, owner: owner,
+      validateSource: validateSource, ensureSource: { [weak self] in
+        guard let self, self.root == directory, validateSource() else { throw CocoaError(.fileNoSuchFile) }
+        try ensurePortablePlanningSource(source, root: directory, defaults: self.defaults)
+        return source
+      })
+  }
+
+  private func presentAttachments(source: AttachmentSource?, currentNote: URL?, title: String, owner: NSWindow,
+                                  validateSource: @escaping () -> Bool,
+                                  ensureSource: @escaping () throws -> AttachmentSource) {
+    let directory = root
+    materialAttachmentsController?.close()
+    let controller = NativeAttachmentsController(root: directory, source: source, currentNote: currentNote,
+      title: title, sourceTitle: source.flatMap { describeAttachmentSource($0, library: directory) } ?? currentNote?.deletingPathExtension().lastPathComponent,
+      candidates: { [weak self] in
+        guard let self, self.root == directory else { return [] }
+        return self.noteLinkGraph?.nodes ?? []
+      }, ensureSource: ensureSource,
+      ensureID: { [weak self] target in
+        guard let self else { throw CocoaError(.fileNoSuchFile) }
+        return try self.ensureMaterialNoteID(target, library: directory)
+      }, resolve: { [weak self] id in self?.attachmentResolution(id, library: directory) ?? .missing },
+      openNote: { [weak self] id in self?.openMaterialNote(id, library: directory) ?? false }, describeSource: { [weak self] source in self?.describeAttachmentSource(source, library: directory) },
+      openSource: { [weak self] source in self?.openAttachmentSource(source, library: directory) },
+      isCurrent: { [weak self] in self?.root == directory && validateSource() },
+      validateSourceForMutation: { [weak self] source in
+        guard let self, self.root == directory, validateSource() else { return false }
+        if source.kind == .note {
+          guard let expected = currentNote?.standardizedFileURL else { return false }
+          let unique = try? self.freshMaterialIdentities(library: directory)[source.id]
+          if unique != expected { self.refreshTree(); return false }
+          return true
+        }
+        return self.describeAttachmentSource(source, library: directory) != nil
+      })
+    materialAttachmentsController = controller
+    controller.present(owner: owner)
+  }
+
+  @objc func showNoteLinkDetails() {
+    showHome()
+    homeView?.showLinkDetails()
+  }
+
+  @objc func showNoteLinkPickerFromMenu() { _ = showNoteLinkPicker(source: currentURL) }
+
+  @discardableResult func showNoteLinkPicker(source: URL?) -> Bool {
+    guard !saveInProgress, noteLinkPicker == nil, !homeIndexLoading, noteLinkGraph != nil else {
+      status.stringValue = "Дождись обновления библиотеки…"
+      return false
+    }
+    if let source, source != currentURL {
+      openNote(source)
+      guard currentURL == source else { return false }
+    }
+    showWorkArea()
+    if quickMode { expandQuickNoteImmediately() }
+    guard !saveInProgress, !isBoardWorkspaceActive else { return false }
+    setNoteReading(false)
+    let directory = root, sourceURL = currentURL, original = editor.selectedRange()
+    let picker = NativeNoteLinkPicker(owner: window, candidates: noteLinkGraph?.nodes ?? [],
+      current: sourceURL, root: directory, completion: { [weak self] selected in
+        guard let self else { return }
+        self.noteLinkPicker = nil
+        guard let target = selected, self.root == directory, self.currentURL == sourceURL,
+          !self.saveInProgress else { return }
+        self.insertNoteLink(to: target, at: original)
+      })
+    noteLinkPicker = picker
+    picker.present()
+    return true
+  }
+
+  /// Real editor operation shared by the picker and synthetic integration
+  /// tests. Identity allocation is never done while opening or cancelling
+  /// the picker; the source remains an ordinary native undoable edit.
+  @discardableResult func insertNoteLink(to target: URL, at range: NSRange) -> Bool {
+    guard !saveInProgress, !isBoardWorkspaceActive, target.standardizedFileURL != currentURL?.standardizedFileURL,
+          NoteLinkIdentity.containedRegularNote(target, root: root),
+          NSMaxRange(range) <= (editor.string as NSString).length else { return false }
+    do {
+      let raw = try String(contentsOf: target, encoding: .utf8)
+      if let id = try NoteLinkIdentity.read(from: raw),
+         noteLinkGraph?.resolve(id: id) != target.standardizedFileURL {
+        throw NSError(domain: "SimpleNotes.Links", code: 1, userInfo: [NSLocalizedDescriptionKey: "Идентификатор цели неоднозначен или индекс устарел. Обнови библиотеку."])
+      }
+      let id = try NoteLinkIdentity.ensure(for: target, root: root, expected: raw)
+      let selected = (editor.string as NSString).substring(with: range)
+      let label = (selected.isEmpty ? target.deletingPathExtension().lastPathComponent : selected)
+        .replacingOccurrences(of: #"\"#, with: #"\\"#)
+        .replacingOccurrences(of: "[", with: #"\["#)
+        .replacingOccurrences(of: "]", with: #"\]"#)
+      window.makeFirstResponder(editor)
+      editor.breakUndoCoalescing()
+      editor.insertText("[\(label)](\(NoteLinkIdentity.url(for: id).absoluteString))", replacementRange: range)
+      editor.breakUndoCoalescing()
+      dirty = true
+      persistDraft()
+      scheduleMarkdownRender()
+      refreshTree()
+      return true
+    } catch { showError(error.localizedDescription); return false }
+  }
+
+  @discardableResult func openInternalNoteLink(_ url: URL) -> Bool {
+    guard let id = NoteLinkIdentity.id(from: url) else { return false }
+    if noteLinkGraph == nil && homeIndexLoading {
+      pendingInternalNoteLink = (root, url)
+      showWorkArea(); showWindow()
+      return false
+    }
+    guard let target = noteLinkGraph?.resolve(id: id),
+          NoteLinkIdentity.containedRegularNote(target, root: root),
+          let raw = try? String(contentsOf: target, encoding: .utf8),
+          (try? NoteLinkIdentity.read(from: raw)) == id else {
+      refreshTree()
+      showError("Цель ссылки недоступна или её идентификатор неоднозначен. Исходная ссылка сохранена.")
+      return false
+    }
+    if quickMode { expandQuickNote() }
+    showWindow()
+    if currentURL == target { showWorkArea(); return true }
+    openNote(target)
+    return currentURL == target && !isHomeVisible
   }
 }

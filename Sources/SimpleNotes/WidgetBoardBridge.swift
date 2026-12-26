@@ -19,9 +19,16 @@ private func simpleNotesSignedAppGroup() -> String {
 }
 
 enum WidgetBoardBridge {
-  struct FavoriteNote: Encodable {
+  struct FavoriteNote: Codable {
     let id: String
     let title: String
+    let libraryKey: String?
+
+    init(id: String, title: String, libraryKey: String? = nil) {
+      self.id = id
+      self.title = title
+      self.libraryKey = libraryKey
+    }
   }
 
   typealias DayTask = WidgetDayTask
@@ -90,22 +97,36 @@ enum WidgetBoardBridge {
     return directory != nil
   }
 
-  static func publish(_ cards: [DateBoardCard]) {
-    guard UserDefaults.standard.bool(forKey: "widgetEnabled"), available else { return }
+  static func publish(_ cards: [DateBoardCard], library: URL) {
+    guard UserDefaults.standard.bool(forKey: "widgetEnabled"), available, isActiveLibrary(library) else { return }
     write(cards.map(Card.init), snapshot: .board)
   }
 
-  static func publishFavorites(_ notes: [FavoriteNote]) {
+  static func publishFavorites(_ notes: [FavoriteNote], library: URL) {
+    guard isActiveLibrary(library) else { return }
+    let expected = libraryKey(library)
+    guard notes.allSatisfy({ $0.libraryKey == expected }) else { return }
     write(notes, snapshot: .favorites)
   }
 
-  private static func libraryKey(_ library: URL) -> String {
+  static func libraryKey(_ library: URL) -> String {
     let path = library.standardizedFileURL.resolvingSymlinksInPath().path
     return SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
   }
 
-  static func publishDayPlan(_ tasks: [DayTask], library: URL) {
-    write(DayPlanSnapshot(libraryKey: libraryKey(library), tasks: tasks), snapshot: .dayPlan)
+  // A stale date/plan controller may still persist its old library, but only
+  // the currently selected library is ever allowed to reach desktop snapshots.
+  static func isActiveLibrary(_ library: URL, defaults: UserDefaults = .standard) -> Bool {
+    guard let activePath = defaults.string(forKey: "notesDirectory"), !activePath.isEmpty else { return false }
+    let active = URL(fileURLWithPath: activePath, isDirectory: true)
+    return active.standardizedFileURL.resolvingSymlinksInPath().path ==
+      library.standardizedFileURL.resolvingSymlinksInPath().path
+  }
+
+  static func publishDayPlan(_ tasks: [DayTask], library: URL, carryDecisions: [DayPlanCarryDecision] = []) {
+    guard isActiveLibrary(library) else { return }
+    write(DayPlanSnapshot(libraryKey: libraryKey(library), tasks: tasks,
+      carryDecisions: carryDecisions.isEmpty ? nil : carryDecisions), snapshot: .dayPlan)
   }
 
   static func dayPlanCarryDecisions(library: URL) -> [DayPlanCarryDecision] {
@@ -113,6 +134,24 @@ enum WidgetBoardBridge {
     let folder = directory.appendingPathComponent("day-plan-carry", isDirectory: true)
       .appendingPathComponent(libraryKey(library), isDirectory: true)
     return DayPlanCarryFiles.decisions(in: folder)
+  }
+
+  // The host and WidgetKit use the same immutable per-day decision when
+  // publishing is enabled. Always reread decisions to resolve a racing tap.
+  @discardableResult
+  static func recordDayPlanCarryDecision(_ decision: DayPlanCarryDecision, library: URL) throws -> Bool {
+    guard UserDefaults.standard.bool(forKey: "widgetEnabled"), available, isActiveLibrary(library), let directory else { return false }
+    let datePattern = #"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"#
+    guard decision.fromDay.range(of: datePattern, options: .regularExpression) != nil,
+      decision.toDay.range(of: datePattern, options: .regularExpression) != nil,
+      decision.fromDay < decision.toDay else {
+      throw CocoaError(.fileWriteInvalidFileName)
+    }
+    let folder = directory.appendingPathComponent("day-plan-carry", isDirectory: true)
+      .appendingPathComponent(libraryKey(library), isDirectory: true)
+    try DayPlanCarryFiles.record(decision, in: folder)
+    Snapshot.dayPlan.reload()
+    return true
   }
 
   static func dayPlanCompletions(library: URL) -> [UUID: DayCompletion] {

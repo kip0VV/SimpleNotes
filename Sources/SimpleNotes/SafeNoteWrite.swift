@@ -15,11 +15,13 @@ enum SafeNoteWrite {
     }
   }
 
-  static func publish(_ content: String, to destination: URL, canvasID: UUID? = nil) throws {
+  static func publish(_ content: String, to destination: URL, canvasID: UUID? = nil,
+    permissions: NSNumber? = nil) throws {
     let staged = destination.deletingLastPathComponent().appendingPathComponent(".simplenotes-save-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: staged) }
     try Data(content.utf8).write(to: staged, options: .withoutOverwriting)
     if let canvasID { try FreeCanvasStore.setID(canvasID, on: staged) }
+    if let permissions { try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: staged.path) }
     try moveExclusively(staged, to: destination)
   }
 
@@ -47,9 +49,11 @@ enum SafeNoteWrite {
         let canvasID = try FreeCanvasStore.id(for: coordinated)
         let backup = try archive(coordinated, expected: expected, root: root)
         do {
+          let permissions = try FileManager.default.attributesOfItem(atPath: backup.path)[.posixPermissions] as? NSNumber
           let snapshot = backup.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + "-saved-" + url.lastPathComponent)
           try Data(content.utf8).write(to: snapshot, options: .withoutOverwriting)
-          try publish(content, to: coordinated, canvasID: canvasID)
+          if let permissions { try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: snapshot.path) }
+          try publish(content, to: coordinated, canvasID: canvasID, permissions: permissions)
         } catch {
           if !FileManager.default.fileExists(atPath: coordinated.path) { try? moveExclusively(backup, to: coordinated) }
           throw error

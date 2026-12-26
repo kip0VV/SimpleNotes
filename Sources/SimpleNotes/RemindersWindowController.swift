@@ -20,6 +20,18 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   private let formatter = DateFormatter()
   private let day = DateFormatter()
   private let navigation = NSStackView()
+  private var hostedInWorkspace = false
+  private weak var sectionControls: NSStackView?
+  private weak var dateFilterControls: NSStackView?
+  private weak var compactFilters: ModernButton?
+  private weak var addControl: ModernButton?
+  private var foldersInControls = false
+  private var headerHeight: NSLayoutConstraint?
+  private var controlsHeight: NSLayoutConstraint?
+  private var footerHeight: NSLayoutConstraint?
+  private weak var headerTitle: NSView?
+  private weak var headerBell: NSView?
+  private var folderWidth: NSLayoutConstraint?
   private weak var contentHost: NSView?
   private var lastHostedSize = NSSize.zero
   private let details = NSStackView()
@@ -36,18 +48,22 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   private var detailsClosed = false
   private var reloading = false
   private var noteIndex: [String: NoteNode] = [:]
+  private var surfaces: [NSView] = []
+  private var sidebarSurfaces: [NSView] = []
+  private var appliedStyleKey: String?
 
   private func label(_ title: String, _ size: CGFloat, bold: Bool = false) -> NSTextField {
     let text = NSTextField(labelWithString: title)
     text.font = .systemFont(ofSize: size, weight: bold ? .semibold : .regular)
-    text.textColor = bold ? ModernPalette.text : ModernPalette.muted
+    text.textColor = bold ? .labelColor : .secondaryLabelColor
     text.lineBreakMode = .byTruncatingTail
     return text
   }
   private func surface(_ view: NSView, radius: CGFloat = 15) {
     view.wantsLayer = true
-    view.layer?.cornerRadius = radius
+    view.layer?.cornerRadius = min(6, radius)
     view.layer?.backgroundColor = ModernPalette.surface.cgColor
+    surfaces.append(view)
   }
   private func vertical(_ group: NSStackView, _ views: [NSView], padding: CGFloat = 14) {
     group.orientation = .vertical; group.alignment = .leading; group.spacing = 10
@@ -87,14 +103,19 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     search.setAccessibilityLabel("Поиск напоминаний")
     search.delegate = self; search.focusRingType = .none
     search.controlSize = .small
-    search.widthAnchor.constraint(equalToConstant: 176).isActive = true
+    let searchWidth = search.widthAnchor.constraint(equalToConstant: 176)
+    searchWidth.priority = .defaultHigh
+    searchWidth.isActive = true
+    search.widthAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
     let add = button("Добавить", "plus", #selector(addReminder(_:)))
+    addControl = add
+    add.setAccessibilityLabel("Добавить напоминание")
     add.role = .primary
     let bell = NSImageView(image: NSImage(systemSymbolName: "bell", accessibilityDescription: nil)!)
     bell.contentTintColor = ModernPalette.accent
     let title = NSStackView()
-    vertical(title, [label("Напоминания", 16, bold: true), label("Планы, о которых стоит вспомнить вовремя", 11)], padding: 0)
-    title.spacing = 3
+    vertical(title, [label("Напоминания", 16, bold: true)], padding: 0)
+    headerTitle = title; headerBell = bell
     let header = NSStackView(views: [bell, title, NSView(), search, add])
     header.spacing = 12
     header.edgeInsets = NSEdgeInsets(top: 8, left: 18, bottom: 8, right: 14)
@@ -108,10 +129,19 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     }
     segments.wantsLayer = true; segments.layer?.backgroundColor = ModernPalette.sidebar.cgColor
     segments.layer?.cornerRadius = 9
+    sidebarSurfaces.append(segments)
     sort.addItems(withTitles: ["Ближайшие сначала", "По названию"])
     sort.target = self; sort.action = #selector(changeFilter); sort.isBordered = false
     sort.font = .systemFont(ofSize: 11); sort.setAccessibilityLabel("Сортировка напоминаний")
-    let controls = NSStackView(views: [segments, NSView(), sort])
+    dateFilterControls = segments
+    let filterMenu = button("Фильтры", "line.3.horizontal.decrease", #selector(showCompactFilters(_:)))
+    filterMenu.role = .secondary
+    filterMenu.setAccessibilityIdentifier("reminders.compactFilters")
+    filterMenu.setAccessibilityLabel("Фильтры напоминаний")
+    compactFilters = filterMenu
+    filterMenu.isHidden = true
+    let controls = NSStackView(views: [segments, filterMenu, NSView(), sort])
+    sectionControls = controls
     controls.spacing = 4
     controls.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
     surface(controls, radius: 12)
@@ -130,7 +160,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     scroll.hasVerticalScroller = true; scroll.drawsBackground = false
     scroll.documentView = table
     let list = NSView(); surface(list)
-    empty.textColor = ModernPalette.muted; empty.font = .systemFont(ofSize: 13)
+    empty.textColor = .secondaryLabelColor; empty.font = .systemFont(ofSize: 13)
     empty.alignment = .center; empty.maximumNumberOfLines = 3
     for child in [scroll, empty] { child.translatesAutoresizingMaskIntoConstraints = false; list.addSubview(child) }
     NSLayoutConstraint.activate([
@@ -138,10 +168,12 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
       scroll.trailingAnchor.constraint(equalTo: list.trailingAnchor, constant: -12),
       scroll.topAnchor.constraint(equalTo: list.topAnchor, constant: 8),
       scroll.bottomAnchor.constraint(equalTo: list.bottomAnchor, constant: -8),
-      empty.centerXAnchor.constraint(equalTo: list.centerXAnchor), empty.centerYAnchor.constraint(equalTo: list.centerYAnchor)
+      empty.centerXAnchor.constraint(equalTo: list.centerXAnchor), empty.centerYAnchor.constraint(equalTo: list.centerYAnchor),
+      empty.leadingAnchor.constraint(greaterThanOrEqualTo: list.leadingAnchor, constant: 12),
+      empty.trailingAnchor.constraint(lessThanOrEqualTo: list.trailingAnchor, constant: -12)
     ])
     for field in [notificationState, count] {
-      field.font = .systemFont(ofSize: 11); field.textColor = ModernPalette.muted
+      field.font = .systemFont(ofSize: 11); field.textColor = .secondaryLabelColor
     }
     let footer = NSStackView(views: [notificationState, NSView(), count])
     footer.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
@@ -152,16 +184,17 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     let close = button("", "xmark", #selector(closeDetails))
     close.setAccessibilityLabel("Скрыть сведения")
     let detailTitle = NSStackView(views: [label("Напоминание", 14, bold: true), NSView(), close])
-    subject.font = .systemFont(ofSize: 13, weight: .semibold); subject.textColor = ModernPalette.text
+    subject.font = .systemFont(ofSize: 13, weight: .semibold); subject.textColor = .labelColor
     subject.maximumNumberOfLines = 2; subject.lineBreakMode = .byTruncatingTail
-    preview.font = .systemFont(ofSize: 11); preview.textColor = ModernPalette.muted
+    preview.font = .systemFont(ofSize: 11); preview.textColor = .secondaryLabelColor
     preview.maximumNumberOfLines = 3; preview.lineBreakMode = .byTruncatingTail
     let summary = NSStackView()
     vertical(summary, [subject, preview], padding: 10)
-    summary.wantsLayer = true; summary.layer?.cornerRadius = 10; summary.layer?.backgroundColor = ModernPalette.sidebar.cgColor
+    summary.wantsLayer = true; summary.layer?.cornerRadius = 6; summary.layer?.backgroundColor = ModernPalette.sidebar.cgColor
+    sidebarSurfaces.append(summary)
     for field in [when, repeatLabel, location] {
       field.font = .systemFont(ofSize: 12); field.lineBreakMode = .byTruncatingMiddle
-      field.textColor = ModernPalette.text
+      field.textColor = .labelColor
     }
     openButton.role = .primary; editButton.role = .secondary
     openButton.target = self; openButton.action = #selector(openSelected)
@@ -178,9 +211,10 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     details.heightAnchor.constraint(equalTo: body.heightAnchor).isActive = true
     let work = NSStackView()
     vertical(work, [header, body], padding: 0)
-    header.heightAnchor.constraint(equalToConstant: 60).isActive = true
-    controls.heightAnchor.constraint(equalToConstant: 42).isActive = true
-    footer.heightAnchor.constraint(equalToConstant: 36).isActive = true
+    headerHeight = header.heightAnchor.constraint(equalToConstant: 60)
+    controlsHeight = controls.heightAnchor.constraint(equalToConstant: 42)
+    footerHeight = footer.heightAnchor.constraint(equalToConstant: 36)
+    NSLayoutConstraint.activate([headerHeight!, controlsHeight!, footerHeight!])
     let current = button("Напоминания", "bell", #selector(resetFilters))
     current.state = .on
     folders.isBordered = false; folders.font = .systemFont(ofSize: 12)
@@ -189,6 +223,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     let settings = button("Настройки", "gearshape", #selector(NotesApp.showSettings), target: app)
     for link in links + [settings] { link.alignment = .left }
     vertical(navigation, [label("SimpleNotes", 15, bold: true)] + links + [folders, NSView(), settings])
+    folderWidth = navigation.constraints.first { ($0.firstItem as? NSView) === folders && $0.firstAttribute == .width }
     navigation.widthAnchor.constraint(equalToConstant: 186).isActive = true
     surface(navigation)
     let root = NSStackView(views: [navigation, work])
@@ -196,6 +231,11 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     root.translatesAutoresizingMaskIntoConstraints = false
     let content = window.contentView!
     contentHost = content
+    content.identifier = NSUserInterfaceItemIdentifier("remindersContentHost")
+    // This actual root is moved out of the window when docked. A window
+    // background alone cannot paint its margins and the gaps between children.
+    content.wantsLayer = true
+    content.layer?.backgroundColor = ModernPalette.sidebar.cgColor
     content.addSubview(root)
     NSLayoutConstraint.activate([
       root.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
@@ -210,6 +250,33 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  func applyStyle() {
+    window?.appearance = nil
+    window?.backgroundColor = ModernPalette.sidebar
+    contentHost?.appearance = nil
+    contentHost?.layer?.backgroundColor = ModernPalette.sidebar.cgColor
+    surfaces.forEach { $0.layer?.backgroundColor = ModernPalette.surface.cgColor }
+    sidebarSurfaces.forEach { $0.layer?.backgroundColor = ModernPalette.sidebar.cgColor }
+    (headerBell as? NSImageView)?.contentTintColor = ModernPalette.accent
+    func invalidate(_ view: NSView) {
+      view.needsDisplay = true
+      view.subviews.forEach(invalidate)
+    }
+    if let contentHost { invalidate(contentHost) }
+    // Repaint only realized rows. The already-filtered model, selection and
+    // exact scroll position remain untouched (including initial cold mount).
+    let key = "\(ModernPalette.dark)|\(app.defaults.string(forKey: "appearance") ?? "system")|\(ModernPalette.reduceTransparency)"
+    guard appliedStyleKey != key else { return }
+    appliedStyleKey = key
+    guard table.numberOfRows > 0 else { return }
+    let visible = table.rows(in: table.visibleRect)
+    guard visible.location != NSNotFound, visible.location < table.numberOfRows else { return }
+    for row in visible.location..<min(NSMaxRange(visible), table.numberOfRows) {
+      let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false)
+      (cell?.subviews.first as? ReminderRowCard)?.applyStyle()
+    }
+  }
 
   func refresh(_ reminders: [ActiveReminder]) {
     self.reminders = reminders
@@ -267,6 +334,75 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     lastHostedSize = size
     updateButtons()
   }
+
+  /// Keep one filter selection when the same reminder view moves between
+  /// the workspace and its independent window (including narrow windows).
+  func setHostedInWorkspace(_ hosted: Bool) {
+    guard hosted != hostedInWorkspace else { return }
+    hostedInWorkspace = hosted
+    applyStyle()
+    headerTitle?.isHidden = hosted; headerBell?.isHidden = hosted
+    headerHeight?.constant = hosted ? 42 : 60
+    controlsHeight?.constant = hosted ? 36 : 42
+    footerHeight?.constant = hosted ? 30 : 36
+    lastHostedSize = .zero
+    updateButtons()
+  }
+  private func placeFolders(inControls: Bool) {
+    guard foldersInControls != inControls, let sectionControls else { return }
+    folderWidth?.isActive = false
+    if inControls {
+      navigation.removeArrangedSubview(folders); folders.removeFromSuperview()
+      sectionControls.insertArrangedSubview(folders, at: 1)
+      folderWidth = folders.widthAnchor.constraint(equalToConstant: 126)
+    } else {
+      sectionControls.removeArrangedSubview(folders); folders.removeFromSuperview()
+      navigation.insertArrangedSubview(folders, at: max(0, navigation.arrangedSubviews.count - 2))
+      folderWidth = folders.widthAnchor.constraint(equalTo: navigation.widthAnchor, constant: -28)
+    }
+    folderWidth?.isActive = true
+    foldersInControls = inControls
+  }
+  @objc private func showCompactFilters(_ sender: NSButton) {
+    let menu = NSMenu()
+    let datesMenu = NSMenu()
+    for index in 0..<filter.segmentCount {
+      let item = datesMenu.addItem(withTitle: filter.label(forSegment: index) ?? "", action: #selector(selectCompactDate(_:)), keyEquivalent: "")
+      item.target = self; item.tag = index
+      item.state = filter.selectedSegment == index ? .on : .off
+    }
+    let dates = menu.addItem(withTitle: "Период", action: nil, keyEquivalent: "")
+    dates.submenu = datesMenu
+    let folderMenu = NSMenu()
+    let all = folderMenu.addItem(withTitle: "Все папки", action: #selector(selectCompactFolder(_:)), keyEquivalent: "")
+    all.target = self; all.state = folderScope == nil ? .on : .off
+    for option in folders.itemArray.dropFirst(2) {
+      guard let path = option.representedObject as? String else { continue }
+      let item = folderMenu.addItem(withTitle: option.title, action: #selector(selectCompactFolder(_:)), keyEquivalent: "")
+      item.target = self; item.representedObject = path
+      item.state = folderScope == path ? .on : .off
+    }
+    let folderItem = menu.addItem(withTitle: "Папка", action: nil, keyEquivalent: "")
+    folderItem.submenu = folderMenu
+    let sortMenu = NSMenu()
+    for (index, option) in sort.itemArray.enumerated() {
+      let item = sortMenu.addItem(withTitle: option.title, action: #selector(selectCompactSort(_:)), keyEquivalent: "")
+      item.target = self; item.tag = index
+      item.state = sort.indexOfSelectedItem == index ? .on : .off
+    }
+    let sortItem = menu.addItem(withTitle: "Сортировка", action: nil, keyEquivalent: "")
+    sortItem.submenu = sortMenu
+    ModernDropdown.present(menu: menu, anchor: sender)
+  }
+  @objc private func selectCompactDate(_ sender: NSMenuItem) {
+    filter.selectedSegment = sender.tag; applyFilter()
+  }
+  @objc private func selectCompactFolder(_ sender: NSMenuItem) {
+    folderScope = sender.representedObject as? String; applyFilter()
+  }
+  @objc private func selectCompactSort(_ sender: NSMenuItem) {
+    sort.selectItem(at: sender.tag); applyFilter()
+  }
   @objc func changeFilter() { applyFilter() }
 
   func controlTextDidChange(_ notification: Notification) {
@@ -277,6 +413,9 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   }
 
   func applyFilter(now: Date = Date()) {
+    // NSPopUpButton.item(at:) raises an Objective-C exception on an empty
+    // menu, rather than returning nil. Cold styling/filter events are safe.
+    guard folders.numberOfItems >= 2 else { return }
     let selected = selectedReminder?.path
     for option in filterButtons {
       option.showsSelection = true
@@ -357,10 +496,11 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     let more = button("", "ellipsis", #selector(rowMenu(_:)))
     more.tag = row; more.toolTip = "Действия напоминания"
     more.setAccessibilityLabel("Действия напоминания")
-    let card = NSStackView(views: [time, captions, more]); card.spacing = 16
+    let card = ReminderRowCard(views: [time, captions, more]); card.spacing = 16
+    card.timeLabel = time
     card.edgeInsets = NSEdgeInsets(top: 6, left: 14, bottom: 6, right: 8)
-    card.wantsLayer = true; card.layer?.cornerRadius = 12
-    card.layer?.backgroundColor = (table.selectedRow == row ? ModernPalette.selection : ModernPalette.hover).cgColor
+    card.wantsLayer = true; card.layer?.cornerRadius = 6
+    card.rowSelected = table.selectedRow == row
     card.translatesAutoresizingMaskIntoConstraints = false
     cell.addSubview(card)
     NSLayoutConstraint.activate([
@@ -399,21 +539,35 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   }
   private func updateButtons() {
     let size = contentHost?.bounds.size ?? .zero
-    navigation.isHidden = size.width < 960
-    if navigation.isHidden && folderScope != nil {
-      folderScope = nil; applyFilter(); return
-    }
+    navigation.isHidden = hostedInWorkspace || size.width < 960
+    placeFolders(inControls: navigation.isHidden)
     details.isHidden = detailsClosed || selectedReminder == nil || size.height < 395
+      || (hostedInWorkspace && size.width < 880)
+    let listWidth = size.width - (navigation.isHidden ? 0 : 198) - (details.isHidden ? 0 : 230) - 24
+    let compact = listWidth < 590
+    dateFilterControls?.isHidden = compact
+    sort.isHidden = compact
+    folders.isHidden = compact && foldersInControls
+    compactFilters?.isHidden = !compact
+    let period = filter.label(forSegment: filter.selectedSegment) ?? "Все"
+    compactFilters?.title = "Фильтры · " + period
+    compactFilters?.setAccessibilityValue([period, folderScope ?? "Все папки", sort.titleOfSelectedItem ?? ""].joined(separator: "; "))
+    count.isHidden = compact
+    if let add = addControl {
+      let small = hostedInWorkspace && size.width < 440
+      add.title = small ? "" : "Добавить"
+      add.imagePosition = small ? .imageOnly : .imageLeading
+    }
     preview.isHidden = size.height < 550
     for button in [openButton, editButton, cancelButton] { button.isEnabled = selectedReminder != nil }
-    guard let selected = selectedReminder else { return }
     let visible = table.rows(in: table.visibleRect)
     if visible.location != NSNotFound {
       for row in visible.location..<NSMaxRange(visible) {
         let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false)
-        cell?.subviews.first?.layer?.backgroundColor = (table.selectedRow == row ? ModernPalette.selection : ModernPalette.hover).cgColor
+        (cell?.subviews.first as? ReminderRowCard)?.rowSelected = table.selectedRow == row
       }
     }
+    guard let selected = selectedReminder else { return }
     subject.stringValue = URL(fileURLWithPath: selected.path).deletingPathExtension().lastPathComponent
     preview.stringValue = noteIndex[selected.path]?.snippet ?? ""
     preview.isHidden = preview.isHidden || preview.stringValue.isEmpty
@@ -467,6 +621,61 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
       menu.addItem(item)
     }
   }
+}
+
+/// Selection remains legible in a non-key window; hover never masquerades
+/// as selection and never changes the row's geometry.
+private final class ReminderRowCard: NSStackView {
+  weak var timeLabel: NSTextField?
+  var rowSelected = false { didSet { updateTint() } }
+  private var hovering = false
+  private var rowTracking: NSTrackingArea?
+
+  override func updateTrackingAreas() {
+    if let rowTracking { removeTrackingArea(rowTracking) }
+    super.updateTrackingAreas()
+    let tracking = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+    rowTracking = tracking
+    addTrackingArea(tracking)
+  }
+  override func mouseEntered(with event: NSEvent) { hovering = true; updateTint() }
+  override func mouseExited(with event: NSEvent) { hovering = false; updateTint() }
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    NotificationCenter.default.removeObserver(self)
+    hovering = false
+    super.viewWillMove(toWindow: newWindow)
+  }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let window {
+      let center = NotificationCenter.default
+      center.addObserver(self, selector: #selector(windowActivityChanged(_:)), name: NSWindow.didBecomeKeyNotification, object: window)
+      center.addObserver(self, selector: #selector(windowActivityChanged(_:)), name: NSWindow.didResignKeyNotification, object: window)
+      center.addObserver(self, selector: #selector(windowActivityChanged(_:)), name: NSApplication.didBecomeActiveNotification, object: NSApp)
+      center.addObserver(self, selector: #selector(windowActivityChanged(_:)), name: NSApplication.didResignActiveNotification, object: NSApp)
+    }
+    updateTint()
+  }
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    applyStyle()
+  }
+  func applyStyle() {
+    timeLabel?.textColor = ModernPalette.accent
+    needsDisplay = true
+    updateTint()
+  }
+  @objc private func windowActivityChanged(_ notification: Notification) { hovering = false; updateTint() }
+  private func updateTint() {
+    let active = window?.isKeyWindow == true && NSApp.isActive
+    let color: NSColor = rowSelected
+      ? (active ? ModernPalette.selection : ModernPalette.inactiveSelection)
+      : (active && hovering ? ModernPalette.hover : .clear)
+    let resolved = ModernPalette.reduceTransparency && color.alphaComponent > 0
+      ? ModernPalette.opaqueTint(color, over: ModernPalette.surface) : color
+    layer?.backgroundColor = resolved.cgColor
+  }
+  deinit { NotificationCenter.default.removeObserver(self) }
 }
 
 private final class RemindersWindow: NSWindow {

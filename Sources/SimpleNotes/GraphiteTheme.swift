@@ -4,7 +4,7 @@ import Cocoa
 enum GraphitePalette {
   static var canvas: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#211C18" : "#1C1C1F")! }
   static var surface: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#29221D" : "#242427")! }
-  static var sidebar: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#1B1714" : "#18181B")! }
+  static var sidebar: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#302820" : "#29292D")! }
   static var line: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#514032" : "#35353A")! }
   static var text: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#EEE2D6" : "#EEEEF0")! }
   static var muted: NSColor { EditorStyle.color(UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#B5A18E" : "#A0A0AA")! }
@@ -78,6 +78,8 @@ extension NotesApp {
   }
 
   func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
-    ModernRowView()
+    let row = ModernRowView()
+    row.isLibrarySelection = outlineView === outline
+    return row
   }
 }

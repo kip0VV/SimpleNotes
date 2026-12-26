@@ -41,7 +41,9 @@ jobs:
   macos:
     name: Native application build and regression tests
     runs-on: macos-26-intel
-    timeout-minutes: 20
+    # Intel runner compiles the native test harnesses separately. The V3 run
+    # was cancelled during regressions after a successful host build.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Build native macOS application
@@ -50,6 +52,8 @@ jobs:
         run: ./scripts/test-note-features.sh
       - name: Test reading focus
         run: ./scripts/test-reading-focus.sh
+      - name: Test portable note identities and backlinks
+        run: ./scripts/test-note-links.sh
       - name: Test application regression suite
         run: ./scripts/test.sh
       - name: Test free canvas and lasso

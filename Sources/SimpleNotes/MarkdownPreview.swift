@@ -83,16 +83,20 @@ extension NotesApp {
         \(mathCSS)
         \(colorsCSS)
         .katex-display{overflow-x:auto;overflow-y:hidden;padding:.25em 0}.katex{overflow-wrap:normal}.math-error{color:var(--note-accent);white-space:pre-wrap}
-        body.reading-focus{padding-bottom:44px}
+        body.reading-focus{padding-bottom:12px}
+        body[data-note-width="readable"]{max-width:760px;margin-left:auto;margin-right:auto;width:calc(100% - 48px)}
         html{scrollbar-width:none}html::-webkit-scrollbar{display:none}
         #note-scroll-thumb{position:fixed;right:0;top:2px;width:12px;z-index:10;touch-action:none;user-select:none;outline-offset:-1px}
         #note-scroll-thumb[hidden]{display:none}
         #note-scroll-thumb::after{content:'';position:absolute;right:3.5px;top:0;bottom:0;width:2.5px;border-radius:20px;background:var(--note-accent,#7383da);opacity:.55}
         #note-scroll-thumb.dragging::after{opacity:.85}
-        #title[hidden]{display:none}#body :is(h1,h2,h3,h4,h5,h6){scroll-margin-top:12px}
+        #title[hidden],#empty-note[hidden]{display:none}#empty-note{color:inherit;opacity:.72;font-size:.95em}#body :is(h1,h2,h3,h4,h5,h6){scroll-margin-top:12px}
+        #body a[data-note-link-state="missing"],#body a[data-note-link-state="ambiguous"],#body a[data-note-link-state="invalid"]{text-decoration-line:underline;text-decoration-style:dashed;text-underline-offset:.18em;color:inherit}
+        #body a[data-note-link-state="missing"]::after,#body a[data-note-link-state="ambiguous"]::after,#body a[data-note-link-state="invalid"]::after{content:" !";font-size:.75em;font-weight:600;color:inherit}
+        #body a[data-note-link-state="checking"]{text-decoration-style:dotted;text-underline-offset:.18em}
         html{background:\(editorBackgroundHex);color-scheme:dark light}
         body{font:16px -apple-system,BlinkMacSystemFont,sans-serif;line-height:1.65;margin:24px;overflow-wrap:anywhere}h1,h2,h3{line-height:1.25}h1{font-size:28px}h2{font-size:23px}h3{font-size:19px}pre{padding:16px;background:rgba(128,128,128,.15);border-radius:8px;overflow:auto}code{font-family:ui-monospace,monospace;font-size:.9em}blockquote{border-left:3px solid #888;margin-left:0;padding-left:16px;color:#888}table{border-collapse:collapse;display:block;overflow:auto}th,td{border:1px solid #888;padding:7px 12px}a{color:var(--note-accent,#609bff)}.task-item{list-style:none}.task-item input{margin-left:-1.4em;margin-right:.45em;accent-color:var(--note-accent,#ff575f);cursor:pointer}.date{color:#888;font-size:12px}hr{border:0;border-top:1px solid #888}
-        </style></head><body><h1 id="title"></h1><div class="date" id="date"></div><main id="body"></main><div id="note-scroll-thumb" role="scrollbar" aria-controls="body" aria-label="Прокрутка заметки" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0" hidden></div><script>\(script)
+        </style></head><body><h1 id="title"></h1><div class="date" id="date"></div><main id="body"></main><p id="empty-note" hidden>В этой заметке пока нет текста.</p><span id="note-link-status-missing" hidden>Заметка не найдена в текущей библиотеке</span><span id="note-link-status-ambiguous" hidden>Несколько заметок имеют этот идентификатор</span><span id="note-link-status-invalid" hidden>Некорректная ссылка на заметку</span><span id="note-link-status-checking" hidden>Статус ссылки пока недоступен</span><div id="note-scroll-thumb" role="scrollbar" aria-controls="body" aria-label="Прокрутка заметки" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0" hidden></div><script>\(script)
         \(katex)
         \(math)
         \(findScript)
@@ -153,14 +157,46 @@ extension NotesApp {
           event.preventDefault();
           root.scrollTop=keys[event.key];
         });
-        let renderedIdentity;
+        let renderedIdentity,renderedGeneration;
+        let authoredNoteLinkAttributes=new WeakMap();
+        window.collectRenderedNoteLinks=generation=>{
+          if(generation!==renderedGeneration)return [];
+          return Array.from(new Set(Array.from(document.querySelectorAll('#body a[href]'),a=>a.getAttribute('href'))));
+        };
+        window.updateRenderedNoteLinks=(generation,states)=>{
+          if(generation!==renderedGeneration)return false;
+          document.querySelectorAll('#body a[href]').forEach(anchor=>{
+            const href=anchor.getAttribute('href');
+            const state=Object.prototype.hasOwnProperty.call(states,href)?states[href]:null;
+            const hint=state&&document.getElementById('note-link-status-'+state);
+            let original=authoredNoteLinkAttributes.get(anchor);
+            if(!original){
+              if(!hint)return;
+              original={title:anchor.getAttribute('title'),description:anchor.getAttribute('aria-describedby')};
+              authoredNoteLinkAttributes.set(anchor,original);
+            }
+            const restore=(name,value)=>value==null?anchor.removeAttribute(name):anchor.setAttribute(name,value);
+            if(hint){
+              anchor.dataset.noteLinkState=state;
+              anchor.setAttribute('title',[original.title,hint.textContent].filter(Boolean).join(' — '));
+              anchor.setAttribute('aria-describedby',[original.description,hint.id].filter(Boolean).join(' '));
+            }else{
+              delete anchor.dataset.noteLinkState;
+              restore('title',original.title);
+              restore('aria-describedby',original.description);
+            }
+          });
+          return true;
+        };
         window.jumpToSourceHeading=line=>{
           const target=document.querySelector('#body [data-source-heading="'+line+'"]');
           if(!target)return false;
           target.scrollIntoView({block:'start',behavior:'instant'});
           return true;
         };
-        window.renderNote=(note,theme,revision)=>{
+        window.renderNote=(note,theme,revision,generation)=>{
+          renderedGeneration=generation;
+          authoredNoteLinkAttributes=new WeakMap();
           const position=renderedIdentity===note[3]?window.scrollY:0;
           renderedIdentity=note[3];
           document.documentElement.style.colorScheme=theme;
@@ -184,6 +220,7 @@ extension NotesApp {
           }
           const body=document.getElementById('body');
           body.innerHTML=parser.renderer.render(tokens,parser.options,{});
+          document.getElementById('empty-note').hidden=Boolean(note[0].trim());
           const first=body.firstElementChild;
           const norm=value=>value.trim().normalize('NFC').toLowerCase();
           title.hidden=!note[1].trim()||Boolean(first&&first.tagName.match(/^H[1-6]$/)&&norm(first.textContent)===norm(note[1]));
@@ -227,6 +264,7 @@ extension NotesApp {
         "accent": isCustomTheme ? (isGraphite ? "#9BCBE7" : "#DCA16C") : "#609bff",
         "font": editorStyle?.fontName ?? "-apple-system",
         "size": editorStyle?.fontSize ?? 16,
+        "readableWidth": readableNoteWidth,
         "background": editorBackgroundHex,
         "foreground": editorForegroundHex,
       ]
@@ -235,13 +273,17 @@ extension NotesApp {
       let styleData = try JSONSerialization.data(withJSONObject: styleValues, options: [.sortedKeys])
       let styleJSON = String(decoding: styleData, as: UTF8.self).replacingOccurrences(of: "<", with: "\\u003c")
       let contentKey = styleJSON + json + theme + (currentURL?.path ?? "draft")
-      guard contentKey != lastPreviewPayload else { jumpInRenderedPreview(); return }
+      guard contentKey != lastPreviewPayload else {
+        jumpInRenderedPreview()
+        refreshLinkAvailability()
+        return
+      }
       lastPreviewPayload = contentKey
       previewRenderGeneration += 1
       let generation = previewRenderGeneration
       showPreviewLoading(immediately: coverImmediately)
       if !updatingTask || previewRevision.isEmpty { previewRevision = UUID().uuidString }
-      let payload = "var s=\(styleJSON);document.documentElement.style.setProperty('--note-accent',s.accent);document.body.style.fontFamily=s.font;document.body.style.fontSize=s.size+'px';document.documentElement.style.backgroundColor=s.background;document.body.style.backgroundColor=s.background;document.body.style.color=s.foreground;window.renderNote(\(json), '\(theme)', '\(previewRevision)')"
+      let payload = "var s=\(styleJSON);document.documentElement.style.setProperty('--note-accent',s.accent);document.body.style.fontFamily=s.font;document.body.style.fontSize=s.size+'px';document.documentElement.style.backgroundColor=s.background;document.body.style.backgroundColor=s.background;document.body.style.color=s.foreground;document.body.dataset.noteWidth=s.readableWidth?'readable':'full';window.renderNote(\(json), '\(theme)', '\(previewRevision)', \(generation))"
       let renderingView = preview
       renderingView?.evaluateJavaScript(payload) { [weak self] _, error in
         guard let self = self, generation == self.previewRenderGeneration,
@@ -255,6 +297,7 @@ extension NotesApp {
           self.previewRecoveryAttempts = 0
           self.updateNoteFind()
           self.jumpInRenderedPreview()
+          self.refreshLinkAvailability()
           if let renderingView = renderingView {
             self.finishRenderedPreview(generation: generation, in: renderingView)
           }
@@ -263,24 +306,70 @@ extension NotesApp {
     } catch { showError(error.localizedDescription) }
   }
 
+  /// Repaint actual anchors against the latest immutable graph without
+  /// rebuilding Markdown, losing scroll/selection, or writing to the note.
+  func refreshLinkAvailability() {
+    guard previewReady, mode.selectedSegment == 1, let view = preview else { return }
+    previewLinkAvailabilityGeneration += 1
+    let request = previewLinkAvailabilityGeneration
+    let render = previewRenderGeneration
+    let library = root.standardizedFileURL
+    view.evaluateJavaScript("window.collectRenderedNoteLinks(\(render))") { [weak self, weak view] result, error in
+      guard let self, let view, error == nil, self.preview === view,
+            self.previewLinkAvailabilityGeneration == request,
+            self.previewRenderGeneration == render, self.mode.selectedSegment == 1,
+            self.root.standardizedFileURL == library,
+            let hrefs = result as? [String] else { return }
+      let graph = self.noteLinkGraph.flatMap { $0.root == library ? $0 : nil }
+      var states: [String: String] = [:]
+      for href in hrefs {
+        guard let url = URL(string: href) else {
+          if href.lowercased().hasPrefix("simplenotes://note-id?") { states[href] = "invalid" }
+          continue
+        }
+        if let id = NoteLinkIdentity.id(from: url) {
+          if let graph {
+            if graph.ambiguousIDs.contains(id) { states[href] = "ambiguous" }
+            else if graph.resolve(id: id) == nil { states[href] = "missing" }
+          } else { states[href] = "checking" }
+        } else if url.scheme?.lowercased() == "simplenotes", url.host?.lowercased() == "note-id" {
+          states[href] = "invalid"
+        }
+      }
+      guard let data = try? JSONSerialization.data(withJSONObject: states, options: [.sortedKeys]) else { return }
+      let json = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "<", with: "\\u003c")
+      view.evaluateJavaScript("window.updateRenderedNoteLinks(\(render),\(json))", completionHandler: nil)
+    }
+  }
+
   func webView(
     _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
-    guard let url = action.request.url else {
-      decisionHandler(.allow)
+    guard webView === preview, let url = action.request.url else {
+      decisionHandler(.cancel)
       return
     }
     if (url.absoluteString == "about:blank" || (url.scheme == "about" && url.path == "blank" && url.fragment != nil)) {
       decisionHandler(.allow)
       return
     }
-    if action.navigationType == .linkActivated,
-      ["https", "http", "mailto"].contains(url.scheme?.lowercased() ?? "")
-    {
-      NSWorkspace.shared.open(url)
+    // WebKit never navigates to a custom scheme or external page itself.
+    // A real, user-activated main-frame link can invoke only named routes.
+    guard action.navigationType == .linkActivated, action.sourceFrame.isMainFrame else {
+      decisionHandler(.cancel)
+      return
     }
     decisionHandler(.cancel)
+    if NoteLinkIdentity.id(from: url) != nil {
+      openInternalNoteLink(url)
+    } else if NoteCalendarText.destination(url) != nil {
+      openCalendarNoteURL(url)
+    } else if ["https", "http", "mailto"].contains(url.scheme?.lowercased() ?? "") {
+      NSWorkspace.shared.open(url)
+    } else if url.scheme?.lowercased() == "simplenotes", url.host?.lowercased() == "note-id" {
+      showError("Некорректная ссылка на заметку.")
+    }
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

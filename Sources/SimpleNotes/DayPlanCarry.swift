@@ -9,7 +9,7 @@ protocol DayPlanCarryItem {
   var appliedWidgetCarryDay: String? { get set }
 }
 
-struct DayPlanCarryDecision: Codable {
+struct DayPlanCarryDecision: Codable, Equatable {
   let id: UUID
   let fromDay: String
   let toDay: String

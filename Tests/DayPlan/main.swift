@@ -23,7 +23,7 @@ func check(_ value: @autoclosure () throws -> Bool, _ why: String, line: UInt = 
   passed += 1
 }
 
-let store = DateDayPlanStore(defaults: defaults)
+let store = DateDayPlanStore(defaults: defaults, allowLegacyVirtualRoots: true)
 let today = DateBoardCard.day(Date())
 let tomorrowDate = Calendar.current.date(byAdding: .day, value: 1, to: Date())!
 let tomorrow = DateBoardCard.day(tomorrowDate)
@@ -38,6 +38,20 @@ try check(DayPlanTask.quickEntry("25:10 текст", day: today)?.text == "25:10
 let batch = [later, dinner, different, breakfast]
 try store.save(batch, library: root)
 try check(store.load(root) == batch, "preserves date, time, text color, type size and labels")
+// Real Home preview sees the effective shared completion without becoming a
+// second writer, acknowledging journals or publishing snapshots.
+let previewKey = DateBoardStore(defaults: defaults, allowLegacyVirtualRoots: true).key(root)
+let previewRaw = defaults.dictionary(forKey: "simpleNotesDayPlans")?[previewKey] as? Data
+var previewWrites = 0
+let previewCompletion = WidgetBoardBridge.DayCompletion(generation: UUID(), completed: true)
+let readonlyPreview = DateDayPlanStore(defaults: defaults, allowLegacyVirtualRoots: true, readCompletions: { _ in [breakfast.id: previewCompletion] },
+  readCarryDecisions: { _ in [] }, recordSharedCarry: { _, _ in previewWrites += 1; return false })
+let effectivePreview = try readonlyPreview.previewTasks(root)
+try check(effectivePreview.first(where: { $0.id == breakfast.id })?.completed == true,
+  "Home preview overlays effective completion")
+try check(defaults.dictionary(forKey: "simpleNotesDayPlans")?[previewKey] as? Data == previewRaw && previewWrites == 0,
+  "Home preview never persists, reconciles or publishes a widget timeline")
+
 let ordinaryPayload = try JSONEncoder().encode(later)
 try check(JSONDecoder().decode(DayPlanTask.self, from: ordinaryPayload).textColor == nil,
           "old task without text color decodes as default")
@@ -86,8 +100,8 @@ invalid.time = "25:00"
 do { try store.save([invalid], library: root); fatalError("invalid input accepted") } catch { passed += 1 }
 try check(store.load(root) == batch, "invalid input leaves saved entries unchanged")
 let invalidJSON = Data("invalid".utf8)
-let invalidKey = DateBoardStore(defaults: defaults).key(unreachable)
-var all = defaults.dictionary(forKey: "simpleNotesDayPlans")!
+let invalidKey = DateBoardStore(defaults: defaults, allowLegacyVirtualRoots: true).key(unreachable)
+var all = defaults.dictionary(forKey: "simpleNotesDayPlans") ?? [:]
 all[invalidKey] = invalidJSON
 defaults.set(all, forKey: "simpleNotesDayPlans")
 do { try store.save([breakfast], library: unreachable); fatalError("corrupt value overwritten") } catch { passed += 1 }
@@ -137,7 +151,7 @@ try check(DayPlanCalendar.date(for: "2028-02-29").map(DateBoardCard.day) == "202
 try check(DayPlanCalendar.date(for: "2028-02-30") == nil && DayPlanCalendar.date(for: "2028-2-9") == nil, "malformed widget deep link rejected")
 let widgetRoot = temporary.appendingPathComponent("Widget")
 var completion: WidgetBoardBridge.DayCompletion?
-let widgetStore = DateDayPlanStore(defaults: defaults, readCompletions: { library in
+let widgetStore = DateDayPlanStore(defaults: defaults, allowLegacyVirtualRoots: true, readCompletions: { library in
   guard library == widgetRoot, let completion else { return [:] }
   return [alpha.id: completion]
 })
@@ -182,7 +196,7 @@ let outside = DayPlanTask(day: earlier, text: "Позавчера")
 let openToday = DayPlanTask(day: today, text: "Уже в плане", time: "17:45")
 let move = DayPlanCarryDecision(id: UUID(), fromDay: yesterday, toDay: today, taskIDs: [old.id])
 let widgetDone = WidgetBoardBridge.DayCompletion(generation: UUID(), completed: true)
-let carryStore = DateDayPlanStore(defaults: defaults, readCompletions: { _ in [markedFromWidget.id: widgetDone] },
+let carryStore = DateDayPlanStore(defaults: defaults, allowLegacyVirtualRoots: true, readCompletions: { _ in [markedFromWidget.id: widgetDone] },
                                 readCarryDecisions: { $0 == carryRoot ? DayPlanCarryFiles.decisions(in: journal) : [] })
 try carryStore.save([old, finished, outside, openToday, markedFromWidget], library: carryRoot)
 try check(DayPlanCarry.pendingIDs(carryStore.load(carryRoot), yesterday: yesterday) == [old.id],
@@ -220,14 +234,69 @@ let chain = DayPlanCarryDecision(id: UUID(), fromDay: today, toDay: tomorrow, ta
 try check(DayPlanCarry.applied([chain, move], to: [old]).first?.day == tomorrow,
           "consecutive moves made with the app closed reconcile chronologically")
 try check(carryStore.load(secondary).isEmpty, "moves never cross the library boundary")
+let localCarryRoot = temporary.appendingPathComponent("LocalCarry")
+let localDismissRoot = temporary.appendingPathComponent("LocalDismiss")
+let secondPending = DayPlanTask(day: yesterday, text: "Ещё не закончено", fontSize: 17, textColor: .green)
+let localBatch = [old, secondPending, finished, openToday]
+let localCarryStore = DateDayPlanStore(defaults: defaults, allowLegacyVirtualRoots: true, readCompletions: { _ in [:] },
+    readCarryDecisions: { _ in [] }, recordSharedCarry: { _, _ in false })
+try localCarryStore.save(localBatch, library: localCarryRoot)
+let localCarried = try localCarryStore.decideCarry(true, library: localCarryRoot)
+var localSecond = secondPending; localSecond.day = today; localSecond.appliedWidgetCarryDay = today
+try check(localCarried.count == localBatch.count && localCarried.contains(moved) && localCarried.contains(localSecond) &&
+          localCarried.contains(finished) && localCarried.contains(openToday),
+          "Local Today carry preserves task identities, formatting, times and completed entries")
+try check(try localCarryStore.decideCarry(true, library: localCarryRoot) == localCarried,
+          "Repeating local carry is a no-op")
+try localCarryStore.save(localBatch, library: localDismissRoot)
+let locallyDismissed = try localCarryStore.decideCarry(false, library: localDismissRoot)
+let afterRepeatedLocalCarry = try localCarryStore.decideCarry(true, library: localDismissRoot)
+try check(locallyDismissed == localBatch && afterRepeatedLocalCarry == localBatch,
+          "Local dismissal preserves tasks and prevents another carry for the same day")
+let raceRoot = temporary.appendingPathComponent("CarryRace")
+var authoritativeCarry: [DayPlanCarryDecision] = []
+let raceStore = DateDayPlanStore(defaults: defaults, allowLegacyVirtualRoots: true, readCompletions: { _ in [:] },
+    readCarryDecisions: { _ in authoritativeCarry }, recordSharedCarry: { candidate, _ in
+      // The widget dismisses just before the app's move reaches the shared journal.
+      authoritativeCarry = [.init(id: UUID(), fromDay: candidate.fromDay, toDay: candidate.toDay, taskIDs: [])]
+      return true
+    })
+try raceStore.save(localBatch, library: raceRoot)
+let afterRace = try raceStore.decideCarry(true, library: raceRoot)
+try check(afterRace == localBatch && authoritativeCarry.first?.taskIDs.isEmpty == true,
+          "An authoritative widget dismissal wins if the app and widget race on today's carry decision")
 
 
+
+// The user-facing checkbox reflects the last confirmed write, not an
+// optimistic animation or a stale task instance.
+let checkboxRoot = temporary.appendingPathComponent("Checkbox")
+let checkboxTask = DayPlanTask(day: today, text: "Подтверждённое состояние")
+_ = try store.save([checkboxTask], library: checkboxRoot)
+let checkboxModel = DayPlanModel(store: store, library: checkboxRoot, currentLibrary: { checkboxRoot })
+try check(checkboxModel.setCompleted(true, id: checkboxTask.id) && checkboxModel.dayTasks.first?.completed == true,
+          "Actual desired checkbox true commits")
+try check(checkboxModel.setCompleted(true, id: checkboxTask.id) && checkboxModel.dayTasks.first?.completed == true,
+          "Repeated checkbox event is idempotent and never toggles twice")
+try check(checkboxModel.setCompleted(false, id: checkboxTask.id) && checkboxModel.dayTasks.first?.completed == false,
+          "Desired unchecked state commits")
+let planKey = "simpleNotesDayPlans", checkboxKey = DateBoardStore(defaults: defaults, allowLegacyVirtualRoots: true).key(checkboxRoot)
+let originalPlans = defaults.dictionary(forKey: planKey)!
+var corruptPlans = originalPlans
+let corruptCheckbox = Data("invalid plan bytes".utf8)
+corruptPlans[checkboxKey] = corruptCheckbox; defaults.set(corruptPlans, forKey: planKey)
+try check(!checkboxModel.setCompleted(true, id: checkboxTask.id) && checkboxModel.error != nil &&
+          checkboxModel.dayTasks.first?.completed == false &&
+          defaults.dictionary(forKey: planKey)?[checkboxKey] as? Data == corruptCheckbox,
+          "Failed checkbox write preserves last confirmed model state and corrupt stored bytes")
+defaults.set(originalPlans, forKey: planKey)
 let app = NotesApp()
 app.root = root
 app.showDayPlan()
 try check(application.windows.contains { $0.isVisible && $0.title == "План на день · SimpleNotes" }, "opens through the app entry point")
 try check(String(contentsOf: file, encoding: .utf8) == "# Не менять", "test note not modified")
 let crowded = temporary.appendingPathComponent("Crowded")
+try manager.createDirectory(at: crowded, withIntermediateDirectories: true)
 let longTitle = String(repeating: "Очень длинная запись для проверки переноса. ", count: 50)
 let many = (0..<120).map { index in
   DayPlanTask(day: today, text: index == 0 ? longTitle : "Проверочное дело \(index)",
@@ -277,4 +346,44 @@ let narrowWrap = renderedLabelHeight(longTitle, width: 220)
 try check(normalWrap > single * 5 && narrowWrap > normalWrap, "long task wraps more in a narrow column")
 let oneLongWord = renderedLabelHeight(String(repeating: "д", count: 160), width: 220)
 try check(oneLongWord > single * 2, "one unbroken word fits by wrapping without pushing out the pencil")
+// Real SwiftUI task rows at standalone minimum and narrow dock widths.
+let geometry = temporary.appendingPathComponent("RowGeometry")
+try manager.createDirectory(at: geometry, withIntermediateDirectories: true)
+let geometryTasks = [
+  DayPlanTask(day: today, text: "Короткое", time: "07:00"),
+  DayPlanTask(day: today, text: "Проверка длинной строки, которая должна переноситься, не вытесняя кнопки справа", time: "08:00"),
+  DayPlanTask(day: today, text: "Без времени"),
+  DayPlanTask(day: today, text: "Другой текст без времени, длинный и требующий нескольких строк")
+]
+try store.save(geometryTasks, library: geometry)
+app.root = geometry
+let geometryController = app.dateBoardController!.sharedDayPlanController()
+app.dateBoardController!.presentDayPlan(day: today)
+let geometryWindow = geometryController.window!
+geometryWindow.setContentSize(NSSize(width: 450, height: 390))
+RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+let geometryView = geometryWindow.contentView!
+try check(abs(geometryView.bounds.width - 450) < 1, "standalone task rows at minimum window width")
+let dockWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 450, height: 390),
+  styleMask: [.titled, .closable], backing: .buffered, defer: false)
+let dock = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 390))
+dockWindow.contentView!.addSubview(dock)
+dock.translatesAutoresizingMaskIntoConstraints = false
+NSLayoutConstraint.activate([
+  dock.leadingAnchor.constraint(equalTo: dockWindow.contentView!.leadingAnchor),
+  dock.topAnchor.constraint(equalTo: dockWindow.contentView!.topAnchor),
+  dock.widthAnchor.constraint(equalToConstant: 280),
+  dock.heightAnchor.constraint(equalToConstant: 390)
+])
+try check(geometryController.host(in: dock), "actual day plan host moves to narrow dock")
+dockWindow.orderFront(nil)
+dockWindow.contentView!.layoutSubtreeIfNeeded()
+geometryController.setHostedActive(true)
+RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+NSLog("DayPlan geometry: dock=\(dock.bounds), host=\(geometryView.bounds), parent=\(geometryView.superview === dock)")
+try check(abs(dock.bounds.width - 280) < 1 && abs(geometryView.bounds.width - 280) < 1 && geometryView.superview === dock,
+  "same native SwiftUI task rows fit 280pt dock")
+geometryController.setHostedActive(false)
+try check(geometryController.restoreStandalone(), "narrow dock returns to standalone")
+dockWindow.orderOut(nil)
 print("PASS: \(passed) Day Plan checks")

@@ -29,6 +29,8 @@ notes.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLa
 spin()
 notes.window.setContentSize(NSSize(width: 1220, height: 850))
 guard let ws = notes.floatingWorkspace else { fatalError("Missing native workspace") }
+// These checks exercise the preserved freely movable workspace.
+ws.setStandardLayout(false); spin()
 notes.openNote(first)
 ws.setVisible("info", true)
 ws.toggleReading()

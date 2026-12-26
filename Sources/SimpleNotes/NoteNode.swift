@@ -6,7 +6,13 @@ final class NoteNode: NSObject {
   let isFolder: Bool
   let noteCount: Int
   var searchBody = ""
+  var noteID: UUID?
+  var documentKind: NoteDocumentKind = .note
+  var sketchID: UUID?
+  var conflictingNoteIDs: Set<UUID> = []
   var snippet = ""
+  var modifiedAt: Date?
+  var createdAt: Date?
   init(url: URL, children: [NoteNode] = [], isFolder: Bool = false, count: Int? = nil) {
     self.url = url
     self.children = children

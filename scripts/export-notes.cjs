@@ -37,6 +37,57 @@ function hasHeader(lines) {
     date.getUTCDate() === day && date.getUTCHours() === hour && date.getUTCMinutes() === minute;
 }
 
+// Match NoteLinkIdentity.split: a reserved column-zero final marker, outside
+// fences, with at most one terminal newline. A board type line is reserved
+// only immediately before the valid UUID. Conflicts/malformed markers remain
+// authored content; no identity is inferred from them.
+const identityPrefix = '<!-- simplenotes:id=';
+const boardMarker = '<!-- simplenotes:type=board -->';
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function splitIdentity(content) {
+  const markers = [];
+  let fence = null;
+  for (const raw of content.split('\n')) {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    const match = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (match && match[2][0] === fence[0] && match[2].length >= fence.length && /^[ \t]*$/.test(match[3])) fence = null;
+      continue;
+    }
+    if (match && (match[2][0] === '~' || !match[3].includes('`'))) {
+      fence = match[2];
+      continue;
+    }
+    if (line.startsWith(identityPrefix)) markers.push(line);
+  }
+  if (fence || markers.length !== 1) return {body: content, id: null};
+  const end = content.endsWith('\r\n') ? content.length - 2 : content.endsWith('\n') ? content.length - 1 : content.length;
+  const precedingNewline = content.lastIndexOf('\n', end - 1);
+  const line = content.slice(precedingNewline + 1, end);
+  if (line !== markers[0]) return {body: content, id: null};
+  const match = /^<!-- simplenotes:id=(.{36}) -->$/.exec(line);
+  if (!match || !uuidPattern.test(match[1])) return {body: content, id: null};
+  let bodyEnd = precedingNewline < 0 ? 0 : content[precedingNewline - 1] === '\r' ? precedingNewline - 1 : precedingNewline;
+  const typeBreak = bodyEnd > 0 ? content.lastIndexOf('\n', bodyEnd - 1) : -1;
+  if (content.slice(typeBreak + 1, bodyEnd) === boardMarker) {
+    bodyEnd = typeBreak < 0 ? 0 : content[typeBreak - 1] === '\r' ? typeBreak - 1 : typeBreak;
+  }
+  return {body: content.slice(0, bodyEnd), id: match[1].toUpperCase()};
+}
+
+// Only the app's strict current-library note-id route is portable. No path,
+// credentials, port, fragment or extra parameter can identify a target.
+function noteIdFromLink(href) {
+  const match = /^simplenotes:\/\/note-id\?([^#]+)$/i.exec(href);
+  if (!match || match[1].includes('&')) return null;
+  const pair = match[1].split('=');
+  if (pair.length !== 2) return null;
+  try {
+    const [name, value] = pair.map(decodeURIComponent);
+    return name === 'id' && uuidPattern.test(value) ? value.toUpperCase() : null;
+  } catch { return null; }
+}
+
 function collect(input) {
   const notes = [];
   function visit(folder) {
@@ -48,13 +99,16 @@ function collect(input) {
       if (entry.isDirectory() && !entry.name.endsWith('.app')) visit(file);
       if (!entry.isFile() || !/\.(md|markdown|txt)$/i.test(entry.name)) continue;
       const bytes = fs.readFileSync(file);
-      const text = new TextDecoder('utf-8', {fatal: true}).decode(bytes).replace(/\r\n?/g, '\n');
+      const raw = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+      const {body, id} = splitIdentity(raw);
+      const text = body.replace(/\r\n?/g, '\n');
       const lines = text.split('\n');
       const legacy = hasHeader(lines);
       notes.push({
         path: path.relative(input, file).split(path.sep).join('/'),
         title: legacy ? lines[0] : path.basename(entry.name, path.extname(entry.name)),
         body: legacy ? lines.slice(3).join('\n').trimStart() : text,
+        id,
         sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
       });
     }
@@ -79,10 +133,36 @@ function exportNotes(input, output) {
   if (!notes.length) throw new Error('No supported notes found');
   const md = createRenderer();
   const ids = new Map(notes.map((note, index) => [note.path, `note-${index + 1}`]));
+  const owners = new Map();
+  for (const note of notes) {
+    if (!note.id) continue;
+    if (!owners.has(note.id)) owners.set(note.id, []);
+    owners.get(note.id).push(note.path);
+  }
   const originalLink = md.renderer.rules.link_open || ((tokens, index, options, env, self) => self.renderToken(tokens, index, options));
   md.renderer.rules.link_open = (tokens, index, options, env, self) => {
     const token = tokens[index];
     const href = token.attrGet('href');
+    if (href && /^simplenotes:/i.test(href)) {
+      const id = noteIdFromLink(href);
+      const matches = id ? owners.get(id) || [] : [];
+      if (matches.length === 1) {
+        token.attrSet('href', `#${ids.get(matches[0])}`);
+      } else {
+        // Keep authored label/formatting, but no executable custom URL remains.
+        const reason = !id ? 'некорректная ссылка' : matches.length ? 'неоднозначная ссылка' : 'заметка не найдена';
+        token.tag = 'span';
+        token.attrs = (token.attrs || []).filter(([name]) => name !== 'href');
+        token.attrSet('class', 'unresolved-note-link');
+        token.attrSet('title', reason);
+        const closingIndex = tokens.findIndex((child, i) => i > index && child.type === 'link_close');
+        if (closingIndex !== -1) {
+          tokens[closingIndex].tag = 'span';
+          tokens[closingIndex].meta = {unresolvedNoteReason: reason};
+        }
+      }
+      return originalLink(tokens, index, options, env, self);
+    }
     if (href && !/^[a-z][a-z\d+.-]*:|^\/\//i.test(href)) {
       try {
         const target = path.posix.normalize(path.posix.join(path.posix.dirname(env.source), decodeURIComponent(href.split('#')[0])));
@@ -90,6 +170,10 @@ function exportNotes(input, output) {
       } catch { /* Malformed URI stays a normal Markdown link. */ }
     }
     return originalLink(tokens, index, options, env, self);
+  };
+  md.renderer.rules.link_close = (tokens, index, options, env, self) => {
+    const reason = tokens[index].meta?.unresolvedNoteReason;
+    return `${reason ? ` <small>(${escape(reason)})</small>` : ''}${self.renderToken(tokens, index, options)}`;
   };
   const toc = notes.map(note => `<li><a href="#${ids.get(note.path)}">${escape(note.path)}</a></li>`).join('\n');
   const articles = notes.map(note => `<article id="${ids.get(note.path)}"><h2>${escape(note.title)}</h2><p class="path">${escape(note.path)}</p>${/\.txt$/i.test(note.path) ? `<pre>${escape(note.body)}</pre>` : md.render(note.body, {source: note.path})}</article>`).join('\n');
@@ -129,4 +213,4 @@ if (require.main === module) {
     }
   }
 }
-module.exports = {exportNotes, hasHeader};
+module.exports = {exportNotes, hasHeader, splitIdentity, noteIdFromLink};

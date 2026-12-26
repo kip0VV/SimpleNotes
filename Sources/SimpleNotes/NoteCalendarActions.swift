@@ -35,8 +35,12 @@ extension NotesApp {
       button.state = linked ? .on : .off
       button.isEnabled = !saveInProgress
     }
-    calendarButton.isHidden = true
-    quickCalendarButton.isHidden = true
+    // Authorized integration is accessible without showing an unavailable
+    // action or prompting for permissions. Compact editor uses its Note menu;
+    // the mini window and expanded tools keep their existing inline controls.
+    let available = calendarIntegrationAvailable
+    calendarButton.isHidden = !available || quickMode || readingFocus.isActive || (floatingWorkspace?.compact == true)
+    quickCalendarButton.isHidden = !available || !quickMode || readingFocus.isActive
     settingsController?.refreshCalendarSettings()
   }
   @objc func editCurrentNoteCalendar() {
@@ -161,6 +165,7 @@ extension NotesApp {
   }
   func application(_ application: NSApplication, open urls: [URL]) {
     guard let link = urls.first(where: { $0.scheme?.lowercased() == "simplenotes" }) else { return }
+    if Self.isUtilityWidgetLink(link) { cancelPendingRegularWindowForUtilityWidget() }
     if !startupComplete { pendingCalendarNoteURL = link; return }
     openCalendarNoteURL(link)
   }
@@ -169,29 +174,49 @@ extension NotesApp {
     return ["date-board", "day-plan", "refresh-widgets"].contains(route)
   }
   func openCalendarNoteURL(_ link: URL) {
+    guard link.scheme?.lowercased() == "simplenotes" else { return }
     switch link.host?.lowercased() {
+    case "note-id":
+      guard NoteLinkIdentity.id(from: link) != nil else { return }
+      openInternalNoteLink(link)
+      return
     case "date-board":
+      cancelPendingRegularWindowForUtilityWidget()
       showDateBoardFromWidget()
       return
     case "refresh-widgets":
+      cancelPendingRegularWindowForUtilityWidget()
       refreshDesktopWidgets()
       return
     case "day-plan":
+      cancelPendingRegularWindowForUtilityWidget()
       let day = URLComponents(url: link, resolvingAgainstBaseURL: false)?
         .queryItems?.first(where: { $0.name == "day" })?.value
-      showDayPlan(day: day)
+      showDayPlanFromWidget(day: day)
       return
     case "favorites":
+      if isHomeVisible { showWorkArea() }
       revealNotesSidebar(favoritesOnly: true)
       return
     case "favorite":
-      guard let path = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value,
-        favoritePaths.contains(path), let url = validatedFavoriteURL(path) else { return }
+      let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems
+      // A cached or pre-redesign widget timeline can outlive a library switch.
+      // A relative path alone cannot prove which library it came from.
+      guard items?.first(where: { $0.name == "library" })?.value == WidgetBoardBridge.libraryKey(root),
+        let path = items?.first(where: { $0.name == "id" })?.value,
+        favoritePaths.contains(path), let url = validatedFavoriteURL(path) else {
+        if isHomeVisible { showWorkArea() }
+        revealNotesSidebar(favoritesOnly: true)
+        return
+      }
       if quickMode { expandQuickNote() }
       if readingFocus.isActive { leaveReadingFocus() }
       floatingWorkspace?.setVisible("editor", true)
       showWindow()
       openNote(url)
+      if currentURL == url, nativeLibraryRowsActive {
+        nativeLibraryNavigation?.selectScope(.favorites)
+      }
       return
     default: break
     }

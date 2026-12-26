@@ -260,22 +260,16 @@ final class SnapOutline: NSOutlineView {
   func showGuide(at y: CGFloat, indent: CGFloat) {
     if guide.superview == nil {
       guide.wantsLayer = true
-      guide.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
       guide.layer?.cornerRadius = 1.5
       addSubview(guide)
     }
-    let frame = NSRect(x: indent, y: y - 1.5, width: max(30, bounds.width - indent - 8), height: 3)
-    let wasHidden = guide.isHidden || guide.frame == .zero
+    let next = NSRect(x: indent, y: y - 1.5, width: max(30, bounds.width - indent - 8), height: 3)
+    // Drag targets must follow the actual validated insertion point immediately.
+    // No tween/lag and no repeated work for the same target, including when
+    // Reduce Motion is enabled. Reuse the lightweight view; never reload rows.
+    guide.layer?.backgroundColor = ModernPalette.accent.cgColor
+    if guide.frame != next { guide.frame = next }
     guide.isHidden = false
-    if wasHidden {
-      guide.frame = frame
-    } else {
-      NSAnimationContext.runAnimationGroup { context in
-        context.duration = 0.12
-        context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        guide.animator().frame = frame
-      }
-    }
   }
   override func draggingExited(_ sender: NSDraggingInfo?) {
     guide.isHidden = true
@@ -355,9 +349,30 @@ final class ModernPopUpButton: NSPopUpButton {
   }
 }
 
-final class ModernDropdown: NSObject, NSPopoverDelegate {
+/// A borderless child window rather than a system speech bubble. The menu
+/// remains an ordinary native AppKit view tree with target/actions and AX rows.
+private final class DropdownPanel: NSPanel {
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { false }
+}
+
+final class ModernDropdown: NSObject {
   private static var current: ModernDropdown?
-  private let popover = NSPopover()
+  // Deterministic native QA can exercise accessibility branches without
+  // changing the person's system preferences. Nil always uses AppKit.
+  private static var reduceMotionOverride: Bool?
+  private static var reduceTransparencyOverride: Bool?
+  static func setAnimationAccessibilityOverride(reduceMotion: Bool?, reduceTransparency: Bool?) {
+    reduceMotionOverride = reduceMotion
+    reduceTransparencyOverride = reduceTransparency
+  }
+  private let panel = DropdownPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+    backing: .buffered, defer: false)
+  private weak var parentWindow: NSWindow?
+  private var preferredEdge: NSRectEdge = .minY
+  private var revealOffset = CGPoint.zero
+  private var lifecycleTokens: [NSObjectProtocol] = []
+  private var closing = false
   private weak var anchor: NSView?
   private weak var owner: ModernPopUpButton?
   private weak var previousResponder: NSResponder?
@@ -366,6 +381,9 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
   private var items: [NSMenuItem?] = []
   private var rows: [DropdownRow] = []
   private var focused: Int?
+  // The keyboard candidate is independent from a committed checked item.
+  // Mouse/programmatic opening does not manufacture a focus outline.
+  private var keyboardNavigation = false
   private var search = ""
   private var lastTyped: TimeInterval = 0
   private let body = DropdownBody()
@@ -380,7 +398,7 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
   }
 
   static func dismiss(anchoredAt anchor: NSView) {
-    if let current, current.anchor === anchor { current.popover.close() }
+    if let current, current.anchor === anchor { current.dismiss(restore: true) }
   }
 
   fileprivate static func present(menu: NSMenu, anchor: NSView, owner: ModernPopUpButton?,
@@ -388,7 +406,7 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
                                   preferredEdge: NSRectEdge? = nil) {
     if let current {
       let same = current.anchor === anchor
-      current.popover.close()
+      current.dismiss(restore: true)
       if same { return }
     }
     guard let window = anchor.window, anchor.bounds.width > 0 else { return }
@@ -398,18 +416,30 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
     dropdown.owner = owner
     dropdown.skipsFirst = skipFirst
     dropdown.previousResponder = window.firstResponder
+    dropdown.keyboardNavigation = NSApp.currentEvent?.type == .keyDown
     dropdown.show(menu, at: anchor, appearance: appearance ?? anchor.effectiveAppearance,
                   preferredEdge: preferredEdge ?? (anchor.isFlipped ? .maxY : .minY))
   }
 
   private func show(_ menu: NSMenu, at anchor: NSView, appearance: NSAppearance, preferredEdge: NSRectEdge) {
-    popover.behavior = .transient
-    popover.animates = false
-    popover.delegate = self
-    popover.appearance = appearance
+    guard let parent = anchor.window else { return }
+    parentWindow = parent
+    self.preferredEdge = preferredEdge
+    panel.identifier = NSUserInterfaceItemIdentifier("modernDropdownPanel")
+    panel.isReleasedWhenClosed = false
+    panel.isExcludedFromWindowsMenu = true
+    panel.hidesOnDeactivate = true
+    panel.becomesKeyOnlyIfNeeded = false
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = true
+    panel.animationBehavior = .none
+    panel.appearance = appearance
+    panel.collectionBehavior = [.transient, .ignoresCycle]
     body.appearance = appearance
     body.setAccessibilityElement(false)
     body.drawsPanel = true
+    body.wantsLayer = true
     body.handleKey = { [weak self] in self?.key($0) == true }
     scroll.drawsBackground = false
     scroll.borderType = .noBorder
@@ -418,21 +448,114 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
     scroll.documentView = document
     document.setAccessibilityElement(false)
     body.addSubview(scroll)
-    let controller = NSViewController()
-    controller.view = body
-    popover.contentViewController = controller
+    panel.contentView = body
     open(menu)
     guard !rows.isEmpty else { closeMenus(); return }
     Self.current = self
-    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: preferredEdge)
-    guard popover.isShown else { Self.current = nil; closeMenus(); return }
-    // A settings sheet or utility window may keep the parent as key window.
-    // Scope navigation to this transient menu and its parent; no global hotkeys.
-    localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      guard let self, event.window === self.body.window || event.window === self.anchor?.window else { return event }
-      return self.key(event) ? nil : event
+    parent.addChildWindow(panel, ordered: .above)
+    let reduceMotion = Self.reduceMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let reduceTransparency = Self.reduceTransparencyOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    if !reduceMotion && !reduceTransparency {
+      // Only presentation-layer motion. Clicks and keyboard navigation use
+      // the final frame from the first instant; closure is never animated.
+      let fade = CABasicAnimation(keyPath: "opacity")
+      fade.fromValue = 0.84; fade.toValue = 1; fade.duration = 0.14
+      let shiftX = CABasicAnimation(keyPath: "transform.translation.x")
+      shiftX.fromValue = revealOffset.x; shiftX.toValue = 0; shiftX.duration = 0.14
+      let shiftY = CABasicAnimation(keyPath: "transform.translation.y")
+      shiftY.fromValue = revealOffset.y; shiftY.toValue = 0; shiftY.duration = 0.14
+      let reveal = CAAnimationGroup()
+      reveal.animations = [fade, shiftX, shiftY]; reveal.duration = 0.14
+      reveal.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+      body.layer?.add(reveal, forKey: "dropdown.reveal")
     }
-    body.window?.makeFirstResponder(body)
+    // Install the presentation animation before the panel becomes visible.
+    panel.makeKeyAndOrderFront(nil)
+    panel.makeFirstResponder(body)
+    let mouseDown: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+    localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, mouseDown]) { [weak self] event in
+      guard let self else { return event }
+      if event.type == .keyDown {
+        guard event.window === self.panel || event.window === self.parentWindow else { return event }
+        return self.key(event) ? nil : event
+      }
+      if event.window === self.panel { return event }
+      if let anchor = self.anchor, event.window === anchor.window,
+         anchor.bounds.contains(anchor.convert(event.locationInWindow, from: nil)) {
+        // Toggle a currently open anchor without closing and re-opening it.
+        self.dismiss(restore: true)
+        return nil
+      }
+      // A genuine outside click must continue to its own target.
+      self.dismiss(restore: false)
+      return event
+    }
+    let center = NotificationCenter.default
+    let closeNotifications: [(Notification.Name, AnyObject?)] = [
+      (NSApplication.didResignActiveNotification, NSApp),
+      (NSWindow.willCloseNotification, parent),
+      (NSWindow.didMiniaturizeNotification, parent),
+      (NSWindow.didMoveNotification, parent),
+      (NSWindow.didResizeNotification, parent),
+      (NSWindow.didResignKeyNotification, panel)
+    ]
+    lifecycleTokens = closeNotifications.map { name, object in
+      center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+        self?.dismiss(restore: false)
+      }
+    }
+  }
+
+  /// Arrange against the anchor's actual screen, not the primary display.
+  /// Menus near an edge open on the opposite side or scroll within available
+  /// space; the 6pt gap makes the association clear without a speech tail.
+  private func placement(for size: NSSize) -> (frame: NSRect, offset: CGPoint) {
+    guard let anchor, let window = anchor.window else {
+      return (NSRect(origin: .zero, size: size), .zero)
+    }
+    let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+    let center = CGPoint(x: rect.midX, y: rect.midY)
+    let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? window.screen ?? NSScreen.main
+    let visible = (screen?.visibleFrame ?? window.frame).insetBy(dx: 8, dy: 8)
+    let gap: CGFloat = 6
+    let below = rect.minY - visible.minY - gap
+    let above = visible.maxY - rect.maxY - gap
+    let right = visible.maxX - rect.maxX - gap
+    let left = rect.minX - visible.minX - gap
+    let vertical = preferredEdge == .minY || preferredEdge == .maxY
+    var x: CGFloat, y: CGFloat
+    var offset = CGPoint.zero
+    if vertical {
+      let wantsBelow = preferredEdge == (anchor.isFlipped ? .maxY : .minY)
+      let opensBelow = wantsBelow ? (below >= size.height || below >= above)
+                                  : !(above >= size.height || above >= below)
+      x = rect.midX >= visible.midX ? rect.maxX - size.width : rect.minX
+      y = opensBelow ? rect.minY - gap - size.height : rect.maxY + gap
+      // The flipped menu layer starts a few points closer to the anchor.
+      offset.y = opensBelow ? -3 : 3
+    } else {
+      let wantsRight = preferredEdge == .maxX
+      let opensRight = wantsRight ? (right >= size.width || right >= left)
+                                  : !(left >= size.width || left >= right)
+      x = opensRight ? rect.maxX + gap : rect.minX - gap - size.width
+      y = rect.midY - size.height / 2
+      offset.x = opensRight ? -3 : 3
+    }
+    x = max(visible.minX, min(x, visible.maxX - size.width))
+    y = max(visible.minY, min(y, visible.maxY - size.height))
+    return (NSRect(x: x, y: y, width: size.width, height: size.height), offset)
+  }
+
+  private func availableMenuHeight() -> CGFloat {
+    guard let anchor, let window = anchor.window else { return 390 }
+    let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+    let center = CGPoint(x: rect.midX, y: rect.midY)
+    let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? window.screen ?? NSScreen.main
+    let visible = (screen?.visibleFrame ?? window.frame).insetBy(dx: 8, dy: 8)
+    guard preferredEdge == .minY || preferredEdge == .maxY else {
+      return min(390, max(90, visible.height))
+    }
+    return min(390, max(90, max(rect.minY - visible.minY - 6, visible.maxY - rect.maxY - 6)))
   }
 
   private func open(_ menu: NSMenu) {
@@ -453,13 +576,6 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
     stack.removeAll()
   }
 
-  func popoverDidClose(_ notification: Notification) {
-    if let localMonitor { NSEvent.removeMonitor(localMonitor); self.localMonitor = nil }
-    (anchor as? ModernButton)?.resetTransientHighlight()
-    closeMenus()
-    if Self.current === self { Self.current = nil }
-  }
-
   private func rebuild(returningTo priorItem: NSMenuItem? = nil) {
     guard let menu = stack.last else { return }
     let root = stack.count == 1
@@ -477,14 +593,15 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
       let shortcutWidth: CGFloat = item.keyEquivalent.isEmpty ? 0 : 55
       return titleWidth + imageWidth + 35 + shortcutWidth
     }.max() ?? 0
-    let width: CGFloat = min(390, max(168, max(anchor?.bounds.width ?? 0, contentWidth)))
-    let maxHeight = min(390, max(90, (anchor?.window?.screen?.visibleFrame.height ?? 640) - 100))
+    let screenWidth = anchor?.window?.screen?.visibleFrame.width ?? 640
+    let width: CGFloat = min(390, max(120, screenWidth - 32), max(168, max(anchor?.bounds.width ?? 0, contentWidth)))
+    let maxHeight = availableMenuHeight()
     var y: CGFloat = 0
     rows = items.enumerated().map { index, item in
       let row = DropdownRow(item, reservesImage: hasIcons, chosen: item.map {
         owner?.pullsDown == false && owner?.selectedItem === $0
       } ?? false)
-      row.frame = NSRect(x: 0, y: y, width: width - 10, height: item?.isSeparatorItem == true ? 9 : 27)
+      row.frame = NSRect(x: 0, y: y, width: width - 12, height: item?.isSeparatorItem == true ? 9 : 28)
       y += row.frame.height
       row.target = self
       row.action = #selector(rowClicked(_:))
@@ -493,24 +610,31 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
       document.addSubview(row)
       return row
     }
-    let height = min(maxHeight, y + 10)
+    let height = min(maxHeight, y + 12)
     body.frame.size = NSSize(width: width, height: height)
-    popover.contentSize = body.frame.size
-    scroll.frame = NSRect(x: 5, y: 5, width: width - 10, height: height - 10)
-    scroll.hasVerticalScroller = y > height - 10
-    document.frame = NSRect(x: 0, y: 0, width: width - 10, height: y)
+    let positioned = placement(for: body.frame.size)
+    revealOffset = positioned.offset
+    panel.setFrame(positioned.frame, display: panel.isVisible)
+    if panel.isVisible { panel.invalidateShadow() }
+    scroll.frame = NSRect(x: 6, y: 6, width: width - 12, height: height - 12)
+    scroll.hasVerticalScroller = y > height - 12
+    document.frame = NSRect(x: 0, y: 0, width: width - 12, height: y)
     scroll.contentView.scroll(to: .zero)
     scroll.reflectScrolledClipView(scroll.contentView)
     let desired = priorItem ?? (root && owner?.pullsDown == false ? owner?.selectedItem : nil)
-    setFocus(desired.flatMap { selection in items.firstIndex { $0 === selection } }, reveal: true)
+    let checked = items.firstIndex { $0?.state == .on }
+    let initial = desired.flatMap { selection in items.firstIndex { $0 === selection } }
+      ?? checked ?? rows.firstIndex(where: { $0.isEnabled })
+    setFocus(initial, reveal: true, keyboard: keyboardNavigation)
   }
 
-  private func setFocus(_ index: Int?, reveal: Bool) {
+  private func setFocus(_ index: Int?, reveal: Bool, keyboard: Bool = true) {
+    keyboardNavigation = keyboard && reveal
     let candidate = index.flatMap { rows.indices.contains($0) && rows[$0].isEnabled ? $0 : nil }
-    if let focused { rows[focused].hasMenuFocus = false }
+    if let focused, rows.indices.contains(focused) { rows[focused].hasMenuFocus = false }
     focused = candidate
     if let candidate {
-      rows[candidate].hasMenuFocus = true
+      rows[candidate].hasMenuFocus = keyboardNavigation
       if reveal { document.scrollToVisible(rows[candidate].frame) }
     }
   }
@@ -522,7 +646,7 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
     setFocus(indices[(currentIndex + step + indices.count) % indices.count], reveal: true)
   }
 
-  @objc private func rowClicked(_ row: NSButton) { choose(row.tag) }
+  @objc private func rowClicked(_ row: NSButton) { keyboardNavigation = false; choose(row.tag) }
 
   private func back() {
     guard stack.count > 1, let removed = stack.popLast() else { return }
@@ -531,10 +655,24 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
   }
 
   private func dismiss(restore: Bool) {
-    let window = anchor?.window
+    guard !closing else { return }
+    closing = true
+    let parent = parentWindow
     let responder = previousResponder
-    popover.close()
-    if restore, let window, let responder { window.makeFirstResponder(responder) }
+    let wasKey = panel.isKeyWindow
+    body.layer?.removeAnimation(forKey: "dropdown.reveal")
+    if let localMonitor { NSEvent.removeMonitor(localMonitor); self.localMonitor = nil }
+    lifecycleTokens.forEach(NotificationCenter.default.removeObserver)
+    lifecycleTokens.removeAll()
+    if Self.current === self { Self.current = nil }
+    parent?.removeChildWindow(panel)
+    panel.orderOut(nil)
+    (anchor as? ModernButton)?.resetTransientHighlight()
+    closeMenus()
+    if restore, let parent, parent.isVisible {
+      if wasKey { parent.makeKey() }
+      if let responder { parent.makeFirstResponder(responder) }
+    }
   }
 
   private func choose(_ index: Int) {
@@ -560,7 +698,7 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
   }
 
   private func key(_ event: NSEvent) -> Bool {
-    guard popover.isShown else { return false }
+    guard panel.isVisible && !closing else { return false }
     let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
     let typed = event.charactersIgnoringModifiers ?? ""
     let hasShortcutModifier = !flags.intersection([.command, .option, .control]).isEmpty
@@ -576,10 +714,12 @@ final class ModernDropdown: NSObject, NSPopoverDelegate {
     switch event.keyCode {
     case 53: dismiss(restore: true)
     case 36, 49, 76:
+      keyboardNavigation = true
       if focused == nil { move(1) }
       if let focused { choose(focused) }
-    case 123: back()
+    case 123: keyboardNavigation = true; back()
     case 124:
+      keyboardNavigation = true
       if let focused, items[focused]?.submenu != nil { choose(focused) }
     case 125: move(1)
     case 126: move(-1)
@@ -614,6 +754,9 @@ private struct DropdownLook {
   let text: NSColor
   let muted: NSColor
   let hover: NSColor
+  let pressed: NSColor
+  let selected: NSColor
+  let accent: NSColor
 
   init(_ appearance: NSAppearance) {
     let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -624,13 +767,21 @@ private struct DropdownLook {
       text = ModernPalette.text
       muted = ModernPalette.muted
       hover = ModernPalette.hover
+      pressed = ModernPalette.pressed
     } else {
       surface = ModernPalette.color(dark ? "#262629" : "#FAFAFB")
       line = ModernPalette.color(dark ? "#38383D" : "#E3E5EA")
       text = ModernPalette.color(dark ? "#EEEEF0" : "#242630")
       muted = ModernPalette.color(dark ? "#A0A0AA" : "#727580")
       hover = dark ? .white.withAlphaComponent(0.06) : .black.withAlphaComponent(0.045)
+      pressed = dark ? .white.withAlphaComponent(0.13) : .black.withAlphaComponent(0.11)
     }
+    let baseAccent = dark == ModernPalette.dark ? ModernPalette.accent
+      : ModernPalette.color(dark ? "#9A85E8" : "#497FE0")
+    selected = ModernPalette.opaqueTint(baseAccent.withAlphaComponent(dark ? 0.15 : 0.09), over: surface)
+    // On light surfaces (including a light canvas in a dark app), a slightly
+    // deeper variant of the existing accent keeps the small check/focus legible.
+    accent = dark ? baseAccent : baseAccent.blended(withFraction: 0.22, of: text) ?? baseAccent
   }
 }
 
@@ -642,12 +793,12 @@ private final class DropdownBody: NSView {
   override func draw(_ dirtyRect: NSRect) {
     super.draw(dirtyRect)
     guard drawsPanel else { return }
-    let panel = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 9, yRadius: 9)
+    let panel = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
     let look = DropdownLook(effectiveAppearance)
     look.surface.setFill()
     panel.fill()
-    look.line.setStroke()
-    panel.lineWidth = 1
+    look.line.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1 : 0.82).setStroke()
+    panel.lineWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1 : 0.75
     panel.stroke()
   }
   override func keyDown(with event: NSEvent) {
@@ -660,6 +811,7 @@ private final class DropdownRow: NSButton {
   private let reservesImage: Bool
   private let chosen: Bool
   var hasMenuFocus = false { didSet { needsDisplay = true } }
+  private var hovered = false { didSet { needsDisplay = true } }
   var onHover: (() -> Void)?
 
   init(_ item: NSMenuItem?, reservesImage: Bool, chosen: Bool) {
@@ -677,6 +829,7 @@ private final class DropdownRow: NSButton {
       setAccessibilityRole(.menuItem)
       setAccessibilityLabel(title)
       if chosen || item?.state == .on { setAccessibilityValue("Выбрано") }
+      else if item?.state == .mixed { setAccessibilityValue("Частично выбрано") }
     }
   }
   required init?(coder: NSCoder) { nil }
@@ -686,7 +839,8 @@ private final class DropdownRow: NSButton {
     trackingAreas.forEach(removeTrackingArea)
     addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
   }
-  override func mouseEntered(with event: NSEvent) { onHover?() }
+  override func mouseEntered(with event: NSEvent) { hovered = isEnabled; onHover?() }
+  override func mouseExited(with event: NSEvent) { hovered = false }
 
   private var hint: String {
     guard let item, !item.keyEquivalent.isEmpty else { return "" }
@@ -702,9 +856,20 @@ private final class DropdownRow: NSButton {
       NSRect(x: 4, y: bounds.midY.rounded(), width: bounds.width - 8, height: 1).fill()
       return
     }
+    let selectionShape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 1), xRadius: 6, yRadius: 6)
+    let isChecked = chosen || item?.state == .on || item?.state == .mixed
+    // Persistent choice, temporary pointer feedback and keyboard outline are
+    // separate layers. A hover or arrow key never changes the model/checkmark.
+    if isChecked { look.selected.setFill(); selectionShape.fill() }
+    if isEnabled && (hovered || isHighlighted) {
+      let backdrop = isChecked ? look.selected : look.surface
+      ModernPalette.opaqueTint(isHighlighted ? look.pressed : look.hover, over: backdrop).setFill()
+      selectionShape.fill()
+    }
     if hasMenuFocus && isEnabled {
-      look.hover.setFill()
-      NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 1), xRadius: 5, yRadius: 5).fill()
+      look.accent.setStroke()
+      selectionShape.lineWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 2 : 1
+      selectionShape.stroke()
     }
     let color = isEnabled ? look.text : look.muted
     func glyph(_ value: String, x: CGFloat, size: CGFloat = 11, color: NSColor) {
@@ -713,13 +878,31 @@ private final class DropdownRow: NSButton {
       string.draw(at: NSPoint(x: x, y: floor((bounds.height - string.size(withAttributes: attrs).height) / 2)), withAttributes: attrs)
     }
     if let image = item?.image {
-      image.draw(in: NSRect(x: 7, y: floor((bounds.height - 15) / 2), width: 15, height: 15),
-        from: .zero, operation: .sourceOver, fraction: isEnabled ? 1 : 0.4,
+      // SF/template art must be recolored for the resolved menu appearance.
+      // Authored bitmap/color swatches are not templates and retain their hue.
+      let sourceSize = image.size
+      let factor = min(15 / max(1, sourceSize.width), 15 / max(1, sourceSize.height))
+      let size = NSSize(width: max(1, sourceSize.width * factor), height: max(1, sourceSize.height * factor))
+      let frame = NSRect(x: 7 + (15 - size.width) / 2, y: floor((bounds.height - size.height) / 2),
+        width: size.width, height: size.height)
+      let display: NSImage
+      if image.isTemplate {
+        display = NSImage(size: size, flipped: false) { rect in
+          image.draw(in: rect)
+          look.muted.setFill(); rect.fill(using: .sourceAtop)
+          return true
+        }
+      } else { display = image }
+      display.draw(in: frame, from: .zero, operation: .sourceOver, fraction: isEnabled ? 1 : 0.5,
         respectFlipped: true, hints: nil)
     }
     let marker = item?.submenu != nil ? "›" : chosen || item?.state == .on ? "✓" : item?.state == .mixed ? "−" : ""
-    let trailing = marker.isEmpty ? 7.0 : 24.0
-    if !marker.isEmpty { glyph(marker, x: bounds.width - 17, color: item?.submenu == nil ? ModernPalette.accent : look.muted) }
+    let trailing = marker.isEmpty ? 8.0 : 24.0
+    if marker == "›" {
+      let x = bounds.width - 14, y = bounds.midY
+      let arrow = NSBezierPath(); arrow.move(to: NSPoint(x: x - 2, y: y - 3)); arrow.line(to: NSPoint(x: x + 1, y: y)); arrow.line(to: NSPoint(x: x - 2, y: y + 3))
+      look.muted.setStroke(); arrow.lineWidth = 1.15; arrow.lineCapStyle = .round; arrow.lineJoinStyle = .round; arrow.stroke()
+    } else if !marker.isEmpty { glyph(marker, x: bounds.width - 17, color: isEnabled ? look.accent : look.muted) }
     let hintWidth = hint.isEmpty ? 0 : ceil((hint as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width) + 9
     if !hint.isEmpty { glyph(hint, x: bounds.width - trailing - hintWidth + 4, color: look.muted) }
     let leading: CGFloat = reservesImage ? 29 : 8

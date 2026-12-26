@@ -41,7 +41,7 @@ func runBugFixChecks(notes: NotesApp, fixture: URL) throws {
   notes.quickTopics.selectItem(withTitle: "A")
   notes.selectQuickTopic()
   notes.flushQuickSave()
-  precondition(notes.quickStatus.stringValue == "Сохраняется автоматически"
+  precondition(notes.quickStatus.stringValue == "Черновик"
     && notes.quickSaveTimer == nil && notes.currentURL == nil,
     "Choosing a folder for an empty capture does not claim to be saving")
   notes.root = other

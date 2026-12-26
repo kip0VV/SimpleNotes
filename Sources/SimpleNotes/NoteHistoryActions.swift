@@ -2,6 +2,7 @@ import Cocoa
 
 extension NotesApp {
   @objc func showNoteHistory() {
+    guard !isBoardWorkspaceActive, floatingWorkspace?.isFullPlanningVisible != true else { return }
     guard !saveInProgress else { status.stringValue = "Дождись завершения сохранения…"; return }
     guard let url = currentURL else {
       showError("Сначала сохрани заметку — после этого будет доступна история версий.")

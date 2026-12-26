@@ -514,13 +514,24 @@ struct DateCanvasWidget: Widget {
 private struct FavoriteNote: Decodable, Identifiable {
   let id: String
   let title: String
+  let libraryKey: String?
+
+  init(id: String, title: String, libraryKey: String? = nil) {
+    self.id = id
+    self.title = title
+    self.libraryKey = libraryKey
+  }
 
   var url: URL {
+    let fallback = URL(string: "simplenotes://favorites")!
+    // Legacy snapshots (without the library hash) still render. Their links
+    // open the favorites view rather than a potentially unrelated file.
+    guard let libraryKey else { return fallback }
     var parts = URLComponents()
     parts.scheme = "simplenotes"
     parts.host = "favorite"
-    parts.queryItems = [URLQueryItem(name: "id", value: id)]
-    return parts.url ?? URL(string: "simplenotes://favorites")!
+    parts.queryItems = [URLQueryItem(name: "id", value: id), URLQueryItem(name: "library", value: libraryKey)]
+    return parts.url ?? fallback
   }
 }
 
@@ -632,11 +643,11 @@ private struct DayPlanEntry: TimelineEntry {
     let now = Date()
     return DayPlanEntry(date: now, tasks: [
       WidgetDayTask(id: UUID(), day: day(now), text: "Повторить дискретку", time: "09:30",
-        completed: true, priority: 2, fontSize: nil),
+        completed: true, priority: nil, fontSize: nil),
       WidgetDayTask(id: UUID(), day: day(now), text: "Разобрать задачи", time: "12:00",
-        completed: false, priority: 3, fontSize: nil),
+        completed: false, priority: nil, fontSize: nil),
       WidgetDayTask(id: UUID(), day: day(now), text: "Выйти на прогулку", time: "17:00",
-        completed: false, priority: 1, fontSize: nil)
+        completed: false, priority: nil, fontSize: nil)
     ])
   }()
 }
@@ -708,8 +719,9 @@ private struct DayPlanProvider: TimelineProvider {
     let tomorrow = navigation?.baseDay == baseDay && navigation?.tomorrow == true
     let requested = tomorrow ? (Calendar.current.date(byAdding: .day, value: 1, to: date) ?? date) : date
     let shownDay = DayPlanEntry.day(requested)
-    let folder = library.flatMap(DayPlanWidgetFiles.carryFolder)
-    let carry = folder.map(DayPlanCarryFiles.decisions) ?? []
+    let folder = library.flatMap { DayPlanWidgetFiles.carryFolder($0) }
+    let journal = folder.map(DayPlanCarryFiles.decisions) ?? []
+    let carry = snapshot.map { DayPlanWidgetFiles.mergedCarry($0, journal: journal) } ?? journal
     let all = snapshot.map { DayPlanWidgetFiles.effectiveTasks($0, carry: carry) }
       ?? widgetSnapshot("day-plan.json", as: [WidgetDayTask].self) ?? []
     // Keep the host's per-day slots, including manually placed untimed rows.
@@ -920,7 +932,7 @@ private struct DayPlanWidget: Widget {
       DayPlanWidgetView(entry: entry)
     }
     .configurationDisplayName("План на день")
-    .description("Сегодняшние дела со временем, приоритетом и прогрессом.")
+    .description("Дела на сегодня и завтра, время и прогресс.")
     .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
   }
 }
