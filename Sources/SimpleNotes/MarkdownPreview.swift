@@ -93,7 +93,6 @@ extension NotesApp {
       webView.pageZoom = noteZoom
       let html = """
         <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; font-src data:"><style>
-        ::highlight(note-matches){background:rgba(255,215,0,.35)}::highlight(note-current){background:rgba(255,150,35,.65)}
         \(mathCSS)
         \(colorsCSS)
         .katex-display{overflow-x:auto;overflow-y:hidden;padding:.25em 0}.katex{overflow-wrap:normal}.math-error{color:var(--note-accent);white-space:pre-wrap}
@@ -360,6 +359,7 @@ extension NotesApp {
             tokens[i].attrJoin('class','task-item');
           }
           const body=document.getElementById('body');
+          clearNoteFindPaint();
           body.innerHTML=parser.renderer.render(tokens,parser.options,{});
           document.getElementById('empty-note').hidden=Boolean(note[0].trim());
           const first=body.firstElementChild;

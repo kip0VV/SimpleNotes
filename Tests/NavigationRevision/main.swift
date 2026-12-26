@@ -6,7 +6,7 @@ precondition(Bundle.main.bundleIdentifier == domain)
 let defaults=UserDefaults.standard, manager=FileManager.default
 var checks=0
 func check(_ value:@autoclosure () throws->Bool,_ message:String,line:UInt=#line) {
-  do {guard try value() else{fatalError("FAIL NavigationRevision \(line): \(message)")};checks+=1}
+  do {guard try value() else{fatalError("FAIL NavigationRevision \(line): \(message)")};checks+=1;print("PASS: " + message)}
   catch {fatalError("FAIL NavigationRevision \(line): \(message) — \(error)")}
 }
 func spin(_ t:Double=0.25){RunLoop.current.run(until:Date().addingTimeInterval(t))}

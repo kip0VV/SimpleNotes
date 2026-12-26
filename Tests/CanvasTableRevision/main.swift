@@ -9,6 +9,7 @@ var checks = 0
 func check(_ value: @autoclosure () -> Bool, _ message: String, line: UInt = #line) {
   guard value() else { fatalError("FAIL \(line): \(message)") }
   checks += 1
+  print("PASS: " + message)
 }
 func spin() { RunLoop.current.run(until: Date().addingTimeInterval(0.08)) }
 func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
