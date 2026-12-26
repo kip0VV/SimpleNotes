@@ -4,52 +4,74 @@ import WebKit
 func runHighlightPaintChecks() throws {
   let notes = NotesApp()
   notes.window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+  notes.window.isReleasedWhenClosed = false
+  defer { notes.window.orderOut(nil) }
   notes.window.contentView!.addSubview(notes.previewContainer)
+  notes.previewContainer.isHidden = false
   notes.previewContainer.frame = notes.window.contentView!.bounds
   notes.editor.string = "Найти слово и найти слово."
   notes.mode.selectedSegment = 1
+  // An unordered/offscreen WKWebView can return a blank snapshot on CI even
+  // though its DOM has loaded. Exercise painting with a visible, laid-out window.
+  notes.window.center()
+  notes.window.orderFrontRegardless()
   notes.renderMarkdown()
+  notes.window.contentView!.layoutSubtreeIfNeeded()
   func wait(_ condition: () -> Bool) {
     let deadline = Date().addingTimeInterval(6)
     while !condition() && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
     precondition(condition(), "Highlight paint timeout")
   }
-  wait { notes.previewReady }
-  func find(_ query: String) {
+  wait { notes.previewReady && notes.previewStatus.isHidden }
+  precondition(notes.window.isVisible && notes.preview!.bounds.width > 500 &&
+    notes.preview!.bounds.height > 200, "Paint fixture must have a visible viewport")
+  func find(_ query: String, expectedCount: Int) {
     var done = false
     let data = try! JSONSerialization.data(withJSONObject: [query, 0, false])
-    notes.preview!.evaluateJavaScript("window.findInNote(..." + String(decoding: data, as: UTF8.self) + ")") { _, error in
+    notes.preview!.evaluateJavaScript("window.findInNote(..." + String(decoding: data, as: UTF8.self) + ")") { result, error in
       precondition(error == nil)
+      precondition(((result as? [String: Any])?["count"] as? Int) == expectedCount,
+        "Expected actual search matches before reading pixels")
       done = true
     }
     wait { done }
-    RunLoop.current.run(until: Date().addingTimeInterval(0.06))
+    // Let WebKit commit layout and raster updates before requesting a snapshot.
+    RunLoop.current.run(until: Date().addingTimeInterval(0.2))
   }
   func coloredPixels(_ name: String) throws -> Int {
     var done = false
     var snapshot: NSImage?
-    notes.preview!.takeSnapshot(with: nil) { image, error in precondition(error == nil); snapshot = image; done = true }
+    let configuration = WKSnapshotConfiguration()
+    configuration.afterScreenUpdates = true
+    notes.preview!.takeSnapshot(with: configuration) { image, error in
+      precondition(error == nil, "WebKit paint snapshot failed: \(String(describing: error))")
+      snapshot = image; done = true
+    }
     wait { done }
     let bitmap = NSBitmapImageRep(data: snapshot!.tiffRepresentation!)!
     let png = bitmap.representation(using: .png, properties: [:])!
     try png.write(to: Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("highlight-\(name).png"))
     var colored = 0
+    var ink = 0
+    let background = bitmap.colorAt(x: 0, y: 0)!.usingColorSpace(.deviceRGB)!
     for y in 0..<bitmap.pixelsHigh {
       for x in 0..<bitmap.pixelsWide {
         guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
         if color.redComponent > color.blueComponent + 0.12 && color.greenComponent > color.blueComponent + 0.06 { colored += 1 }
+        if abs(color.redComponent - background.redComponent) + abs(color.greenComponent - background.greenComponent) + abs(color.blueComponent - background.blueComponent) > 0.25 { ink += 1 }
       }
     }
+    precondition(ink > 100, "Blank or unpainted WebKit snapshot: \(name), ink=\(ink)")
     return colored
   }
-  find("")
+  find("", expectedCount: 0)
   let baseline = try coloredPixels("baseline")
-  find("найти слово")
+  find("найти слово", expectedCount: 2)
   let active = try coloredPixels("active")
-  find("нет совпадений")
+  find("нет совпадений", expectedCount: 0)
   let noMatch = try coloredPixels("no-match")
-  find("найти слово")
-  find("")
+  find("найти слово", expectedCount: 2)
+  find("", expectedCount: 0)
   let cleared = try coloredPixels("cleared")
   let report = "Highlight pixels: baseline=\(baseline), active=\(active), noMatch=\(noMatch), cleared=\(cleared)"
   try report.write(to: Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("highlight-paint-results.txt"), atomically: true, encoding: .utf8)

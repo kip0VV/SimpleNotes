@@ -71,7 +71,7 @@ jobs:
       - name: Show native test diagnostics
         if: always()
         run: |
-          for file in build/test-stderr.txt build/test-result.txt; do
+          for file in build/test-stderr.txt build/test-result.txt build/highlight-paint-results.txt; do
             if [ -f "$file" ]; then
               echo "::group::$file"
               cat "$file"
@@ -86,4 +86,6 @@ jobs:
           path: |
             build/test-stderr.txt
             build/test-result.txt
+            build/highlight-paint-results.txt
+            build/highlight-*.png
           if-no-files-found: warn
