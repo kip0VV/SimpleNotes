@@ -66,7 +66,7 @@ final class SystemNoteCalendar: NoteCalendarBackend {
       allDay: event.isAllDay, noteURL: event.url ?? URL(string: "simplenotes://note")!)
   }
   func save(_ value: NoteCalendarEvent) throws -> NoteCalendarEvent {
-    guard authorization == .authorized else { throw NoteCalendarError.message("Нет доступа к календарю. Проверь разрешение в настройках SimpleNotes.") }
+    guard authorization == .authorized else { throw NoteCalendarError.message("Нет доступа к календарю. Проверь разрешение в настройках knota.") }
     let event: EKEvent
     if let identifier = value.identifier {
       guard let existing = store.event(withIdentifier: identifier) else {
@@ -124,12 +124,12 @@ enum NoteCalendarText {
   }
   static func eventTitle(_ title: String) -> String {
     let value = readable(title).components(separatedBy: .newlines).joined(separator: " ")
-    return value.isEmpty ? "Заметка SimpleNotes" : String(value.prefix(200))
+    return value.isEmpty ? "Заметка knota" : String(value.prefix(200))
   }
   static func eventBody(_ body: String, path: String) -> String {
     let text = readable(body)
     let excerpt = String(text.prefix(12_000)) + (text.count > 12_000 ? "\n…Полный текст — в заметке." : "")
-    return "Заметка из SimpleNotes\n\n" + excerpt + "\n\nЗаметка: " + path + "\nОткрой ссылку события, чтобы вернуться к заметке."
+    return "Заметка из knota\n\n" + excerpt + "\n\nЗаметка: " + path + "\nОткрой ссылку события, чтобы вернуться к заметке."
   }
   static func link(root: URL, path: String) -> URL {
     var components = URLComponents()

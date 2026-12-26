@@ -833,7 +833,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     self.app = app; store = DateBoardStore(defaults: app.defaults); library = app.root
     let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 480),
       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-    panel.title = "Полотно дат · SimpleNotes"
+    panel.title = "Полотно дат · knota"
     panel.appearance = NSApp.appearance
     panel.minSize = NSSize(width: 350, height: 300)
     panel.isReleasedWhenClosed = false
@@ -856,16 +856,16 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     planButton.imagePosition = .imageLeading; planButton.role = .secondary
     for button in [add, arrange, planButton] { button.font = .systemFont(ofSize: 12) }
     let toolbar = NSStackView(views: [add, arrange, planButton, NSView()])
-    toolbar.spacing = 6
+    toolbar.spacing = ModernSpacing.sm
     todayLabel.font = .systemFont(ofSize: 11, weight: .semibold)
     todayLabel.textColor = .secondaryLabelColor
     todayLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
     countdownItems.orientation = .horizontal
     countdownItems.alignment = .centerY
-    countdownItems.spacing = 4
+    countdownItems.spacing = ModernSpacing.controlGap
     let hotbar = NSStackView(views: [todayLabel, countdownItems, NSView()])
     hotbar.alignment = .centerY
-    hotbar.spacing = 8
+    hotbar.spacing = ModernSpacing.sm
     hotbar.heightAnchor.constraint(equalToConstant: 28).isActive = true
     undoDelete.target = self; undoDelete.action = #selector(restoreDeleted); undoDelete.isBordered = false
     undoDelete.font = .systemFont(ofSize: 11); undoDelete.isHidden = true
@@ -877,7 +877,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     configureZoomControls()
     let footer = NSStackView(views: [status, undoDelete, zoomControls])
     footer.alignment = .centerY
-    footer.spacing = 5
+    footer.spacing = ModernSpacing.controlGap
     scroll.documentView = canvas; scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true
     scroll.drawsBackground = true; scroll.backgroundColor = ModernPalette.canvas
     scroll.minMagnification = 0.02; scroll.maxMagnification = 3; scroll.allowsMagnification = true
@@ -885,17 +885,17 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
     for view in [toolbar, hotbar, scroll, footer] { view.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(view) }
     NSLayoutConstraint.activate([
       toolbar.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
-      toolbar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
-      toolbar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
+      toolbar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: ModernSpacing.panelInset),
+      toolbar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -ModernSpacing.panelInset),
       toolbar.heightAnchor.constraint(equalToConstant: 30),
-      hotbar.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 3),
+      hotbar.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: ModernSpacing.xs),
       hotbar.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor),
       hotbar.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
-      scroll.topAnchor.constraint(equalTo: hotbar.bottomAnchor, constant: 7),
+      scroll.topAnchor.constraint(equalTo: hotbar.bottomAnchor, constant: ModernSpacing.sm),
       scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
       scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
-      footer.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
-      footer.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
+      footer.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: ModernSpacing.panelInset),
+      footer.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -ModernSpacing.panelInset),
       footer.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
     ])
     for name in [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange] {
@@ -2049,7 +2049,7 @@ private struct DayPlanView: View {
   var body: some View {
     let tasks = model.dayTasks
     let done = tasks.filter(\.completed).count
-    VStack(alignment: .leading, spacing: compact ? 8 : 12) {
+    VStack(alignment: .leading, spacing: compact ? ModernSpacing.sm : ModernSpacing.md) {
       if compact {
         HStack(spacing: 4) {
           DayPlanDateBar(date: $model.date, taskDays: Set(model.tasks.map(\.day)), accent: accent, compact: true)
@@ -2079,7 +2079,7 @@ private struct DayPlanView: View {
         }
       }
       if !compact || showsQuickEntry || !draft.isEmpty {
-        HStack(spacing: compact ? 6 : 10) {
+        HStack(spacing: compact ? ModernSpacing.dense : ModernSpacing.sm) {
           quickEntryField.frame(maxWidth: .infinity)
           Button(action: addDraft) {
             if compact { Image(systemName: "checkmark") }
@@ -2099,7 +2099,7 @@ private struct DayPlanView: View {
         }
       }
       ScrollView {
-        LazyVStack(alignment: .leading, spacing: 6) {
+        LazyVStack(alignment: .leading, spacing: ModernSpacing.rowGap) {
           if model.pendingCarryCount > 0 && DayPlanCalendar.calendar.isDateInToday(model.date) {
             VStack(alignment: .leading, spacing: 7) {
               Text("Незавершённые дела за вчера: \(model.pendingCarryCount)")
@@ -2177,7 +2177,7 @@ private struct DayPlanView: View {
         HStack { Spacer(); Button("Вернуть удалённое") { model.undoRemove() }.buttonStyle(.link) }
       }
     }
-    .padding(compact ? 10 : 20)
+    .padding(compact ? ModernSpacing.md : (presentation.embedded ? ModernSpacing.panelInset : ModernSpacing.xl))
     .frame(minWidth: presentation.embedded ? 0 : 420, minHeight: presentation.embedded ? 0 : 360)
     .sheet(item: $editing) { task in
       DayPlanEditSheet(task: task, failureMessage: { model.error }) { model.update($0, original: task) }
@@ -2260,7 +2260,7 @@ private struct DayPlanView: View {
       .frame(maxWidth: .infinity, alignment: .trailing)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.horizontal, presentation.embedded ? 0 : 8).padding(.vertical, presentation.embedded ? 3 : 5)
+    .padding(.horizontal, compact ? 0 : ModernSpacing.rowInset).padding(.vertical, compact ? ModernSpacing.micro : ModernSpacing.xs)
     .background(Color.primary.opacity(presentation.embedded ? 0 : 0.025), in: RoundedRectangle(cornerRadius: 6))
   }
 
@@ -2287,7 +2287,7 @@ struct DayPlanTaskLabel: View {
   var body: some View {
     let height = Self.firstLineHeight(for: task.fontSize)
     let inset = (height - Self.textHeight(task.fontSize)) / 2
-    return HStack(alignment: .top, spacing: 9) {
+    return HStack(alignment: .top, spacing: ModernSpacing.iconGap) {
       if !compact || !task.time.isEmpty {
         Group {
           if task.time.isEmpty {
@@ -2438,7 +2438,7 @@ final class DayPlanWindowController: NSWindowController, NSWindowDelegate {
     self.hosting = hosting
     let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 510, height: 510),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-    panel.title = "План на день · SimpleNotes"
+    panel.title = "План на день · knota"
     panel.minSize = NSSize(width: 450, height: 390)
     panel.isReleasedWhenClosed = false
     panel.appearance = NSApp.appearance

@@ -222,7 +222,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
       button("Полотно дат", "calendar", #selector(NotesApp.showDateBoard), target: app), current]
     let settings = button("Настройки", "gearshape", #selector(NotesApp.showSettings), target: app)
     for link in links + [settings] { link.alignment = .left }
-    vertical(navigation, [label("SimpleNotes", 15, bold: true)] + links + [folders, NSView(), settings])
+    vertical(navigation, [label("knota", 15, bold: true)] + links + [folders, NSView(), settings])
     folderWidth = navigation.constraints.first { ($0.firstItem as? NSView) === folders && $0.firstAttribute == .width }
     navigation.widthAnchor.constraint(equalToConstant: 186).isActive = true
     surface(navigation)

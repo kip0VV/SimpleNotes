@@ -180,8 +180,8 @@ function exportNotes(input, output) {
   const html = `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; font-src data:; script-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'">
-<title>SimpleNotes — каталог заметок</title><link rel="stylesheet" href="assets/katex.css"><link rel="stylesheet" href="assets/note-colors.css"><link rel="stylesheet" href="catalog.css"></head>
-<body><header><h1>SimpleNotes — каталог заметок</h1><p>Заметок: ${notes.length}. Автономная копия; изменения здесь не сохраняются.</p>
+<title>knota — каталог заметок</title><link rel="stylesheet" href="assets/katex.css"><link rel="stylesheet" href="assets/note-colors.css"><link rel="stylesheet" href="catalog.css"></head>
+<body><header><h1>knota — каталог заметок</h1><p>Заметок: ${notes.length}. Автономная копия; изменения здесь не сохраняются.</p>
 <label for="search">Поиск по названию, папке и тексту</label><input id="search" type="search" placeholder="Введите слово или фразу"><p id="count" role="status"></p>
 <nav aria-label="Оглавление"><ul>${toc}</ul></nav></header><main>${articles}</main>
 <noscript>Для поиска включите JavaScript. Все заметки доступны ниже.</noscript><script src="catalog.js"></script></body></html>\n`;

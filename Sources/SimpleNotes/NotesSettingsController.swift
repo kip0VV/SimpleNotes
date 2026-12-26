@@ -166,7 +166,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       contentRect: NSRect(origin: .zero, size: initialSize),
       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     window.minSize = NSSize(width: 820, height: 560)
-    window.title = "Настройки SimpleNotes"
+    window.title = "Настройки knota"
     window.isReleasedWhenClosed = false
     super.init(window: window)
     window.delegate = self
@@ -184,7 +184,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     tabs.tabViewType = .noTabsNoBorder
     tabs.delegate = self
     navigation.orientation = .vertical
-    navigation.spacing = 6
+    navigation.spacing = ModernSpacing.rowGap
     navigation.translatesAutoresizingMaskIntoConstraints = false
     contentView.addSubview(navigation)
     tabs.wantsLayer = true
@@ -220,15 +220,15 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       let stack = NSStackView()
       stack.orientation = .vertical
       stack.alignment = .leading
-      stack.spacing = 12
+      stack.spacing = ModernSpacing.md
       stack.translatesAutoresizingMaskIntoConstraints = false
       document.addSubview(stack)
       NSLayoutConstraint.activate([
         document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-        stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 20),
-        stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -20),
-        stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 20),
-        stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -20),
+        stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: ModernSpacing.xl),
+        stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -ModernSpacing.xl),
+        stack.topAnchor.constraint(equalTo: document.topAnchor, constant: ModernSpacing.xl),
+        stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -ModernSpacing.xl),
       ])
       item.view = scroll
       let section = ModernButton(title: title, target: self, action: #selector(chooseSection(_:)))
@@ -283,7 +283,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     theme.action = #selector(changeTheme)
     previews = (0..<theme.numberOfItems).map(themePreview)
     let choices = NSStackView(views: previews)
-    choices.spacing = 7
+    choices.spacing = ModernSpacing.iconGap
     stack.addArrangedSubview(choices)
     section("Текст заметки", in: editorPage)
     row(in: editorPage, button("Шрифт…", #selector(chooseFont)), button("Импорт стиля…", #selector(importStyle)),
@@ -368,7 +368,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       let labels = NSStackView(views: [heading, detail])
       labels.orientation = .vertical
       labels.alignment = .leading
-      labels.spacing = 3
+      labels.spacing = ModernSpacing.xs
       detail.widthAnchor.constraint(lessThanOrEqualTo: labels.widthAnchor).isActive = true
       let sourceRow = NSStackView(views: [icon, labels])
       sourceRow.alignment = .top
@@ -563,12 +563,10 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     }
   }
 
-  func refresh() {
-    refreshWidgetSettings()
-    startupScreen.selectItem(at: app.shouldShowHomeOnStartup ? 0 : 1)
-    theme.selectItem(
-      at: ["system", "light", "dark"].firstIndex(
-        of: app.defaults.string(forKey: "appearance") ?? "system") ?? 0)
+  /// Theme changes must update the layer-backed surfaces as well as native
+  /// text. A settings window can remain open while the main theme changes.
+  func refreshStyle() {
+    theme.selectItem(at: ["system", "light", "dark"].firstIndex(of: app.defaults.string(forKey: "appearance") ?? "system") ?? 0)
     for button in previews {
       let selected = button.tag == theme.indexOfSelectedItem
       button.state = selected ? .on : .off
@@ -579,6 +577,13 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
     window?.backgroundColor = ModernPalette.surface
     window?.contentView?.layer?.backgroundColor = ModernPalette.surface.cgColor
     workspaceTabs?.layer?.backgroundColor = ModernPalette.canvas.cgColor
+    window?.contentView?.needsDisplay = true
+  }
+
+  func refresh() {
+    refreshWidgetSettings()
+    startupScreen.selectItem(at: app.shouldShowHomeOnStartup ? 0 : 1)
+    refreshStyle()
     dates.state = app.showDates ? .on : .off
     favoriteNotesFirst.state = app.prioritizeFavoriteNotes ? .on : .off
     notifications.state = app.notificationsEnabled ? .on : .off

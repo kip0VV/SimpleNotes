@@ -164,7 +164,7 @@ final class NoteCalendarEditor: NSWindowController {
   @objc func remove() {
     let alert = NSAlert()
     alert.messageText = "Удалить событие из календаря?"
-    alert.informativeText = "Заметка останется в SimpleNotes."
+    alert.informativeText = "Заметка останется в knota."
     alert.addButton(withTitle: "Удалить событие")
     alert.addButton(withTitle: "Отмена")
     guard alert.runModal() == .alertFirstButtonReturn else { return }

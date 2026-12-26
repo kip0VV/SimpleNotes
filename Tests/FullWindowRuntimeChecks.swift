@@ -111,8 +111,12 @@ func runFullWindowRuntimeChecks(fixture: URL) throws {
   precondition(!notes.dirty && notes.editor.string.contains("- [x] Реальная задача"))
   notes.editor.undo(nil)
   precondition(notes.dirty && notes.editor.string.contains("- [ ] Реальная задача"))
-  RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-  precondition(js("document.querySelector('#body input').checked === false") as? Bool == true)
+  // Native undo schedules a debounced WebKit render. The renderer can take
+  // longer than 200 ms on hosted Intel CI; wait for the real DOM transition,
+  // not elapsed wall-clock time. Failure still terminates the test.
+  wait({ js("document.querySelector('#body input')?.checked === false") as? Bool == true }, timeout: 8)
+  precondition(js("document.querySelector('#body input').checked === false") as? Bool == true,
+               "Undo must update the rendered checkbox")
   precondition(notes.saveCurrent(preservingExistingFile: true))
   let formulaCount = js("document.querySelectorAll('#body .katex').length") as! Int
   for value in [0.5, 1.0, 2.0] {

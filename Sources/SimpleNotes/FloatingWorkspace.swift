@@ -211,7 +211,7 @@ final class WorkspacePanelView: NSView {
     header.titleLabel = label
     label.font = .systemFont(ofSize: 12, weight: .medium)
     label.lineBreakMode = .byTruncatingTail
-    controls.orientation = .horizontal; controls.spacing = 7
+    controls.orientation = .horizontal; controls.spacing = ModernSpacing.controlGap
     controls.translatesAutoresizingMaskIntoConstraints = false
     closeButton.setButtonType(.momentaryChange); closeButton.state = .off
     closeButton.role = .plain; closeButton.target = self; closeButton.action = #selector(closePanel)
@@ -219,7 +219,7 @@ final class WorkspacePanelView: NSView {
     closeButton.widthAnchor.constraint(equalToConstant: 28).isActive = true
     closeButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
     let line = NSStackView(views: [closeButton, label, NSView(), controls])
-    line.spacing = 8; line.translatesAutoresizingMaskIntoConstraints = false
+    line.spacing = ModernSpacing.iconGap; line.translatesAutoresizingMaskIntoConstraints = false
     header.addSubview(line)
     addSubview(header); addSubview(body); addSubview(grip)
     bodyLeading = body.leadingAnchor.constraint(equalTo: leadingAnchor)
@@ -227,8 +227,8 @@ final class WorkspacePanelView: NSView {
     NSLayoutConstraint.activate([
       header.topAnchor.constraint(equalTo: topAnchor), header.leadingAnchor.constraint(equalTo: leadingAnchor),
       header.trailingAnchor.constraint(equalTo: trailingAnchor), header.heightAnchor.constraint(equalToConstant: 42),
-      line.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 18),
-      line.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -14),
+      line.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: ModernSpacing.panelInset),
+      line.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -ModernSpacing.panelInset),
       line.centerYAnchor.constraint(equalTo: header.centerYAnchor),
       bodyLeading, body.trailingAnchor.constraint(equalTo: trailingAnchor),
       body.bottomAnchor.constraint(equalTo: bottomAnchor), contentTop,
@@ -1432,12 +1432,12 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     titleDividerOffset = titleDivider.topAnchor.constraint(equalTo: app.titleField.bottomAnchor, constant: 4)
     titleDividerThickness = titleDivider.heightAnchor.constraint(equalToConstant: 0.5)
     compactEditorLayout = [
-      app.titleField.topAnchor.constraint(equalTo: body.topAnchor, constant: 12),
+      app.titleField.topAnchor.constraint(equalTo: body.topAnchor, constant: ModernSpacing.md),
       titleDivider.leadingAnchor.constraint(equalTo: app.titleField.leadingAnchor),
       titleDivider.trailingAnchor.constraint(equalTo: app.titleField.trailingAnchor),
       titleDividerOffset!, titleDividerThickness!
     ]
-    bodyWithoutSearch = app.editorScroll.topAnchor.constraint(equalTo: titleDivider.bottomAnchor, constant: 6)
+    bodyWithoutSearch = app.editorScroll.topAnchor.constraint(equalTo: titleDivider.bottomAnchor, constant: ModernSpacing.sm)
     if let find = app.workspaceFindBar {
       compactEditorLayout.append(find.topAnchor.constraint(equalTo: titleDivider.bottomAnchor, constant: 8))
       bodyWithSearch = app.editorScroll.topAnchor.constraint(equalTo: find.bottomAnchor, constant: 8)
@@ -1606,7 +1606,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       if item.action == #selector(NotesApp.toggleReadableNoteWidth) { item.state = app.readableNoteWidth ? .on : .off }
     }
   }
-  func refreshControls() {
+  func refreshControls(measureTitle: Bool = true) {
     let boardOnly = (app.currentDocumentKind == .board || isEmptyBoardScopeVisible) && !app.quickMode
     let readingActive = !boardOnly && canvasBoard == nil && app.mode.selectedSegment == 1
     read.isHidden = boardOnly
@@ -1626,13 +1626,13 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     bodyWithoutSearch?.constant = reading ? 0 : 6
     compactEditorLayout.first?.constant = reading ? 4 : 12
     if reading { app.titleHeight.constant = 0 }
-    else if compact, !app.quickMode {
+    else if measureTitle, compact, !app.quickMode {
       let width = max(120, standardLayout ? app.noteTitleLayoutWidth : main.body.bounds.width - 48)
       let title = app.titleField.stringValue.isEmpty ? "Название заметки" : app.titleField.stringValue
       let rect = (title as NSString).boundingRect(with: NSSize(width: width, height: 10000),
         options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: app.titleField.font ?? NSFont.systemFont(ofSize: 28)])
       app.titleHeight.constant = max(ceil((app.titleField.font?.ascender ?? 26) - (app.titleField.font?.descender ?? -7)) + 2, ceil(rect.height) + 2)
-    } else if !app.quickMode { app.titleHeight.constant = max(44, app.titleHeight.constant) }
+    } else if measureTitle, !app.quickMode { app.titleHeight.constant = max(44, app.titleHeight.constant) }
     standardNavigation?.refreshLibraryChrome()
     refreshStatus?.stringValue = app.manualRefreshStarted != nil ? "Обновление…" : app.refreshButton.title == "✓ Обновлено" ? "Список обновлён" : app.refreshButton.title == "Повторить обновление" ? "Не удалось обновить" : ""
     refreshWheel?.isEnabled = app.manualRefreshStarted == nil
@@ -2238,7 +2238,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     fullPlanningMenu.identifier = NSUserInterfaceItemIdentifier("fullPlanningMenu")
     let header = NSStackView(views: [fullPlanningTitle, NSView(), fullPlanningMenu])
     header.orientation = .horizontal; header.spacing = 8; header.alignment = .centerY
-    header.edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 12)
+    header.edgeInsets = NSEdgeInsets(top: 0, left: ModernSpacing.panelInset, bottom: 0, right: ModernSpacing.panelInset)
     header.translatesAutoresizingMaskIntoConstraints = false
     fullPlanningShell.addSubview(header); fullPlanningShell.addSubview(fullPlanningBody); host.addSubview(fullPlanningShell)
     NSLayoutConstraint.activate([
@@ -2528,7 +2528,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     auxiliaryDrag.wantsLayer = true
     auxiliaryBody.translatesAutoresizingMaskIntoConstraints = false
     auxiliaryBody.identifier = NSUserInterfaceItemIdentifier("auxiliaryPanelBody")
-    auxiliaryBar.orientation = .horizontal; auxiliaryBar.spacing = 5; auxiliaryBar.alignment = .centerY
+    auxiliaryBar.orientation = .horizontal; auxiliaryBar.spacing = ModernSpacing.controlGap; auxiliaryBar.alignment = .centerY
     auxiliaryBar.translatesAutoresizingMaskIntoConstraints = false
     dockTitleLabel.identifier = NSUserInterfaceItemIdentifier("auxiliaryPanelTitle")
     dockTitleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -2545,7 +2545,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       auxiliaryDrag.topAnchor.constraint(equalTo: auxiliaryShell.topAnchor),
       auxiliaryDrag.heightAnchor.constraint(equalToConstant: Self.dockHeaderHeight),
       auxiliaryBar.leadingAnchor.constraint(equalTo: auxiliaryDrag.leadingAnchor, constant: 12),
-      auxiliaryBar.trailingAnchor.constraint(equalTo: auxiliaryDrag.trailingAnchor, constant: -8),
+      auxiliaryBar.trailingAnchor.constraint(equalTo: auxiliaryDrag.trailingAnchor, constant: -ModernSpacing.md),
       auxiliaryBar.centerYAnchor.constraint(equalTo: auxiliaryDrag.centerYAnchor),
       auxiliaryBar.heightAnchor.constraint(equalToConstant: 30),
       auxiliaryBody.leadingAnchor.constraint(equalTo: auxiliaryShell.leadingAnchor),
@@ -2925,7 +2925,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     guard let navigation = standardNavigation, app.window.attachedSheet == nil else { return }
     if detachedDockTabs.contains("folders") { detachedFolderWindow?.makeKeyAndOrderFront(nil); return }
     let window = detachedFolderWindow ?? NSPanel(contentRect: NSRect(x: 0, y: 0, width: 280, height: 420), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-    detachedFolderWindow = window; window.title = "Папки · SimpleNotes"; window.isReleasedWhenClosed = false
+    detachedFolderWindow = window; window.title = "Папки · knota"; window.isReleasedWhenClosed = false
     window.minSize = NSSize(width: 210, height: 240); window.center()
     navigation.removeFromSuperview(); window.contentView = navigation; navigation.isHidden = false
     trackDetachedPanel("folders", window: window)
@@ -3075,7 +3075,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     if folders, !detachedDockTabs.contains("folders"), let nav = standardNavigation { mountDockView(nav); nav.isHidden = false }
     if planningVisible, let planning = standardPlanning { mountDockView(planning); planning.isHidden = false }
     if auxVisible { host.addSubview(auxiliaryShell, positioned: .above, relativeTo: nil); rebuildDockBar() }
-    applyCompactChrome()
+    applyCompactChrome(deferTitleMeasurement: true)
     host.layoutSubtreeIfNeeded(); app.applyNoteContentWidth(); refreshControls(); host.layoutSubtreeIfNeeded()
     if planningVisible, let planning = standardPlanning, let id = planning.showingEmbeddedPanelID {
       let controller = hostedController(id)
@@ -3117,12 +3117,21 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     revealWorkAreaIfNeeded()
     beginPanelTransition(); defer { endPanelTransition() }
     if standardLayout && standardInstalled {
+      let changingWidth = host.bounds.width >= 720 && standardShowList != visible
+      let anchor = changingWidth ? app.captureEditorScrollAnchor() : nil
       standardFocus = false
       standardShowList = visible
       standardOverlay = visible && host.bounds.width < 720 ? .notes : .none
       app.menuVisible = visible
       dock.libraryVisible = visible; persistDock()
-      layout(); refreshControls()
+      // Commit editor geometry immediately; only the panel's own opacity may
+      // animate. A second sizing pass using stale viewport bounds is avoided.
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = 0; context.allowsImplicitAnimation = false
+        layout()
+        if let anchor { app.restoreEditorScrollAnchor(anchor) }
+      }
+      refreshControls()
       return
     }
     let revealing = visible && !app.menuVisible
@@ -3255,7 +3264,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     titleDivider.isHidden = true
     folderRow?.isHidden = app.quickMode
   }
-  func applyCompactChrome() {
+  func applyCompactChrome(deferTitleMeasurement: Bool = false) {
     guard !app.quickMode, !app.readingFocus.isActive else { return }
     if compact {
       NSLayoutConstraint.deactivate(legacyEditorLayout)
@@ -3264,10 +3273,12 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       bodyWithSearch?.isActive = app.noteFindExpanded
       titleDivider.isHidden = false; folderRow?.isHidden = true
       titleDivider.layer?.backgroundColor = ModernPalette.line.withAlphaComponent(0.5).cgColor
-      app.editor.textContainerInset = NSSize(width: 0, height: 4)
+      let inset = NSSize(width: standardLayout ? app.editor.textContainerInset.width : 0, height: ModernSpacing.xs)
+      if app.editor.textContainerInset != inset { app.editor.textContainerInset = inset }
     } else {
       restoreEditorLayout()
-      app.editor.textContainerInset = NSSize(width: 12, height: 12)
+      let inset = NSSize(width: standardLayout ? app.editor.textContainerInset.width : ModernSpacing.md, height: ModernSpacing.md)
+      if app.editor.textContainerInset != inset { app.editor.textContainerInset = inset }
     }
     for view in app.workspaceQuietViews { view.isHidden = compact }
     let stable = standardLayout && standardInstalled
@@ -3293,7 +3304,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       app.headerHeight.constant = 148 * max(0.7, app.defaults.double(forKey: "headerScale") == 0 ? 1 : app.defaults.double(forKey: "headerScale"))
     }
     updateEditorChrome()
-    applyStyle(); refreshControls()
+    applyStyle(); refreshControls(measureTitle: !deferTitleMeasurement)
   }
 }
 /// A shared tab strip for document-sized windows. Each controller keeps ownership

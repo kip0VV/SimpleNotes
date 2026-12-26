@@ -62,6 +62,44 @@ check(outline.numberOfRows == 7, "seven actual unique rows without duplicate con
 app.openNote(deep)
 check(app.currentURL == node(deep)?.url && outline.selectedRow == row(deep), "open nested ordinary note and synchronize its selection")
 check(abs(outline.rect(ofRow: row(deep)).height - outline.rect(ofRow: row(nested)).height) <= 1, "compact aligned single-line rows")
+// Exercise the actual AppKit row action and disclosure geometry at fixed width.
+app.openNote(ordinary); spin()
+let ordinaryContext = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+ordinaryContext.representedObject = ["path": "General.md"]
+app.contextFavorite(ordinaryContext); spin()
+func rootGeometry() -> (CGFloat, CGFloat, CGFloat) {
+  outline.enclosingScrollView?.layoutSubtreeIfNeeded()
+  outline.layoutSubtreeIfNeeded()
+  let cell = outline.view(atColumn: 0, row: row(ordinary), makeIfNecessary: true)!
+  cell.layoutSubtreeIfNeeded()
+  let star = cell.subviews.compactMap { $0 as? NSButton }.first!
+  return (outline.tableColumns[0].width, cell.convert(cell.bounds, to: outline).minX,
+          star.convert(star.bounds, to: outline).maxX)
+}
+let initialGeometry = rootGeometry()
+func clickFolderRow(_ url: URL, disclosure: Bool = false) {
+  let index = row(url)
+  let rect = disclosure ? outline.frameOfOutlineCell(atRow: index) : outline.frameOfCell(atColumn: 0, row: index)
+  app.activateLibraryRow(index, disclosurePoint: NSPoint(x: rect.midX, y: rect.midY))
+  spin()
+}
+clickFolderRow(folder)
+check(!outline.isItemExpanded(node(folder)!), "folder body row action collapses the native outline")
+let collapsedGeometry = rootGeometry()
+check(abs(initialGeometry.0-collapsedGeometry.0)<0.5 && abs(initialGeometry.1-collapsedGeometry.1)<0.5 && abs(initialGeometry.2-collapsedGeometry.2)<0.5, "collapse preserves note column and favorite-star positions")
+check(app.currentURL == node(ordinary)?.url && outline.selectedRow == row(ordinary), "folder body action keeps active note highlighted")
+clickFolderRow(folder)
+check(outline.isItemExpanded(node(folder)!) && row(deep)>=0, "folder body row action expands and restores descendants")
+let expandedGeometry = rootGeometry()
+check(abs(initialGeometry.0-expandedGeometry.0)<0.5 && abs(initialGeometry.2-expandedGeometry.2)<0.5, "expansion preserves column width and favorite position")
+clickFolderRow(folder, disclosure: true)
+check(outline.isItemExpanded(node(folder)!), "row action leaves native disclosure alone")
+outline.collapseItem(node(folder)!); spin()
+clickFolderRow(folder, disclosure: true)
+check(!outline.isItemExpanded(node(folder)!), "collapsed native disclosure is not toggled by row action")
+outline.expandItem(node(folder)!); spin()
+app.contextFavorite(ordinaryContext); spin()
+app.openNote(deep); spin()
 outline.collapseItem(node(folder)!)
 spin()
 check(row(deep) < 0 && defaults.stringArray(forKey: "collapsedFolders")?.contains("Course") == true, "collapse persists in normal Notes")

@@ -293,7 +293,7 @@ defaults.set(originalPlans, forKey: planKey)
 let app = NotesApp()
 app.root = root
 app.showDayPlan()
-try check(application.windows.contains { $0.isVisible && $0.title == "План на день · SimpleNotes" }, "opens through the app entry point")
+try check(application.windows.contains { $0.isVisible && $0.title == "План на день · knota" }, "opens through the app entry point")
 try check(String(contentsOf: file, encoding: .utf8) == "# Не менять", "test note not modified")
 let crowded = temporary.appendingPathComponent("Crowded")
 try manager.createDirectory(at: crowded, withIntermediateDirectories: true)
@@ -307,7 +307,7 @@ try check(store.load(crowded).count == 120 && store.load(crowded).first?.text ==
           "120 mixed tasks and long title survive storage")
 app.root = crowded
 app.showDayPlan()
-if let window = application.windows.first(where: { $0.isVisible && $0.title == "План на день · SimpleNotes" }),
+if let window = application.windows.first(where: { $0.isVisible && $0.title == "План на день · knota" }),
    let content = window.contentView {
   window.setContentSize(NSSize(width: 450, height: 390))
   content.layoutSubtreeIfNeeded()

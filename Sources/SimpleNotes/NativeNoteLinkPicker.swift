@@ -149,7 +149,7 @@ final class NativeNoteLinkPicker: NSWindowController, NSWindowDelegate, NSSearch
     let footer = NSStackView(views: [feedback, spacer, cancelButton, insertButton])
     footer.orientation = .horizontal
     footer.alignment = .centerY
-    footer.spacing = 8
+    footer.spacing = ModernSpacing.sm
     for view in [search, scroll, footer] {
       view.translatesAutoresizingMaskIntoConstraints = false
       body.addSubview(view)
@@ -159,7 +159,7 @@ final class NativeNoteLinkPicker: NSWindowController, NSWindowDelegate, NSSearch
       search.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 16),
       search.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -16),
       search.heightAnchor.constraint(equalToConstant: 28),
-      scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 10),
+      scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: ModernSpacing.md),
       scroll.leadingAnchor.constraint(equalTo: search.leadingAnchor),
       scroll.trailingAnchor.constraint(equalTo: search.trailingAnchor),
       scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -12),

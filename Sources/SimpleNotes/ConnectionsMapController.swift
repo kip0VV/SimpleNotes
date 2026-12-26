@@ -491,7 +491,7 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
       styleMask: [.titled,.closable,.miniaturizable,.resizable], backing: .buffered, defer: false)
     super.init(window: window)
     window.identifier = NSUserInterfaceItemIdentifier("connectionsMapWindow")
-    window.title = "Граф связей · SimpleNotes"
+    window.title = "Граф связей · knota"
     window.minSize = CGSize(width: 720,height: 430)
     window.isReleasedWhenClosed = false; window.delegate = self
     window.center()
@@ -528,7 +528,7 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
     let export = button("Экспорт",id:"connectionsMapExport",symbol:"square.and.arrow.up",action:#selector(promptExport))
     let removeMap = button("Удалить карту",id:"connectionsMapRemoveMap",action:#selector(promptRemoveMap),role:.danger)
     let top = NSStackView(views:[mapPicker,new,rename,other,reload,export,removeMap])
-    top.orientation = .horizontal; top.spacing = 4; top.alignment = .centerY
+    top.orientation = .horizontal; top.spacing = ModernSpacing.controlGap; top.alignment = .centerY
     top.identifier = NSUserInterfaceItemIdentifier("connectionsMapTopBar")
     top.setAccessibilityElement(false)
     let add = button("Добавить на карту",id:"connectionsMapAdd",symbol:"plus",action:#selector(pickNote),role:.primary)
@@ -545,7 +545,7 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
     let fit = button("Вместить",id:"connectionsMapFit",action:#selector(fitMap))
     zoomLabel.font = .monospacedDigitSystemFont(ofSize:11,weight:.medium)
     let bar = NSStackView(views:[add,connect,open,delete,undo,redo,spacer,minus,zoomLabel,plus,fit])
-    bar.orientation = .horizontal; bar.spacing = 4; bar.alignment = .centerY
+    bar.orientation = .horizontal; bar.spacing = ModernSpacing.controlGap; bar.alignment = .centerY
     bar.identifier = NSUserInterfaceItemIdentifier("connectionsMapToolsBar")
     bar.setAccessibilityElement(false)
     status.font = .systemFont(ofSize:12); status.textColor = ModernPalette.muted
@@ -558,19 +558,19 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
     // AppKit host. Positive top/gaps, negative bottom inset: verified against
     // real window frames; explicit heights prevent stack collapse.
     NSLayoutConstraint.activate([
-      top.topAnchor.constraint(equalTo:host.topAnchor,constant:12),
-      top.leadingAnchor.constraint(equalTo:host.leadingAnchor,constant:12),
-      top.trailingAnchor.constraint(equalTo:host.trailingAnchor,constant:-12),
+      top.topAnchor.constraint(equalTo:host.topAnchor,constant:ModernSpacing.md),
+      top.leadingAnchor.constraint(equalTo:host.leadingAnchor,constant:ModernSpacing.md),
+      top.trailingAnchor.constraint(equalTo:host.trailingAnchor,constant:-ModernSpacing.md),
       top.heightAnchor.constraint(equalToConstant:32),
       mapPicker.widthAnchor.constraint(greaterThanOrEqualToConstant:110),
       mapPicker.heightAnchor.constraint(equalToConstant:28),
-      bar.topAnchor.constraint(equalTo:top.bottomAnchor,constant:8),
+      bar.topAnchor.constraint(equalTo:top.bottomAnchor,constant:ModernSpacing.sm),
       bar.leadingAnchor.constraint(equalTo:top.leadingAnchor),bar.trailingAnchor.constraint(equalTo:top.trailingAnchor),
       bar.heightAnchor.constraint(equalToConstant:32),
       zoomLabel.widthAnchor.constraint(equalToConstant:42),
-      canvas.topAnchor.constraint(equalTo:bar.bottomAnchor,constant:8),
+      canvas.topAnchor.constraint(equalTo:bar.bottomAnchor,constant:ModernSpacing.sm),
       canvas.leadingAnchor.constraint(equalTo:host.leadingAnchor),canvas.trailingAnchor.constraint(equalTo:host.trailingAnchor),
-      canvas.bottomAnchor.constraint(equalTo:status.topAnchor,constant:-6),
+      canvas.bottomAnchor.constraint(equalTo:status.topAnchor,constant:-ModernSpacing.sm),
       status.leadingAnchor.constraint(equalTo:top.leadingAnchor),status.trailingAnchor.constraint(equalTo:top.trailingAnchor),
       status.bottomAnchor.constraint(equalTo:host.bottomAnchor,constant:-8), status.heightAnchor.constraint(equalToConstant:18),
     ])
@@ -713,7 +713,7 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
       selectedMapID=id; stale=false; loadFailed=false
       canvas.selectCard(nil); refreshCatalog(); refreshResolvedNotes(resetViewport:true)
       message("Карта «" + (session?.record.name ?? "") + "»")
-      window?.title=(session?.record.name ?? "Карта заметок")+" · SimpleNotes"
+      window?.title=(session?.record.name ?? "Карта заметок")+" · knota"
       return true
     } catch { message(error.localizedDescription,error:true); return false }
   }
@@ -734,7 +734,7 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
   @objc private func promptRename() {
     guard let session, let name=askName(title:"Переименовать карту",value:session.record.name) else { return }
     _ = change { try $0.rename(name) }
-    window?.title=(self.session?.record.name ?? "Карта заметок")+" · SimpleNotes"
+    window?.title=(self.session?.record.name ?? "Карта заметок")+" · knota"
   }
   @objc private func promptRemoveMap() {
     guard let session, canvas.flushViewport() else { return }

@@ -228,17 +228,29 @@ final class SidebarNotesScrollView: OverlayThumbScrollView {
 
   override func tile() {
     super.tile()
+    alignOutlineWidth()
+  }
+
+  override func reflectScrolledClipView(_ clip: NSClipView) {
+    super.reflectScrolledClipView(clip)
+    if clip === contentView { alignOutlineWidth() }
+  }
+
+  private func alignOutlineWidth() {
     guard !aligningOutline else { return }
-    defer { updateOverlayThumb() }
     guard let outline = documentView as? NSOutlineView,
           let column = outline.tableColumns.first, contentView.bounds.width > 40 else { return }
     aligningOutline = true
-    defer { aligningOutline = false }
+    defer { aligningOutline = false; updateOverlayThumb() }
+    // Expansion/reload must not let AppKit stretch the column back across the
+    // overlay thumb gutter. This scroll view is the sole owner of its width.
+    if outline.columnAutoresizingStyle != .noColumnAutoresizing {
+      outline.columnAutoresizingStyle = .noColumnAutoresizing
+    }
     let clipWidth = contentView.bounds.width
     if abs(outline.frame.width - clipWidth) > 0.5 {
       outline.setFrameSize(CGSize(width: clipWidth, height: outline.frame.height))
     }
-    // Keep trailing stars and folder counts outside the invisible drag target.
     let width = max(column.minWidth, clipWidth - thumbHitWidth - 4 - outline.intercellSpacing.width)
     if abs(column.width - width) > 0.5 { column.width = width }
   }
@@ -601,7 +613,7 @@ final class ModernDropdown: NSObject {
       let row = DropdownRow(item, reservesImage: hasIcons, chosen: item.map {
         owner?.pullsDown == false && owner?.selectedItem === $0
       } ?? false)
-      row.frame = NSRect(x: 0, y: y, width: width - 12, height: item?.isSeparatorItem == true ? 9 : 28)
+      row.frame = NSRect(x: 0, y: y, width: width - 2 * ModernSpacing.menuInset, height: item?.isSeparatorItem == true ? 9 : ModernSpacing.compactControl)
       y += row.frame.height
       row.target = self
       row.action = #selector(rowClicked(_:))
@@ -610,15 +622,15 @@ final class ModernDropdown: NSObject {
       document.addSubview(row)
       return row
     }
-    let height = min(maxHeight, y + 12)
+    let height = min(maxHeight, y + 2 * ModernSpacing.menuInset)
     body.frame.size = NSSize(width: width, height: height)
     let positioned = placement(for: body.frame.size)
     revealOffset = positioned.offset
     panel.setFrame(positioned.frame, display: panel.isVisible)
     if panel.isVisible { panel.invalidateShadow() }
-    scroll.frame = NSRect(x: 6, y: 6, width: width - 12, height: height - 12)
-    scroll.hasVerticalScroller = y > height - 12
-    document.frame = NSRect(x: 0, y: 0, width: width - 12, height: y)
+    scroll.frame = NSRect(x: ModernSpacing.menuInset, y: ModernSpacing.menuInset, width: width - 2 * ModernSpacing.menuInset, height: height - 2 * ModernSpacing.menuInset)
+    scroll.hasVerticalScroller = y > height - 2 * ModernSpacing.menuInset
+    document.frame = NSRect(x: 0, y: 0, width: width - 2 * ModernSpacing.menuInset, height: y)
     scroll.contentView.scroll(to: .zero)
     scroll.reflectScrolledClipView(scroll.contentView)
     let desired = priorItem ?? (root && owner?.pullsDown == false ? owner?.selectedItem : nil)

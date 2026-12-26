@@ -122,7 +122,7 @@ final class FreeCanvasView: NSView {
     let column = NSStackView(views: [toolsPane, historyPane])
     column.orientation = .vertical
     column.alignment = .centerX
-    column.spacing = 6
+    column.spacing = ModernSpacing.sm
     dock.documentView = column
     dock.installOverlayThumb()
     dockColumn = column
@@ -157,7 +157,7 @@ final class FreeCanvasView: NSView {
     zoom.addArrangedSubview(returnToNote)
     zoom.orientation = .horizontal
     zoom.detachesHiddenViews = true
-    zoom.spacing = 3
+    zoom.spacing = ModernSpacing.controlGap
     zoom.alignment = .centerY
     zoomLabel.target = self
     zoomLabel.action = #selector(resetZoom)
@@ -166,7 +166,7 @@ final class FreeCanvasView: NSView {
     zoomLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
     zoomLabel.widthAnchor.constraint(equalToConstant: 46).isActive = true
     zoomLabel.heightAnchor.constraint(equalToConstant: 33).isActive = true
-    let zoomPane = floatingPanel(content: zoom, xInset: 5, yInset: 2)
+    let zoomPane = floatingPanel(content: zoom, xInset: ModernSpacing.xs, yInset: ModernSpacing.micro)
 
     lockAction.target = self
     lockAction.action = #selector(toggleLockSelection(_:))
@@ -202,9 +202,9 @@ final class FreeCanvasView: NSView {
       surface.trailingAnchor.constraint(equalTo: trailingAnchor),
       surface.topAnchor.constraint(equalTo: topAnchor),
       surface.bottomAnchor.constraint(equalTo: bottomAnchor),
-      zoomPane.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-      zoomPane.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -11),
-      saveStatus.trailingAnchor.constraint(equalTo: zoomPane.leadingAnchor, constant: -9),
+      zoomPane.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -ModernSpacing.canvasInset),
+      zoomPane.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -ModernSpacing.canvasInset),
+      saveStatus.trailingAnchor.constraint(equalTo: zoomPane.leadingAnchor, constant: -ModernSpacing.sm),
       saveStatus.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 64),
       saveStatus.centerYAnchor.constraint(equalTo: zoomPane.centerYAnchor),
     ])
@@ -555,7 +555,7 @@ final class FreeCanvasView: NSView {
     let stack = NSStackView(views: [title, rows, columns, apply])
     stack.orientation = .vertical
     stack.alignment = .leading
-    stack.spacing = 6
+    stack.spacing = ModernSpacing.sm
     stack.translatesAutoresizingMaskIntoConstraints = false
     content.addSubview(stack)
     NSLayoutConstraint.activate([
@@ -749,11 +749,11 @@ final class FreeCanvasView: NSView {
     let stack = NSStackView(views: [title, rows, fill])
     stack.orientation = .vertical
     stack.alignment = .leading
-    stack.spacing = 6
+    stack.spacing = ModernSpacing.sm
     stack.translatesAutoresizingMaskIntoConstraints = false
     content.addSubview(stack)
     NSLayoutConstraint.activate([
-      stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 11),
+      stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: ModernSpacing.md),
       stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
     ])
     shapePopover = panel

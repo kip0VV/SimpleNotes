@@ -197,7 +197,7 @@ check(!board.isVisible && !notes.window.isVisible && notes.dateBoardController?.
   "Closing the widget board returns it to its original placement")
 notes.openCalendarNoteURL(URL(string: "simplenotes://day-plan")!)
 spin()
-let widgetPlan = application.windows.first { $0.isVisible && $0.title == "План на день · SimpleNotes" }
+let widgetPlan = application.windows.first { $0.isVisible && $0.title == "План на день · knota" }
 check(widgetPlan != nil && !notes.window.isVisible && !board.isVisible, "Day-plan widget opens only the day-plan window")
 widgetPlan?.close()
 notes.window.makeKeyAndOrderFront(nil)

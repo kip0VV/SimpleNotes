@@ -14,9 +14,11 @@ PLISTS = (
 )
 
 versions = {}
+records = {}
 for path in PLISTS:
     with (ROOT / path).open("rb") as source:
         plist = plistlib.load(source)
+    records[path] = plist
     versions[path] = (str(plist["CFBundleShortVersionString"]), str(plist["CFBundleVersion"]))
 
 version, build = versions[PLISTS[0]]
@@ -30,4 +32,21 @@ if not re.search(
     re.MULTILINE,
 ):
     sys.exit(f"Add the version {version} to CHANGELOG.md")
-print(f"SimpleNotes {version} (build {build}): app, widgets and changelog match.")
+# knota is the public name. These original technical identities are part of
+# the on-disk and WidgetKit compatibility contract, not stale branding.
+for host_path in PLISTS[:2]:
+    host = records[host_path]
+    if host.get("CFBundleDisplayName") != "knota" or host.get("CFBundleName") != "knota":
+        sys.exit(f"Wrong visible name in {host_path}")
+    if host.get("CFBundleIdentifier") != "io.github.kip0vv.SimpleNotes":
+        sys.exit(f"Host identity changed in {host_path}")
+    schemes = [scheme for kind in host.get("CFBundleURLTypes", []) for scheme in kind.get("CFBundleURLSchemes", [])]
+    if "simplenotes" not in schemes:
+        sys.exit(f"Legacy note links not registered in {host_path}")
+    services = host.get("NSServices", [])
+    if not any(s.get("NSMenuItem", {}).get("default") == "Новая заметка в knota" and s.get("NSPortName") == "SimpleNotes" and s.get("NSMessage") == "newNoteService" for s in services):
+        sys.exit(f"Quick-note service registration does not match in {host_path}")
+for widget_path in PLISTS[1:]:
+    if records[widget_path].get("SimpleNotesAppGroup") != "$(DEVELOPMENT_TEAM).io.github.kip0vv.SimpleNotes":
+        sys.exit(f"App Group changed in {widget_path}")
+print(f"knota {version} (build {build}): app, widgets and changelog match.")

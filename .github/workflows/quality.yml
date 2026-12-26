@@ -62,10 +62,16 @@ jobs:
         run: bash scripts/test-canvas-table-revision.sh
       - name: Test folder tree navigation
         run: bash scripts/test-library-tree-revision.sh
+      - name: Test native layout and navigation grid
+        run: bash scripts/test-navigation-revision.sh
+      - name: Test editor library resize
+        run: bash scripts/test-library-editor-resize.sh
+      - name: Test Markdown reading library resize
+        run: bash scripts/test-reading-library-resize.sh
       - name: Show native test diagnostics
         if: always()
         run: |
-          for file in build/test-stderr.txt build/test-result.txt; do
+          for file in build/test-stderr.txt build/test-result.txt build/highlight-paint-results.txt; do
             if [ -f "$file" ]; then
               echo "::group::$file"
               cat "$file"
@@ -80,4 +86,6 @@ jobs:
           path: |
             build/test-stderr.txt
             build/test-result.txt
+            build/highlight-paint-results.txt
+            build/highlight-*.png
           if-no-files-found: warn

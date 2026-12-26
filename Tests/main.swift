@@ -4,7 +4,7 @@ setbuf(stdout, nil)
 // Keep assertion diagnostics available when Launch Services starts the test bundle.
 freopen(Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("test-stderr.txt").path, "w", stderr)
 
-DispatchQueue.global().asyncAfter(deadline: .now() + 90) {
+DispatchQueue.global().asyncAfter(deadline: .now() + 180) {
   FileHandle.standardError.write(Data("Test timeout: possible deadlock or save loop\n".utf8))
   exit(1)
 }
@@ -13,6 +13,19 @@ let testDomain = Bundle.main.bundleIdentifier!
 UserDefaults.standard.removePersistentDomain(forName: testDomain)
 defer { UserDefaults.standard.removePersistentDomain(forName: testDomain) }
 runLaunchChecks()
+// Rebranding preserves the old service entry and migrates a custom shortcut
+// only when the new menu item has not already been configured.
+let legacyService = NotesApp.legacyQuickNoteServiceID
+let newService = NotesApp.renamedQuickNoteServiceID
+let originalServices: [String: [String: Any]] = [legacyService: ["key_equivalent": "^~@n", "enabled_services_menu": false], "other-service": ["key_equivalent": "@x"]]
+let migratedServices = NotesApp.migrateQuickNoteServices(originalServices)
+precondition(migratedServices[newService]?["key_equivalent"] as? String == "^~@n")
+precondition(migratedServices[newService]?["enabled_services_menu"] as? Bool == false)
+precondition(migratedServices[legacyService]?["key_equivalent"] as? String == "^~@n")
+precondition(migratedServices["other-service"]?["key_equivalent"] as? String == "@x")
+var withNew = migratedServices; withNew[newService] = ["key_equivalent": "@m"]
+precondition(NotesApp.migrateQuickNoteServices(withNew)[newService]?["key_equivalent"] as? String == "@m")
+precondition(NotesApp.migrateQuickNoteServices([:]).isEmpty)
 try runAuditFixChecks()
 let notes = NotesApp()
 notes.startupComplete = true

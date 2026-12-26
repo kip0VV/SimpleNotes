@@ -85,7 +85,7 @@ extension NotesApp {
         .katex-display{overflow-x:auto;overflow-y:hidden;padding:.25em 0}.katex{overflow-wrap:normal}.math-error{color:var(--note-accent);white-space:pre-wrap}
         body.reading-focus{padding-bottom:12px}
         body[data-note-width="readable"]{max-width:760px;margin-left:auto;margin-right:auto;width:calc(100% - 48px)}
-        html{scrollbar-width:none}html::-webkit-scrollbar{display:none}
+        html{scrollbar-width:none;overflow-anchor:none}html::-webkit-scrollbar{display:none}
         #note-scroll-thumb{position:fixed;right:0;top:2px;width:12px;z-index:10;touch-action:none;user-select:none;outline-offset:-1px}
         #note-scroll-thumb[hidden]{display:none}
         #note-scroll-thumb::after{content:'';position:absolute;right:3.5px;top:0;bottom:0;width:2.5px;border-radius:20px;background:var(--note-accent,#7383da);opacity:.55}
@@ -124,8 +124,69 @@ extension NotesApp {
         const scheduleNoteScroll=()=>{
           if(!noteScrollFrame)noteScrollFrame=requestAnimationFrame(updateNoteScroll);
         };
-        window.addEventListener('scroll',scheduleNoteScroll,{passive:true});
-        window.addEventListener('resize',scheduleNoteScroll,{passive:true});
+        // Preserve the actual visible text, not its old pixel scroll offset.
+        // WebKit can rewrap hundreds of lines when the native library panel
+        // changes the viewport. Keep a live DOM range across the resize event,
+        // before the next paint, without rerendering Markdown or delaying UI.
+        let noteReadingWidth=document.scrollingElement.clientWidth;
+        let noteReadingAnchor=null,noteReadingRestoredY=null;
+        function captureNoteReadingAnchor(){
+          const root=document.scrollingElement, body=document.getElementById('body');
+          if(root.scrollTop<=1)return {top:true};
+          const bounds=body.getBoundingClientRect();
+          const xs=[bounds.left+Math.min(32,bounds.width/2),bounds.left+bounds.width/2];
+          if(document.caretRangeFromPoint){
+            // Anchor a character on the first visible line even inside a long
+            // paragraph or code/list item. A DOM Range survives pure reflow.
+            for(const y of [2,8,16,24,40,64])for(const x of xs){
+              if(x<0||x>=root.clientWidth||y>=root.clientHeight)continue;
+              const caret=document.caretRangeFromPoint(x,y);
+              const node=caret?.startContainer;
+              if(!node||node.nodeType!==Node.TEXT_NODE||!body.contains(node)||!node.length)continue;
+              const start=Math.min(caret.startOffset,node.length-1);
+              const range=document.createRange();range.setStart(node,start);range.setEnd(node,start+1);
+              const rect=range.getBoundingClientRect();
+              if(rect.height>0&&rect.bottom>0&&rect.top<root.clientHeight){
+                return {range,offset:rect.top};
+              }
+            }
+          }
+          // Blank margins, tables or inline widgets may not expose a text
+          // caret. Fall back to the first visible document block.
+          const block=Array.from(body.children).find(e=>e.getBoundingClientRect().bottom>0);
+          return block?{block,offset:block.getBoundingClientRect().top}:null;
+        }
+        function rememberNoteReadingAnchor(){
+          noteReadingWidth=document.scrollingElement.clientWidth;
+          noteReadingAnchor=captureNoteReadingAnchor();noteReadingRestoredY=null;
+        }
+        function restoreNoteReadingAnchor(){
+          const root=document.scrollingElement, anchor=noteReadingAnchor;
+          if(!anchor)return;
+          if(anchor.top){root.scrollTop=0;noteReadingRestoredY=root.scrollTop;return;}
+          const rect=anchor.range?.startContainer.isConnected?anchor.range.getBoundingClientRect():
+            anchor.block?.isConnected?anchor.block.getBoundingClientRect():null;
+          if(!rect)return;
+          root.scrollTop+=rect.top-anchor.offset;
+          noteReadingRestoredY=root.scrollTop;
+        }
+        function noteReadingDidResize(){
+          const width=document.scrollingElement.clientWidth;
+          if(width!==noteReadingWidth){
+            noteReadingWidth=width;
+            restoreNoteReadingAnchor();
+          }
+          scheduleNoteScroll();
+        }
+        window.addEventListener('scroll',()=>{
+          const root=document.scrollingElement;
+          if(root.clientWidth!==noteReadingWidth){noteReadingDidResize();return;}
+          // Ignore the scroll event produced by our own correction so repeated
+          // resize ticks use the same logical character instead of drifting.
+          if(noteReadingRestoredY!==null&&Math.abs(root.scrollTop-noteReadingRestoredY)<1){scheduleNoteScroll();return;}
+          rememberNoteReadingAnchor();scheduleNoteScroll();
+        },{passive:true});
+        window.addEventListener('resize',noteReadingDidResize,{passive:true});
         if(window.ResizeObserver){
           const watch=new ResizeObserver(scheduleNoteScroll);
           watch.observe(document.body);
@@ -225,6 +286,7 @@ extension NotesApp {
           const norm=value=>value.trim().normalize('NFC').toLowerCase();
           title.hidden=!note[1].trim()||Boolean(first&&first.tagName.match(/^H[1-6]$/)&&norm(first.textContent)===norm(note[1]));
           window.scrollTo(0,position);
+          rememberNoteReadingAnchor();
           scheduleNoteScroll();
           document.querySelectorAll('#body a[href^="#"]').forEach(link=>{
             link.addEventListener('click',event=>{
