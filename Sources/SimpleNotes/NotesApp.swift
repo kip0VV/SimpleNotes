@@ -1367,7 +1367,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     column.minWidth = 80
     column.resizingMask = .autoresizingMask
     outline.autoresizingMask.insert(.width)
-    outline.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+    outline.columnAutoresizingStyle = .noColumnAutoresizing
     outline.addTableColumn(column)
     outline.outlineTableColumn = column
     outline.headerView = nil
@@ -2803,9 +2803,30 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     }
   }
   @objc func openClickedNote() {
-    guard !loadingTree, outline.clickedRow >= 0,
-      let node = outline.item(atRow: outline.clickedRow) as? NoteNode, !node.isFolder else { return }
-    openNote(node.url)
+    let event = NSApp.currentEvent
+    // AppKit owns the disclosure control: a click on its triangle must not
+    // toggle twice. Ordinary row actions are delivered after mouse tracking,
+    // so dragging a folder keeps the existing native drag behavior.
+    let point = event.flatMap { event -> NSPoint? in
+      guard event.type == .leftMouseDown || event.type == .leftMouseUp else { return nil }
+      return outline.convert(event.locationInWindow, from: nil)
+    }
+    activateLibraryRow(outline.clickedRow, disclosurePoint: point)
+  }
+
+  func activateLibraryRow(_ row: Int, disclosurePoint: NSPoint? = nil) {
+    guard !loadingTree, row >= 0,
+      let node = outline.item(atRow: row) as? NoteNode else { return }
+    guard node.isFolder else { openNote(node.url); return }
+    guard nativeLibraryRowsActive else { return }
+    if let point = disclosurePoint, outline.frameOfOutlineCell(atRow: row).contains(point) { return }
+    if outline.isItemExpanded(node) { outline.collapseItem(node) }
+    else { outline.expandItem(node) }
+    // Expansion is navigation, not selection of a different document. Keep
+    // the open note highlighted if it is still visible; don't scroll the list.
+    if let url = currentURL, let current = findNode(url, in: tree), outline.row(forItem: current) >= 0 {
+      outline.selectRowIndexes(IndexSet(integer: outline.row(forItem: current)), byExtendingSelection: false)
+    } else { outline.deselectAll(nil) }
   }
 
   @objc func openSelection() {

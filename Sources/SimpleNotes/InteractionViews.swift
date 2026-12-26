@@ -228,17 +228,29 @@ final class SidebarNotesScrollView: OverlayThumbScrollView {
 
   override func tile() {
     super.tile()
+    alignOutlineWidth()
+  }
+
+  override func reflectScrolledClipView(_ clip: NSClipView) {
+    super.reflectScrolledClipView(clip)
+    if clip === contentView { alignOutlineWidth() }
+  }
+
+  private func alignOutlineWidth() {
     guard !aligningOutline else { return }
-    defer { updateOverlayThumb() }
     guard let outline = documentView as? NSOutlineView,
           let column = outline.tableColumns.first, contentView.bounds.width > 40 else { return }
     aligningOutline = true
-    defer { aligningOutline = false }
+    defer { aligningOutline = false; updateOverlayThumb() }
+    // Expansion/reload must not let AppKit stretch the column back across the
+    // overlay thumb gutter. This scroll view is the sole owner of its width.
+    if outline.columnAutoresizingStyle != .noColumnAutoresizing {
+      outline.columnAutoresizingStyle = .noColumnAutoresizing
+    }
     let clipWidth = contentView.bounds.width
     if abs(outline.frame.width - clipWidth) > 0.5 {
       outline.setFrameSize(CGSize(width: clipWidth, height: outline.frame.height))
     }
-    // Keep trailing stars and folder counts outside the invisible drag target.
     let width = max(column.minWidth, clipWidth - thumbHitWidth - 4 - outline.intercellSpacing.width)
     if abs(column.width - width) > 0.5 { column.width = width }
   }

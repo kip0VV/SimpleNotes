@@ -110,7 +110,7 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     column.resizingMask = .autoresizingMask
     navigationOutline.addTableColumn(column)
     navigationOutline.outlineTableColumn = column
-    navigationOutline.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+    navigationOutline.columnAutoresizingStyle = .noColumnAutoresizing
     navigationOutline.autoresizingMask = [.width]
     navigationOutline.headerView = nil
     navigationOutline.indentationPerLevel = 12
