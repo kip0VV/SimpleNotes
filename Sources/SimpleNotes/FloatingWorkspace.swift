@@ -1638,7 +1638,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     refreshWheel?.isEnabled = app.manualRefreshStarted == nil
     if standardLayout && standardInstalled {
       sidebar.label.stringValue = standardNavigation?.scopeTitle ?? "Заметки"
-      libraryCount?.stringValue = String(app.tree.count)
+      libraryCount?.stringValue = String(app.tree.reduce(0) { $0 + $1.noteCount })
     } else {
       sidebar.label.stringValue = "Библиотека"
       libraryCount?.stringValue = "Всего (\(app.allNotes.reduce(0) { $0 + $1.noteCount }))"

@@ -55,6 +55,10 @@ final class FreeCanvasView: NSView {
   private weak var lockPane: NSView?
   private var shapePopover: NSPopover?
   private var palette: NSPopover?
+  private var tablePopover: NSPopover?
+  private weak var tableRows: NSTextField?
+  private weak var tableColumns: NSTextField?
+  private var tableEditID: UUID?
 
   init(document: FreeCanvasDocument, viewport: FreeCanvasViewport, defaults: UserDefaults,
        onChange: @escaping (FreeCanvasDocument) -> Void,
@@ -275,6 +279,7 @@ final class FreeCanvasView: NSView {
       closeMoreTools()
       shapePopover?.close()
       palette?.close()
+      tablePopover?.close()
     }
     syncInkUI()
     func apply(_ view: NSView) {
@@ -312,6 +317,7 @@ final class FreeCanvasView: NSView {
     closeMoreTools()
     shapePopover?.close()
     palette?.close()
+    tablePopover?.close()
   }
   var documentSnapshot: FreeCanvasDocument { surface.documentSnapshot }
   var onBlankDoubleClick: (() -> Void)? {
@@ -481,8 +487,126 @@ final class FreeCanvasView: NSView {
       item.state = tool == currentQuickTool ? .on : .off
       menu.addItem(item)
     }
+    menu.addItem(.separator())
+    let table = NSMenuItem(title: surface.selectedTable == nil ? "Таблица…" : "Настроить таблицу…",
+      action: #selector(showTableOptions(_:)), keyEquivalent: "")
+    table.image = NSImage(systemSymbolName: "tablecells", accessibilityDescription: nil)
+    table.target = self
+    menu.addItem(table)
     ModernDropdown.present(menu: menu, anchor: sender,
       appearance: NSAppearance(named: darkTools ? .darkAqua : .aqua), preferredEdge: .maxX)
+  }
+
+  @objc private func showTableOptions(_ sender: Any?) {
+    guard let anchor = moreButton else { return }
+    surface.finishEditing()
+    closeMoreTools()
+    tablePopover?.close()
+    let selected = surface.selectedTable
+    tableEditID = selected?.id
+    let style = CanvasPopoverStyle(dark: darkTools)
+    let (panel, content) = style.makePanel(width: 210, height: 136)
+    let title = NSTextField(labelWithString: selected == nil ? "Таблица" : "Размер таблицы")
+    title.font = .systemFont(ofSize: 12, weight: .semibold)
+    title.textColor = style.titleInk
+    let formatter = NumberFormatter()
+    formatter.numberStyle = .none
+    formatter.minimum = 1
+    formatter.maximum = NSNumber(value: FreeCanvasTable.maximum)
+    formatter.allowsFloats = false
+    func control(_ label: String, _ value: Int) -> (NSStackView, NSTextField) {
+      let name = NSTextField(labelWithString: label)
+      name.textColor = style.titleInk
+      name.font = .systemFont(ofSize: 12)
+      let field = NSTextField(string: String(value))
+      field.formatter = formatter
+      field.alignment = .center
+      field.setAccessibilityLabel(label)
+      field.identifier = NSUserInterfaceItemIdentifier(label == "Строки" ? "canvasTableRows" : "canvasTableColumns")
+      field.target = self
+      field.action = #selector(syncTableStepper(_:))
+      field.cell?.sendsActionOnEndEditing = true
+      field.widthAnchor.constraint(equalToConstant: 40).isActive = true
+      let stepper = NSStepper()
+      stepper.minValue = 1
+      stepper.maxValue = Double(FreeCanvasTable.maximum)
+      stepper.increment = 1
+      stepper.integerValue = value
+      stepper.target = self
+      stepper.action = #selector(stepTableCount(_:))
+      stepper.identifier = NSUserInterfaceItemIdentifier(label)
+      stepper.setAccessibilityLabel(label)
+      let spacer = NSView()
+      spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+      let row = NSStackView(views: [name, spacer, field, stepper])
+      row.orientation = .horizontal
+      row.spacing = 4
+      row.alignment = .centerY
+      return (row, field)
+    }
+    let (rows, rowField) = control("Строки", selected?.table?.rows ?? 3)
+    let (columns, columnField) = control("Столбцы", selected?.table?.columns ?? 3)
+    tableRows = rowField
+    tableColumns = columnField
+    let apply = NSButton(title: selected == nil ? "Добавить" : "Применить", target: self,
+                         action: #selector(applyTableOptions(_:)))
+    apply.bezelStyle = .rounded
+    apply.identifier = NSUserInterfaceItemIdentifier("canvasApplyTable")
+    let stack = NSStackView(views: [title, rows, columns, apply])
+    stack.orientation = .vertical
+    stack.alignment = .leading
+    stack.spacing = 6
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    content.addSubview(stack)
+    NSLayoutConstraint.activate([
+      stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
+      stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
+      stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+      rows.widthAnchor.constraint(equalTo: stack.widthAnchor),
+      columns.widthAnchor.constraint(equalTo: stack.widthAnchor),
+      apply.widthAnchor.constraint(equalTo: stack.widthAnchor),
+    ])
+    tablePopover = panel
+    panel.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxX)
+  }
+
+  @objc private func syncTableStepper(_ sender: NSTextField) {
+    guard let content = tablePopover?.contentViewController?.view else { return }
+    let label = sender.identifier?.rawValue == "canvasTableRows" ? "Строки" : "Столбцы"
+    func sync(_ view: NSView) {
+      if let stepper = view as? NSStepper, stepper.identifier?.rawValue == label {
+        stepper.integerValue = sender.integerValue
+      }
+      for child in view.subviews { sync(child) }
+    }
+    sync(content)
+  }
+
+  @objc private func stepTableCount(_ sender: NSStepper) {
+    let field = sender.identifier?.rawValue == "Строки" ? tableRows : tableColumns
+    field?.integerValue = sender.integerValue
+  }
+
+  @objc private func applyTableOptions(_ sender: NSButton) {
+    sender.window?.makeFirstResponder(nil)
+    guard let rows = tableRows?.integerValue, let columns = tableColumns?.integerValue,
+          (1...FreeCanvasTable.maximum).contains(rows), (1...FreeCanvasTable.maximum).contains(columns) else {
+      NSSound.beep()
+      return
+    }
+    let id = tableEditID
+    tablePopover?.close()
+    if let id, surface.selectedTable?.id == id,
+       surface.selectedTable?.table?.wouldDiscard(rows: rows, columns: columns) == true {
+      let alert = NSAlert()
+      alert.messageText = "Удалить заполненные ячейки?"
+      alert.informativeText = "Уменьшение таблицы удалит содержимое части ячеек. Действие можно отменить."
+      alert.addButton(withTitle: "Отмена")
+      alert.addButton(withTitle: "Удалить")
+      guard alert.runModal() == .alertSecondButtonReturn else { return }
+    }
+    surface.applyTable(rows: rows, columns: columns, editingID: id)
+    focusCanvas()
   }
 
   @objc private func chooseMode(_ sender: NSMenuItem) {
@@ -1084,6 +1208,42 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     return row
   }
 
+  var selectedTable: FreeCanvasObject? {
+    guard selected.count == 1 else { return nil }
+    return document.objects.first { selected.contains($0.id) && $0.kind == .table && !$0.isLocked }
+  }
+
+  func applyTable(rows: Int, columns: Int, editingID: UUID?) {
+    finishEditing()
+    let previous = document
+    if let editingID {
+      guard let index = document.objects.firstIndex(where: { $0.id == editingID && !$0.isLocked }),
+            let old = document.objects[index].table else { return }
+      document.objects[index].table = old.resizing(rows: rows, columns: columns)
+      document.objects[index].frame.size.width = max(document.objects[index].frame.width,
+        FreeCanvasTable.minimumCellWidth * CGFloat(columns))
+      document.objects[index].frame.size.height = max(document.objects[index].frame.height,
+        FreeCanvasTable.minimumCellHeight * CGFloat(rows))
+      selected = [editingID]
+    } else {
+      var row = FreeCanvasObject(kind: .table)
+      row.table = FreeCanvasTable(rows: rows, columns: columns)
+      row.rgba = FreeCanvasInk.remembered(defaults) ?? FreeCanvasInk.initial
+      let center = world(CGPoint(x: bounds.midX, y: bounds.midY))
+      let size = CGSize(width: max(CGFloat(columns) * FreeCanvasTable.minimumCellWidth,
+                                   min(CGFloat(columns) * 112, bounds.width * 0.65 / viewport.zoom)),
+                        height: max(CGFloat(rows) * FreeCanvasTable.minimumCellHeight,
+                                    min(CGFloat(rows) * 44, bounds.height * 0.65 / viewport.zoom)))
+      row.frame = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2,
+                         width: max(1, size.width), height: max(1, size.height))
+      document.objects.append(row)
+      document.version = 3
+      selected = [row.id]
+    }
+    pick(.select)
+    commit(previous)
+  }
+
   var penWidth = 3.0
   var activeShape: FreeCanvasShape = .rectangle
   var shapeFilled = false
@@ -1124,6 +1284,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
   private var lastErasePoint: CGPoint?
   private var editor: NSTextView?
   private var editing: FreeCanvasObject?
+  private var editingTableCell: Int?
   private let history = UndoManager()
   private let drawingOptions: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
   override var isFlipped: Bool { true }
@@ -1169,7 +1330,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
 
   @objc private func canvasAppearanceChanged() {
     editor?.backgroundColor = FreeCanvasAppearance.background(defaults)
-    if let editing { editor?.textColor = FreeCanvasTextLayout.color(editing, defaults: defaults) }
+    if let editing { editor?.textColor = editing.kind == .table ? FreeCanvasAppearance.foreground(defaults) : FreeCanvasTextLayout.color(editing, defaults: defaults) }
     needsDisplay = true
   }
 
@@ -1526,7 +1687,15 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
           data.count <= Self.clipboardLimit else { return false }
     let item = NSPasteboardItem()
     guard item.setData(data, forType: Self.clipboardType) else { return false }
-    let text = rows.filter { $0.kind == .text }.map(\.text).joined(separator: "\n")
+    let text = rows.compactMap { row -> String? in
+      if row.kind == .text { return row.text }
+      if let table = row.table, row.kind == .table {
+        return (0..<table.rows).map { r in
+          table.cells[(r * table.columns)..<((r + 1) * table.columns)].joined(separator: "\t")
+        }.joined(separator: "\n")
+      }
+      return nil
+    }.joined(separator: "\n")
     if !text.isEmpty { item.setString(text, forType: .string) }
     if rows.count == 1, let id = rows.first?.imageID, let data = assets[id.uuidString] {
       item.setData(data, forType: .png)
@@ -1563,7 +1732,11 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
   private func pasteSelection(_ data: Data, at point: CGPoint) -> Bool {
     guard data.count <= Self.clipboardLimit,
       let payload = try? JSONDecoder().decode(ClipboardSelection.self, from: data), payload.version == 1,
-      (1...4096).contains(payload.objects.count) else { return false }
+      (1...4096).contains(payload.objects.count),
+      payload.objects.allSatisfy({ row in
+        row.kind != .table || (row.table != nil && row.frame.width > 0 && row.frame.height > 0 &&
+          [row.frame.minX, row.frame.minY, row.frame.width, row.frame.height].allSatisfy(\.isFinite))
+      }) else { return false }
     let bounds = payload.objects.reduce(CGRect.null) { $0.union(objectBounds($1)) }
     guard !bounds.isNull, [bounds.midX, bounds.midY, bounds.width, bounds.height].allSatisfy(\.isFinite) else { return false }
     let origin = world(point)
@@ -1585,7 +1758,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
             imported[old] = fresh
           }
         }
-        if row.kind == .text || row.kind == .image { row.frame.origin = translate(row.frame.origin) }
+        if row.kind == .text || row.kind == .image || row.kind == .table { row.frame.origin = translate(row.frame.origin) }
         else { row.points = row.points.map(translate); row.transformContour(translate) }
         rows.append(row)
       }
@@ -1598,7 +1771,8 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     finishEditing()
     let previous = document
     document.objects.append(contentsOf: rows)
-    if rows.contains(where: { $0.cutContour != nil }) { document.version = 2 }
+    if rows.contains(where: { $0.kind == .table }) { document.version = 3 }
+    else if rows.contains(where: { $0.cutContour != nil }) { document.version = max(2, document.version) }
     selected = Set(rows.map(\.id))
     pick(.select)
     commit(previous)
@@ -1882,6 +2056,8 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
         gesture = .moveFromInterior(document, p, clickTarget: clicked?.id)
       } else if let row = clicked {
         if row.kind == .text && event.clickCount == 2 { edit(row); break }
+        if row.kind == .table && event.clickCount == 2,
+           let cell = row.table?.cell(at: p, in: row.frame) { edit(row, tableCell: cell); break }
         if additive {
           if selected.contains(row.id) { selected.remove(row.id) } else { selected.insert(row.id) }
         } else if !selected.contains(row.id) { selected = [row.id] }
@@ -1938,7 +2114,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
                 y: rect.minY + (point.y - rect.minY) * sy)
       }
       transform(previous) { row in
-        if row.kind != .text && row.kind != .image {
+        if row.kind != .text && row.kind != .image && row.kind != .table {
           row.points = row.points.map(scaled)
           row.transformContour(scaled)
           if abs(sx - sy) > 0.0001 {
@@ -1946,10 +2122,10 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
             if row.shape == .circle { row.shape = .ellipse }
           }
           if proportional { row.width = max(0.15, row.width * sx) }
-        } else if row.kind == .image {
+        } else if row.kind == .image || row.kind == .table {
           row.frame = CGRect(origin: scaled(row.frame.origin),
-                             size: CGSize(width: max(1, row.frame.width * sx),
-                                          height: max(1, row.frame.height * sy)))
+                             size: CGSize(width: max(row.table.map { FreeCanvasTable.minimumCellWidth * CGFloat($0.columns) } ?? 1, row.frame.width * sx),
+                                          height: max(row.table.map { FreeCanvasTable.minimumCellHeight * CGFloat($0.rows) } ?? 1, row.frame.height * sy)))
         } else {
           row.frame.origin = scaled(row.frame.origin)
           // Text always scales its font proportionally; do not stretch glyphs
@@ -2030,7 +2206,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
 
   private func translateSelection(_ previous: FreeCanvasDocument, dx: CGFloat, dy: CGFloat) {
     transform(previous) { row in
-      if row.kind == .text || row.kind == .image {
+      if row.kind == .text || row.kind == .image || row.kind == .table {
         row.frame.origin.x += dx
         row.frame.origin.y += dy
       } else {
@@ -2075,7 +2251,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
       return row
     }
     if changed, document.objects.contains(where: { $0.cutContour != nil }) {
-      document.version = 2
+      document.version = max(2, document.version)
     }
     selected.formIntersection(Set(document.objects.map(\.id)))
   }
@@ -2084,7 +2260,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     document.objects.reversed().first { row in
       guard includeLocked || !row.isLocked else { return false }
       if row.kind == .text { return objectBounds(row).contains(point) }
-      if row.kind == .image { return !textOnly && objectBounds(row).contains(point) }
+      if row.kind == .image || row.kind == .table { return !textOnly && objectBounds(row).contains(point) }
       guard !textOnly, objectBounds(row).insetBy(dx: -5 / viewport.zoom, dy: -5 / viewport.zoom).contains(point) else { return false }
       if row.cutContour != nil {
         return row.inkArea()?.contains(point) == true
@@ -2125,7 +2301,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
 
   private func objectBounds(_ row: FreeCanvasObject) -> CGRect {
     if let contour = row.cutContour { return CanvasPathCommand.path(contour).boundingBoxOfPath }
-    if row.kind == .image { return row.frame }
+    if row.kind == .image || row.kind == .table { return row.frame }
     if row.kind == .text { return FreeCanvasTextLayout.bounds(row) }
     if let path = shapePath(row) {
       return path.boundingBoxOfPath.insetBy(dx: -max(0.5, row.width / 2), dy: -max(0.5, row.width / 2))
@@ -2137,9 +2313,10 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     return CGRect(x: x0 - inset, y: y0 - inset, width: x1 - x0 + 2 * inset, height: y1 - y0 + 2 * inset)
   }
 
-  private func edit(_ row: FreeCanvasObject) {
+  private func edit(_ row: FreeCanvasObject, tableCell: Int? = nil) {
     selected = [row.id]
     editing = row
+    editingTableCell = tableCell
     let view = FreeCanvasTextEditor(frame: .zero)
     view.delegate = self
     view.isRichText = false
@@ -2157,14 +2334,16 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     view.isHorizontallyResizable = false
     view.allowsUndo = true
     view.font = FreeCanvasTextLayout.font(row, factor: viewport.zoom)
-    view.string = row.text
-    view.setAccessibilityLabel("Текст на доске")
+    let text = tableCell.flatMap { row.table?.cells[$0] } ?? row.text
+    view.string = text
+    if tableCell != nil { view.textColor = FreeCanvasAppearance.foreground(defaults); view.alignment = .left }
+    view.setAccessibilityLabel(tableCell == nil ? "Текст на доске" : "Ячейка таблицы")
     view.setAccessibilityIdentifier("canvasInlineText")
     editor = view
     addSubview(view)
     positionEditor()
     window?.makeFirstResponder(view)
-    view.setSelectedRange(NSRange(location: (row.text as NSString).length, length: 0))
+    view.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
     needsDisplay = true
   }
 
@@ -2177,6 +2356,14 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
 
   private func positionEditor() {
     guard var row = editing, let editor = editor else { return }
+    if let index = editingTableCell, let table = row.table {
+      let rect = screen(table.cellFrame(index, in: row.frame))
+      let padding = min(5 * viewport.zoom, max(0, min(rect.width, rect.height) / 8))
+      editor.frame = rect.insetBy(dx: min(1, rect.width / 4), dy: min(1, rect.height / 4))
+      editor.font = .systemFont(ofSize: max(1, table.fontSize(in: row.frame) * viewport.zoom))
+      editor.textContainerInset = CGSize(width: padding, height: padding)
+      return
+    }
     row.text = editor.string
     let wantedFont = FreeCanvasTextLayout.font(row, factor: viewport.zoom)
     if editor.font != wantedFont { editor.font = wantedFont }
@@ -2189,7 +2376,19 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     guard let editor = editor, var row = editing else { return }
     self.editor = nil
     editing = nil
+    let cell = editingTableCell
+    editingTableCell = nil
     editor.delegate = nil
+    if let cell {
+      let previous = document
+      if let index = document.objects.firstIndex(where: { $0.id == row.id && !$0.isLocked }) {
+        document.objects[index].table?.setText(editor.string, at: cell)
+      }
+      editor.removeFromSuperview()
+      if previous == document { onUnchangedDraftFinished?() }
+      commit(previous)
+      return
+    }
     row.text = editor.string
     row.frame.size = FreeCanvasTextLayout.bounds(row).size
     let previous = document
@@ -2214,7 +2413,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     } else {
       drawDots(dirtyRect)
     }
-    for row in document.objects where row.id != editing?.id {
+    for row in document.objects where row.id != editing?.id || editingTableCell != nil {
       drawObject(row, in: dirtyRect)
     }
     if let draftStroke = draftStroke { drawObject(draftStroke, in: dirtyRect) }
@@ -2300,7 +2499,9 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
   private func drawObject(_ row: FreeCanvasObject, in dirty: CGRect) {
     let rect = screen(objectBounds(row))
     guard rect.intersects(dirty.insetBy(dx: -2, dy: -2)) else { return }
-    if row.kind == .image {
+    if row.kind == .table, let table = row.table {
+      drawTable(row, table: table, rect: rect, dirty: dirty)
+    } else if row.kind == .image {
       if let id = row.imageID, let image = resolvedImage(id) {
         image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1,
                    respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high])
@@ -2358,6 +2559,41 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
         for p in row.points.dropFirst() { line.line(to: screen(p)) }
         line.stroke()
       }
+    }
+  }
+
+  private func drawTable(_ row: FreeCanvasObject, table: FreeCanvasTable, rect: CGRect, dirty: CGRect) {
+    let foreground = FreeCanvasAppearance.foreground(defaults)
+    let background = FreeCanvasAppearance.background(defaults)
+    guard rect.width > 0, rect.height > 0 else { return }
+    background.setFill()
+    rect.fill()
+    let grid = NSBezierPath(rect: rect)
+    let cellWidth = rect.width / CGFloat(table.columns), cellHeight = rect.height / CGFloat(table.rows)
+    for c in 1..<table.columns {
+      let x = rect.minX + CGFloat(c) * cellWidth
+      grid.move(to: CGPoint(x: x, y: rect.minY)); grid.line(to: CGPoint(x: x, y: rect.maxY))
+    }
+    for r in 1..<table.rows {
+      let y = rect.minY + CGFloat(r) * cellHeight
+      grid.move(to: CGPoint(x: rect.minX, y: y)); grid.line(to: CGPoint(x: rect.maxX, y: y))
+    }
+    (FreeCanvasInk.color(row.rgba) ?? foreground).withAlphaComponent(0.75).setStroke()
+    grid.lineWidth = min(3, max(0.5, viewport.zoom))
+    grid.stroke()
+    let fontSize = table.fontSize(in: row.frame) * viewport.zoom
+    guard fontSize >= 2 else { return }
+    for (index, text) in table.cells.enumerated() where !text.isEmpty {
+      guard row.id != editing?.id || editingTableCell != index else { continue }
+      let cell = table.cellFrame(index, in: rect)
+      guard cell.intersects(dirty) else { continue }
+      let padding = min(5 * viewport.zoom, max(0, min(cell.width, cell.height) / 8))
+      let textRect = cell.insetBy(dx: padding, dy: padding)
+      NSGraphicsContext.saveGraphicsState()
+      NSBezierPath(rect: textRect).addClip()
+      (text as NSString).draw(with: textRect, options: drawingOptions,
+        attributes: [.font: NSFont.systemFont(ofSize: fontSize), .foregroundColor: foreground])
+      NSGraphicsContext.restoreGraphicsState()
     }
   }
 

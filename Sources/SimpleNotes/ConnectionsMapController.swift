@@ -722,6 +722,7 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
       if !selectMap(id) { rebuildPicker() }
     }
   }
+  func askNewMapName() -> String? { askName(title: "Новая карта") }
   private func askName(title: String, value: String = "") -> String? {
     let alert=NSAlert(); alert.messageText=title
     let field=NSTextField(frame:NSRect(x:0,y:0,width:260,height:24)); field.stringValue=value; field.placeholderString="Название карты"
@@ -836,16 +837,36 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
     }
     self.picker=picker; picker.present()
   }
+  /// Explicit library intent selects the named map. Reuse its current undo
+  /// session when it is still fresh, but reload a stale window explicitly
+  /// before adding to avoid replacing somebody else's intervening edits.
+  @discardableResult func addVerifiedDocument(_ noteID: UUID, toMap id: UUID) -> Bool {
+    refreshCatalog()
+    guard !loadFailed else { return false }
+    if session?.record.id != id || stale { guard selectMap(id) else { return false } }
+    guard canvas.flushViewport() else { return false }
+    return insertNoteIdentity(noteID)
+  }
+  @discardableResult func addVerifiedDocument(_ noteID: UUID, toNewMapNamed name: String) -> Bool {
+    guard createMap(named: name) else { return false }
+    return insertNoteIdentity(noteID)
+  }
   @discardableResult func addNote(_ url: URL, at position: CGPoint? = nil) -> Bool {
     guard session != nil,!stale,!loadFailed,NoteLinkIdentity.containedRegularNote(url,root:root),canvas.flushViewport() else { return false }
-    do {
-      let id=try ensureID(url)
-      let p=position ?? canvas.suggestedPosition()
-      var added:UUID?
-      let success=change{ added=try $0.add(noteID:id,at:p) }
-      if success { canvas.selectCard(added) }
-      return success
-    } catch { mutationFailed(error); return false }
+    do { return insertNoteIdentity(try ensureID(url), at: position) }
+    catch { mutationFailed(error); return false }
+  }
+  private func insertNoteIdentity(_ id: UUID, at position: CGPoint? = nil) -> Bool {
+    if let existing = session?.document.cards.first(where: { $0.noteID == id }) {
+      canvas.selectCard(existing.id)
+      message("Документ уже на этой карте")
+      return true
+    }
+    let p=position ?? canvas.suggestedPosition()
+    var added:UUID?
+    let success=change{ added=try $0.add(noteID:id,at:p) }
+    if success { canvas.selectCard(added) }
+    return success
   }
   private func openCard(_ card:UUID) {
     guard let note=session?.document.cards.first(where:{$0.id==card})?.noteID else{return}
