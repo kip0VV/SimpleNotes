@@ -520,9 +520,9 @@ do {
     $0.identifier?.rawValue == "canvasContextualLock"
   }!
   precondition(lockControl.superview?.isHidden == false && lockControl.bounds.width <= 26)
-  precondition(lockControl.toolTip == nil && lockControl.accessibilityLabel() == "Закрепить")
+  precondition(lockControl.toolTip == "Закрепить" && lockControl.accessibilityLabel() == "Закрепить")
   lockControl.performClick(nil)
-  precondition(lockControl.toolTip == nil && lockControl.accessibilityLabel() == "Снять замок")
+  precondition(lockControl.toolTip == "Снять замок" && lockControl.accessibilityLabel() == "Снять замок")
   let locked = try store.load(canvasID)
   precondition(locked.objects.last!.isLocked)
   tool(.select)
@@ -531,7 +531,7 @@ do {
   mouse(.leftMouseUp, center.x + 23, center.y + 12)
   surface.tryToPerform(#selector(NSResponder.deleteBackward(_:)), with: nil)
   let afterLockedGesture = try store.load(canvasID)
-  precondition(lockControl.superview?.isHidden == false && lockControl.toolTip == nil && lockControl.accessibilityLabel() == "Снять замок")
+  precondition(lockControl.superview?.isHidden == false && lockControl.toolTip == "Снять замок" && lockControl.accessibilityLabel() == "Снять замок")
   precondition(afterLockedGesture == locked, "Normal selection, drag and delete ignore locked images")
   tool(.lock)
   mouse(.leftMouseDown, center.x, center.y)

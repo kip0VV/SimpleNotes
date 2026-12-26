@@ -29,7 +29,7 @@ final class NativeAttachmentsController: NSWindowController, NSWindowDelegate, N
   private let showUsages: Bool
   private let list = NSTableView()
   private let status = NSTextField(labelWithString: "")
-  private let mode = NSSegmentedControl(labels: ["Материалы", "Где используется"], trackingMode: .selectOne, target: nil, action: nil)
+  private let mode = ModernSegmentedControl(labels: ["Материалы", "Где используется"], trackingMode: .selectOne, target: nil, action: nil)
   private let add = ModernButton(title: "Прикрепить…", target: nil, action: nil)
   private let open = ModernButton(title: "Открыть", target: nil, action: nil)
   private let remove = ModernButton(title: "Отвязать", target: nil, action: nil)
@@ -81,6 +81,8 @@ final class NativeAttachmentsController: NSWindowController, NSWindowDelegate, N
     scroll.backgroundColor = ModernPalette.canvas
     mode.identifier = NSUserInterfaceItemIdentifier("attachments.mode")
     mode.setAccessibilityIdentifier("attachments.mode"); mode.setAccessibilityLabel("Раздел прикреплений")
+    mode.presentation = .tabs
+    mode.font = .systemFont(ofSize: 13, weight: .medium)
     mode.selectedSegment = 0; mode.target = self; mode.action = #selector(changeAttachmentMode)
     mode.isHidden = !showUsages
     status.font = .systemFont(ofSize: 12); status.textColor = ModernPalette.muted
@@ -88,7 +90,7 @@ final class NativeAttachmentsController: NSWindowController, NSWindowDelegate, N
     status.identifier = NSUserInterfaceItemIdentifier("attachments.feedback"); status.setAccessibilityIdentifier("attachments.feedback")
     let definitions: [(ModernButton, String, Selector, ModernButton.Role)] = [
       (add, "attachments.add", #selector(addAttachment), .primary),
-      (open, "attachments.open", #selector(openSelected), .secondary),
+      (open, "attachments.open", #selector(openSelected), .plain),
       (remove, "attachments.remove", #selector(removeSelected), .plain),
       (closeButton, "attachments.close", #selector(closeClicked), .plain)]
     for (button, id, action, role) in definitions {
@@ -97,6 +99,7 @@ final class NativeAttachmentsController: NSWindowController, NSWindowDelegate, N
       button.identifier = NSUserInterfaceItemIdentifier(id); button.setAccessibilityIdentifier(id)
       button.setAccessibilityLabel(button.title)
       button.font = .systemFont(ofSize: 13, weight: .medium)
+      button.controlSize = .small
     }
     closeButton.keyEquivalent = "\u{1b}"
     let spacer = NSView(); spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)

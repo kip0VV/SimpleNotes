@@ -29,8 +29,13 @@ extension NotesApp {
   var readableNoteWidth: Bool {
     defaults.object(forKey: "noteReadableWidth") as? Bool ?? true
   }
-  @objc func toggleReadableNoteWidth() {
-    defaults.set(!readableNoteWidth, forKey: "noteReadableWidth")
+  @objc func toggleReadableNoteWidth() { setReadableNoteWidth(!readableNoteWidth) }
+  @objc func chooseReadableNoteWidth(_ sender: NSMenuItem) {
+    setReadableNoteWidth(sender.tag == 1)
+  }
+  func setReadableNoteWidth(_ readable: Bool) {
+    guard readableNoteWidth != readable else { return }
+    defaults.set(readable, forKey: "noteReadableWidth")
     applyNoteContentWidth()
     floatingWorkspace?.layout()
     lastPreviewPayload = nil

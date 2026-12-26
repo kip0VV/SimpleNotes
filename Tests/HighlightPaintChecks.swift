@@ -25,6 +25,17 @@ func runHighlightPaintChecks() throws {
   wait { notes.previewReady && notes.previewStatus.isHidden }
   precondition(notes.window.isVisible && notes.preview!.bounds.width > 500 &&
     notes.preview!.bounds.height > 200, "Paint fixture must have a visible viewport")
+  func js(_ script: String) -> Any? {
+    var done = false
+    var result: Any?
+    notes.preview!.evaluateJavaScript(script) { value, error in
+      precondition(error == nil, "Highlight fixture JS: \(String(describing: error))")
+      result = value; done = true
+    }
+    wait { done }
+    return result
+  }
+  _ = js("window.paintOriginal = document.querySelector('#body p').firstChild; window.paintHTML = document.getElementById('body').innerHTML; window.paintHeight = document.scrollingElement.scrollHeight; true")
   func find(_ query: String, expectedCount: Int) {
     var done = false
     let data = try! JSONSerialization.data(withJSONObject: [query, 0, false])
@@ -35,6 +46,12 @@ func runHighlightPaintChecks() throws {
       done = true
     }
     wait { done }
+    precondition(js("document.querySelector('#body p').firstChild === window.paintOriginal && document.getElementById('body').innerHTML === window.paintHTML && document.scrollingElement.scrollHeight === window.paintHeight") as? Bool == true,
+      "Active and cleared search preserve DOM identity, text and document height")
+    let overlayIsValid = expectedCount > 0
+      ? "(() => { const layer = document.querySelector('[data-note-find]'); return !!layer && !document.getElementById('body').contains(layer) && layer.getAttribute('aria-hidden') === 'true' && getComputedStyle(layer).pointerEvents === 'none'; })()"
+      : "!document.querySelector('[data-note-find]')"
+    precondition(js(overlayIsValid) as? Bool == true, "Paint layer is outside Markdown, noninteractive and removed on clear")
     // Let WebKit commit layout and raster updates before requesting a snapshot.
     RunLoop.current.run(until: Date().addingTimeInterval(0.2))
   }

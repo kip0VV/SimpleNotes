@@ -115,13 +115,15 @@ extension NotesApp {
   func favoriteButton(for note: URL) -> NSButton {
     let pinned = isFavorite(note)
     let title = pinned ? "Убрать из избранного" : "В избранное"
-    let button = NSButton(image: NSImage(systemSymbolName: pinned ? "star.fill" : "star", accessibilityDescription: title)!,
+    let button = ModernButton(image: NSImage(systemSymbolName: pinned ? "star.fill" : "star", accessibilityDescription: title)!,
       target: self, action: #selector(toggleFavoriteButton(_:)))
     button.identifier = NSUserInterfaceItemIdentifier(relativePath(note))
     button.isBordered = false
     button.toolTip = title
     button.setAccessibilityLabel(title)
     button.contentTintColor = pinned ? ModernPalette.accent : .secondaryLabelColor
+    button.iconTintOverride = button.contentTintColor
+    button.controlSize = .small
     return button
   }
   @objc private func toggleFavoriteButton(_ sender: NSButton) {
@@ -175,11 +177,7 @@ final class WorkspaceLibraryTrash: NSButton {
   override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { draggedNote(sender) != nil }
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     defer { highlight(false) }
-    guard var url = draggedNote(sender) else { return false }
-    if app.currentURL == url {
-      guard app.canLeaveNote(), let current = app.currentURL else { return false }
-      url = current
-    }
+    guard let url = draggedNote(sender) else { return false }
     return app.trashLibraryEntry(url, confirm: false)
   }
 }

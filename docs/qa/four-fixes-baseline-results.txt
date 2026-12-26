@@ -1,0 +1,24 @@
+PASS 1: Isolated application index ready
+PASS 2: Map closed by default
+PASS 3: Actual WebKit road map content rendered
+CAPTURE before/01-before-reading.png
+CAPTURE before/01a-note-menu.png
+PASS 4: Baseline actual map mounted
+CAPTURE before/02-open-bottom-map.png
+CAPTURE before/07-narrow-map.png
+CAPTURE before/06-narrow-reading.png
+PASS 5: Baseline Python is now open
+CAPTURE before/08-before-delete.png
+CAPTURE before/10-confirm-delete.png
+PASS 6: Actual NSAlert confirmation clicked: В Корзину
+PASS 7: Baseline selected synthetic note moved to fixture-private trash
+PASS 8: REPRODUCED: old deletion abandons previous note and enters blank editor
+CAPTURE before/11-after-delete.png
+PASS 9: Baseline board is created and active
+CAPTURE before/13-board-before-delete.png
+CAPTURE before/10-confirm-delete.png
+PASS 10: Actual NSAlert confirmation clicked: В Корзину
+PASS 11: Baseline deletion creates another active board
+PASS 12: REPRODUCED: old delete creates a different board identity
+CAPTURE before/14-board-after-delete.png
+POLISH BASELINE: 12 passed, 0 failed, captures=11

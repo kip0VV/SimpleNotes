@@ -1,4 +1,84 @@
-// Highlight text fragments safely without breaking the DOM structure.
+// Paint matches with ordinary backgrounds in a noninteractive viewport layer.
+// CSS Custom Highlight can register valid ranges yet fail to rasterize them
+// in native WebKit. Keep authored Markdown's DOM and reading anchors intact.
+let noteFindFragments = [], noteFindRects = [];
+let noteFindLayer = null, noteFindFrame = 0, noteFindGeometryDirty = false;
+function clearNoteFindPaint() {
+  if (noteFindFrame) cancelAnimationFrame(noteFindFrame);
+  noteFindFrame = 0;
+  noteFindFragments = []; noteFindRects = [];
+  noteFindGeometryDirty = false;
+  noteFindLayer?.remove(); noteFindLayer = null;
+}
+function measureNoteFindRanges() {
+  const scrollX = window.scrollX, scrollY = window.scrollY;
+  const clips = new Map(), boxes = [];
+  // Clip each fragment to its nested scrollports (code, tables, formulas),
+  // but not to the root viewport: root scrolling reuses cached geometry.
+  const clipFor = element => {
+    if (!element || element === document.body || element === document.documentElement)
+      return {left:-Infinity,right:Infinity,top:-Infinity,bottom:Infinity};
+    if (clips.has(element)) return clips.get(element);
+    const clip = {...clipFor(element.parentElement)};
+    const style = getComputedStyle(element);
+    if (style.overflowX !== 'visible' || style.overflowY !== 'visible') {
+      const rect = element.getBoundingClientRect();
+      if (style.overflowX !== 'visible') {
+        clip.left = Math.max(clip.left,rect.left+element.clientLeft);
+        clip.right = Math.min(clip.right,rect.left+element.clientLeft+element.clientWidth);
+      }
+      if (style.overflowY !== 'visible') {
+        clip.top = Math.max(clip.top,rect.top+element.clientTop);
+        clip.bottom = Math.min(clip.bottom,rect.top+element.clientTop+element.clientHeight);
+      }
+    }
+    clips.set(element,clip);
+    return clip;
+  };
+  for (const {range,current} of noteFindFragments) {
+    if (!range.startContainer.isConnected) continue;
+    const clip = clipFor(range.startContainer.parentElement);
+    for (const rect of range.getClientRects()) {
+      const x = Math.max(rect.left,clip.left), y = Math.max(rect.top,clip.top);
+      const width = Math.min(rect.right,clip.right)-x, height = Math.min(rect.bottom,clip.bottom)-y;
+      if (width > 0 && height > 0) boxes.push({x:x+scrollX,y:y+scrollY,width,height,current});
+    }
+  }
+  noteFindRects = boxes;
+}
+function paintNoteFindRanges() {
+  noteFindFrame = 0;
+  if (!noteFindLayer) return;
+  if (noteFindGeometryDirty) { measureNoteFindRanges();noteFindGeometryDirty = false; }
+  const layer = noteFindLayer, viewport = layer.getBoundingClientRect();
+  const scrollX = window.scrollX, scrollY = window.scrollY;
+  const visible = document.createDocumentFragment();
+  // Only allocate elements for visible matches. Main-document scrolling costs
+  // no Range layout work, even for thousands of matches in a long note.
+  for (const rect of noteFindRects) {
+    const x = rect.x-scrollX-viewport.left, y = rect.y-scrollY-viewport.top;
+    if (x+rect.width<=0 || y+rect.height<=0 || x>=viewport.width || y>=viewport.height) continue;
+    const box = document.createElement('span');
+    Object.assign(box.style,{position:'absolute',left:x+'px',top:y+'px',width:rect.width+'px',height:rect.height+'px',backgroundColor:rect.current?'rgba(255,150,35,.65)':'rgba(255,215,0,.35)'});
+    visible.appendChild(box);
+  }
+  layer.replaceChildren(visible);
+}
+function scheduleNoteFindPaint(remeasure) {
+  if (!noteFindLayer) return;
+  noteFindGeometryDirty ||= remeasure;
+  if (!noteFindFrame) noteFindFrame=requestAnimationFrame(paintNoteFindRanges);
+}
+window.addEventListener('resize',()=>scheduleNoteFindPaint(true),{passive:true});
+window.addEventListener('scroll',event=>{
+  const rootScroll=event.target===document || event.target===document.documentElement || event.target===window;
+  scheduleNoteFindPaint(!rootScroll);
+},{capture:true,passive:true});
+if (window.ResizeObserver) {
+  const observer = new ResizeObserver(()=>scheduleNoteFindPaint(true));
+  observer.observe(document.documentElement);observer.observe(document.body);
+}
+
 window.findInNote = (query, requestedIndex, scroll) => {
   // 1. Очищаем предыдущие результаты поиска
   if (window.CSS && CSS.highlights) {
@@ -9,13 +89,7 @@ window.findInNote = (query, requestedIndex, scroll) => {
     CSS.highlights.delete('note-matches');
     CSS.highlights.delete('note-current');
   }
-  document.querySelectorAll('[data-note-find]').forEach(mark => {
-    const parent = mark.parentNode;
-    if (parent) {
-      mark.replaceWith(...mark.childNodes);
-      parent.normalize();
-    }
-  });
+  clearNoteFindPaint();
   window.getSelection()?.removeAllRanges();
 
   if (!query.trim()) return {count:0,index:0};
@@ -45,7 +119,7 @@ window.findInNote = (query, requestedIndex, scroll) => {
   }
 
   // 3. Ищем совпадения
-  const ranges = [];
+  const ranges = [], fragmentsByMatch = [];
   const words = query.trim().split(/\s+/u).filter(Boolean);
   if (!words.length) return {count:0,index:0};
 
@@ -62,55 +136,39 @@ window.findInNote = (query, requestedIndex, scroll) => {
       range.setStart(first.node, found-first.start);
       range.setEnd(last.node, end-last.start);
       ranges.push(range);
+      const fragments=[];
+      for(let j=firstIndex;j<=lastIndex;j++){
+        const item=nodes[j],start=Math.max(found,item.start),finish=Math.min(end,item.end);
+        if(start>=finish)continue;
+        const fragment=document.createRange();fragment.setStart(item.node,start-item.start);fragment.setEnd(item.node,finish-item.start);
+        fragments.push(fragment);
+      }
+      fragmentsByMatch.push(fragments);
     }
   }
 
   const count = ranges.length;
   const index = count ? ((requestedIndex % count)+count)%count : 0;
-  let currentMark = null;
-
-  // 4. Подсветка
-  // Если браузер поддерживает CSS Custom Highlight API (macOS 12.3+), используем его (самый безопасный способ)
-  if (window.CSS && CSS.highlights) {
-    const matchesHighlight = new Highlight();
-    const currentHighlight = new Highlight();
-    ranges.forEach((range, i) => {
-      if (i === index) currentHighlight.add(range);
-      else matchesHighlight.add(range);
-    });
-    CSS.highlights.set('note-matches', matchesHighlight);
-    CSS.highlights.set('note-current', currentHighlight);
-    
-    // Для скролла нам все равно нужен элемент, поэтому используем Range
-    if (scroll && ranges[index]) {
-      const rect = ranges[index].getBoundingClientRect();
-      const root = document.scrollingElement;
-      const target = root.scrollTop + rect.top - window.innerHeight / 2;
-      root.scrollTop = Math.max(0, Math.min(target, root.scrollHeight - root.clientHeight));
-    }
-    return {count, index};
-  } 
-  
-  // Фоллбэк для старых версий: аккуратно оборачиваем в span
-  for (const range of [...ranges].reverse()) {
-    const mark = document.createElement('span');
-    mark.dataset.noteFind = String(ranges.indexOf(range));
-    mark.style.backgroundColor = mark.dataset.noteFind == index ? 'rgba(255,150,35,.65)' : 'rgba(255,215,0,.35)';
-    
-    // Вместо surroundContents (который падает) извлекаем и вставляем содержимое
-    const fragment = range.extractContents();
-    mark.appendChild(fragment);
-    range.insertNode(mark);
-    
-    if (mark.dataset.noteFind == index) currentMark = mark;
+  if (count) {
+    noteFindLayer = document.createElement('div');
+    noteFindLayer.setAttribute('aria-hidden','true');
+    noteFindLayer.dataset.noteFind='paint';
+    Object.assign(noteFindLayer.style,{position:'fixed',inset:'0',overflow:'hidden',pointerEvents:'none',zIndex:'1',userSelect:'none'});
+    // Keep dark ink dark on a light page and light ink light on a dark page.
+    noteFindLayer.style.mixBlendMode=document.documentElement.dataset.noteTheme==='dark'?'screen':'multiply';
+    document.body.appendChild(noteFindLayer);
+    noteFindFragments=fragmentsByMatch.flatMap((fragments,i)=>fragments.map(range=>({range,current:i===index})));
+    noteFindGeometryDirty=true;
   }
-
-  if (scroll && currentMark) {
-    const rect = currentMark.getBoundingClientRect();
-    const root = document.scrollingElement;
-    const target = root.scrollTop + rect.top - window.innerHeight / 2;
-    root.scrollTop = Math.max(0, Math.min(target, root.scrollHeight - root.clientHeight));
+  if (scroll && ranges[index]) {
+    const rect = ranges[index].getBoundingClientRect(),root=document.scrollingElement;
+    const target=root.scrollTop+rect.top-window.innerHeight/2;
+    // Search navigation explicitly owns the new reading position, even if a
+    // previous native viewport resize is still waiting for its final frame.
+    if (typeof userMayScrollReading==='function') userMayScrollReading();
+    root.scrollTop=Math.max(0,Math.min(target,root.scrollHeight-root.clientHeight));
+    if (typeof rememberNoteReadingAnchor==='function') rememberNoteReadingAnchor();
   }
-
+  if (count) paintNoteFindRanges();
   return {count,index};
 };

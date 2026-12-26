@@ -1,4 +1,5 @@
 import Cocoa
+import SwiftUI
 
 /// knota chrome uses logical macOS points. See docs/design-system.md.
 /// Do not apply these to document coordinates, saved layout geometry, or the
@@ -69,6 +70,7 @@ final class ModernButton: NSButton {
   var role = Role.plain { didSet { needsDisplay = true } }
   var showsSelection = false { didSet { needsDisplay = true } }
   var compactTitlebar = false { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+  var iconTintOverride: NSColor? { didSet { needsDisplay = true } }
   private var hovering = false
   private var pointerPressing = false
 
@@ -79,6 +81,28 @@ final class ModernButton: NSButton {
   override func drawFocusRingMask() {
     NSColor.black.setFill()
     NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: 6, yRadius: 6).fill()
+  }
+
+  /// Compact signed header commands share the exact same measured footprint.
+  /// Selection is a persistent, neutral mode only when explicitly requested.
+  func configureCompactCommand(selectedState: Bool = false) {
+    role = .plain
+    font = .systemFont(ofSize: 12, weight: .medium)
+    isBordered = false
+    controlSize = .small
+    compactTitlebar = true
+    showsSelection = selectedState
+    imagePosition = .imageLeading
+    setButtonType(selectedState ? .pushOnPushOff : .momentaryChange)
+    setContentHuggingPriority(.required, for: .horizontal)
+    setContentCompressionResistancePriority(.required, for: .horizontal)
+  }
+
+  func compactCommandWidth(for title: String, iconOnly: Bool = false) -> CGFloat {
+    let height = max(ModernSpacing.compactControl, (font?.pointSize ?? 12) + ModernSpacing.lg)
+    if iconOnly || title.isEmpty { return height }
+    let text = ceil((title as NSString).size(withAttributes: [.font: font ?? NSFont.systemFont(ofSize: 12, weight: .medium)]).width)
+    return text + 2 * ModernSpacing.dense + ModernSpacing.icon + ModernSpacing.xs
   }
 
   static func menuTrigger(_ label: String, target: AnyObject?, action: Selector?) -> ModernButton {
@@ -145,7 +169,7 @@ final class ModernButton: NSButton {
   private var iconWidth: CGFloat { image == nil ? 0 : hasTrailingImage ? 11 : 16 }
   private var iconGap: CGFloat { iconWidth == 0 || displayTitle.isEmpty ? 0 : hasTrailingImage ? ModernSpacing.dense : compactTitlebar ? ModernSpacing.xs : ModernSpacing.iconGap }
   override var intrinsicContentSize: NSSize {
-    let height: CGFloat = controlSize == .small ? ModernSpacing.compactControl : ModernSpacing.control
+    let height: CGFloat = max(controlSize == .small ? ModernSpacing.compactControl : ModernSpacing.control, (font?.pointSize ?? 12) + ModernSpacing.lg)
     let textWidth = (displayTitle as NSString).size(withAttributes: [.font: font ?? NSFont.systemFont(ofSize: 12, weight: .medium)]).width
     return NSSize(width: displayTitle.isEmpty ? height : ceil(textWidth) + (compactTitlebar ? ModernSpacing.md : ModernSpacing.xxl) + iconWidth + iconGap, height: height)
   }
@@ -158,34 +182,35 @@ final class ModernButton: NSButton {
   override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
   override func draw(_ dirtyRect: NSRect) {
     let selected = role != .menu && showsSelection && state == .on
+    let look = ModernControlColors(self)
     let hover = isHovering, pressed = isPressing
     var background: NSColor = .clear
     if role == .primary && isEnabled && isActiveWindow {
       // Brighten rather than darken the fill: the dark label keeps its AA contrast.
-      background = ModernPalette.accent.blended(withFraction: pressed ? 0.18 : hover ? 0.09 : 0,
-        of: .white) ?? ModernPalette.accent
+      background = look.accent.blended(withFraction: pressed ? 0.18 : hover ? 0.09 : 0,
+        of: .white) ?? look.accent
     } else if selected || role == .primary {
-      background = isEnabled && isActiveWindow ? ModernPalette.selection : ModernPalette.inactiveSelection
+      background = isEnabled && isActiveWindow ? look.accent.withAlphaComponent(0.15) : look.modeSelected
       if isEnabled && (hover || pressed) {
-        background = ModernPalette.accent.withAlphaComponent(pressed ? 0.27 : 0.22)
+        background = look.accent.withAlphaComponent(pressed ? 0.27 : 0.22)
       }
     } else if isEnabled && pressed {
-      background = ModernPalette.pressed
+      background = look.pressed
     } else if isEnabled && hover {
-      background = ModernPalette.hover
+      background = look.hover
     } else if role == .secondary {
-      background = ModernPalette.hover
+      background = look.hover
     }
     if background.alphaComponent > 0 {
       if ModernPalette.reduceTransparency {
-        background = ModernPalette.opaqueTint(background, over: ModernPalette.surface)
+        background = ModernPalette.opaqueTint(background, over: look.surface)
       }
       background.setFill()
       NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 7, yRadius: 7).fill()
     }
-    let color: NSColor = !isEnabled ? ModernPalette.muted.withAlphaComponent(0.5)
+    let color: NSColor = !isEnabled ? look.disabled
       : role == .primary && isActiveWindow ? ModernPalette.accentForeground : role == .danger ? .systemRed
-      : role == .muted && !hasTransientHighlight && !selected ? ModernPalette.muted : ModernPalette.text
+      : role == .muted && !hasTransientHighlight && !selected ? look.muted : look.text
     if role == .menu {
       // Draw the dots at natural size. Only a genuine hover/down can tint the
       // backdrop; stale selected or highlighted native state never latches it.
@@ -219,7 +244,7 @@ final class ModernButton: NSButton {
         y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
       // The small disclosure chevron is secondary to the title, not a
       // separate action; retain the entire existing button hit target.
-      let iconColor = hasTrailingImage && isEnabled && !selected && role != .primary ? ModernPalette.muted : color
+      let iconColor = (isEnabled ? iconTintOverride : nil) ?? (hasTrailingImage && isEnabled && !selected && role != .primary ? look.muted : color)
       let tinted = NSImage(size: size, flipped: false) { rect in
         image.draw(in: rect)
         iconColor.setFill()
@@ -238,6 +263,330 @@ final class ModernButton: NSButton {
     }
     if hasTrailingImage { drawIcon(at: x + displayedTextWidth + iconGap) }
 
+  }
+}
+
+/// The application uses two selection families, not a single filled native
+/// bezel: content tabs have one moving underline, tool modes a quiet surface.
+/// Preserve NSSegmentedControl's item/cell/target/action/AX model.
+final class ModernSegmentedControl: NSSegmentedControl {
+  enum Presentation { case tabs, modes }
+  var presentation = Presentation.modes {
+    didSet { invalidateIntrinsicContentSize(); needsLayout = true; needsDisplay = true; updateIndicator(animated: false) }
+  }
+  private let indicator = CALayer()
+  private var hoverSegment: Int?
+  private var pressedSegment: Int?
+  private var pressedOrigin: Int?
+  private var hoverTracking: NSTrackingArea?
+  private var didSetup = false
+  private var previousIndicatorSegment = -1
+  private var lastBounds = NSRect.zero
+  private var accessibilitySegments: [ModernSegmentAccessibility] = []
+  static var reduceMotionOverride: Bool?
+  static var reduceTransparencyOverride: Bool?
+
+  override var selectedSegment: Int {
+    didSet {
+      guard oldValue != selectedSegment else { return }
+      updateIndicator(animated: true)
+      needsDisplay = true
+      NSAccessibility.post(element: self, notification: .valueChanged)
+      for element in accessibilitySegments { NSAccessibility.post(element: element, notification: .valueChanged) }
+    }
+  }
+  override class var defaultFocusRingType: NSFocusRingType { .default }
+  override var focusRingMaskBounds: NSRect { bounds.insetBy(dx: 2, dy: 2) }
+  override func drawFocusRingMask() {
+    NSColor.black.setFill()
+    NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: 6, yRadius: 6).fill()
+  }
+  private var labelFont: NSFont { font ?? .systemFont(ofSize: 13, weight: .medium) }
+  private var active: Bool { window?.isKeyWindow == true && NSApp.isActive }
+  private var controlHeight: CGFloat { max(ModernSpacing.compactControl, ceil(labelFont.ascender - labelFont.descender + labelFont.leading) + ModernSpacing.md) }
+  private func naturalWidth(_ index: Int) -> CGFloat {
+    let label = label(forSegment: index) ?? ""
+    let titleWidth = ceil((label as NSString).size(withAttributes: [.font: labelFont]).width)
+    let imageWidth: CGFloat = image(forSegment: index) == nil ? 0 : ModernSpacing.icon + (label.isEmpty ? 0 : ModernSpacing.sm)
+    return max(ModernSpacing.compactControl, titleWidth + imageWidth + 2 * ModernSpacing.md)
+  }
+  override var intrinsicContentSize: NSSize {
+    let width = (0..<segmentCount).reduce(CGFloat.zero) { $0 + naturalWidth($1) }
+    return NSSize(width: width + CGFloat(max(0, segmentCount - 1)) * ModernSpacing.xs, height: controlHeight)
+  }
+  private func segmentFrames() -> [NSRect] {
+    guard segmentCount > 0 else { return [] }
+    let natural = (0..<segmentCount).map(naturalWidth)
+    let gap = ModernSpacing.xs
+    let available = max(0, bounds.width - CGFloat(segmentCount - 1) * gap)
+    let total = max(1, natural.reduce(0, +))
+    let factor = min(1, available / total)
+    let extra = max(0, available - total) / CGFloat(segmentCount)
+    var x = bounds.minX
+    return natural.map { width in
+      let rect = NSRect(x: x, y: bounds.minY, width: width * factor + extra, height: bounds.height)
+      x += rect.width + gap
+      return rect
+    }
+  }
+  private func index(at point: NSPoint) -> Int? { segmentFrames().firstIndex { $0.contains(point) } }
+  fileprivate func accessibleSegmentFrame(_ index: Int) -> NSRect {
+    let frames = segmentFrames()
+    guard let window, frames.indices.contains(index) else { return .zero }
+    return window.convertToScreen(convert(frames[index], to: nil))
+  }
+  override func isAccessibilityElement() -> Bool { true }
+  override func accessibilityRole() -> NSAccessibility.Role? { .radioGroup }
+  override func accessibilityChildren() -> [Any]? {
+    if accessibilitySegments.count != segmentCount {
+      accessibilitySegments = (0..<segmentCount).map { ModernSegmentAccessibility(owner: self, index: $0) }
+    }
+    return accessibilitySegments
+  }
+  override func accessibilitySelectedChildren() -> [Any]? {
+    (accessibilityChildren() ?? []).compactMap { $0 as? ModernSegmentAccessibility }.filter { $0.isAccessibilitySelected() }
+  }
+  fileprivate func accessibilityActivate(_ index: Int) -> Bool {
+    guard isEnabled, (0..<segmentCount).contains(index), isEnabled(forSegment: index) else { return false }
+    activate(index)
+    return true
+  }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if !didSetup {
+      didSetup = true; wantsLayer = true; layer?.addSublayer(indicator)
+      indicator.cornerRadius = 1; indicator.isHidden = true
+      indicator.actions = ["position": NSNull(), "bounds": NSNull(), "backgroundColor": NSNull(), "hidden": NSNull()]
+      focusRingType = .default
+    }
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+    if let window {
+      NotificationCenter.default.addObserver(self, selector: #selector(windowStateChanged), name: NSWindow.didResignKeyNotification, object: window)
+      NotificationCenter.default.addObserver(self, selector: #selector(windowStateChanged), name: NSWindow.didBecomeKeyNotification, object: window)
+    }
+    updateIndicator(animated: false)
+  }
+  @objc private func windowStateChanged() { hoverSegment = nil; pressedSegment = nil; pressedOrigin = nil; needsDisplay = true; updateIndicator(animated: false) }
+  override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true; updateIndicator(animated: false) }
+  override func layout() { super.layout(); if lastBounds != bounds { lastBounds = bounds; updateIndicator(animated: false) } }
+  private func updateIndicator(animated: Bool) {
+    guard didSetup else { return }
+    let frames = segmentFrames()
+    guard presentation == .tabs, frames.indices.contains(selectedSegment) else { indicator.isHidden = true; return }
+    let selected = frames[selectedSegment]
+    let desired = NSRect(x: selected.minX + ModernSpacing.sm, y: bounds.maxY - 3,
+      width: max(0, selected.width - 2 * ModernSpacing.sm), height: 2)
+    let old = indicator.presentation()?.frame ?? indicator.frame
+    let visibleBefore = !indicator.isHidden
+    let selectionChanged = previousIndicatorSegment != selectedSegment
+    if animated && !selectionChanged && desired == indicator.frame { return }
+    previousIndicatorSegment = selectedSegment
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    indicator.isHidden = false; indicator.frame = desired
+    indicator.backgroundColor = (active && isEnabled ? ModernControlColors(self).accent : ModernControlColors(self).muted).cgColor
+    CATransaction.commit()
+    indicator.removeAnimation(forKey: "modern.tabs.position")
+    let reduceMotion = Self.reduceMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let reduceTransparency = Self.reduceTransparencyOverride ?? ModernPalette.reduceTransparency
+    guard animated && visibleBefore && selectionChanged && !reduceMotion && !reduceTransparency && !old.isEmpty else { return }
+    let position = CABasicAnimation(keyPath: "position")
+    position.fromValue = CGPoint(x: old.midX, y: old.midY); position.toValue = indicator.position
+    let width = CABasicAnimation(keyPath: "bounds.size.width")
+    width.fromValue = old.width; width.toValue = desired.width
+    let transition = CAAnimationGroup(); transition.animations = [position, width]
+    transition.duration = 0.15; transition.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    indicator.add(transition, forKey: "modern.tabs.position")
+  }
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let hoverTracking { removeTrackingArea(hoverTracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+    hoverTracking = area; addTrackingArea(area)
+  }
+  override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+  override func mouseMoved(with event: NSEvent) {
+    hoverSegment = index(at: convert(event.locationInWindow, from: nil)); needsDisplay = true
+  }
+  override func mouseExited(with event: NSEvent) { hoverSegment = nil; needsDisplay = true }
+  // Native accessibility still operates the individual segments. Explicit
+  // hit-testing matches the custom content-sized geometry exactly.
+  override func mouseDown(with event: NSEvent) {
+    guard isEnabled, let index = index(at: convert(event.locationInWindow, from: nil)), isEnabled(forSegment: index) else { return }
+    window?.makeFirstResponder(self)
+    pressedOrigin = index; pressedSegment = index; needsDisplay = true
+  }
+  override func mouseDragged(with event: NSEvent) {
+    let hit = index(at: convert(event.locationInWindow, from: nil))
+    pressedSegment = hit == pressedOrigin ? hit : nil; needsDisplay = true
+  }
+  override func mouseUp(with event: NSEvent) {
+    let origin = pressedOrigin
+    pressedOrigin = nil; pressedSegment = nil; needsDisplay = true
+    if let origin, index(at: convert(event.locationInWindow, from: nil)) == origin { activate(origin) }
+  }
+  private func activate(_ index: Int) {
+    guard isEnabled, (0..<segmentCount).contains(index), isEnabled(forSegment: index) else { return }
+    switch trackingMode {
+    case .selectAny: setSelected(!isSelected(forSegment: index), forSegment: index)
+    default: selectedSegment = index
+    }
+    if let action { _ = NSApp.sendAction(action, to: target, from: self) }
+    if trackingMode == .momentary || trackingMode == .momentaryAccelerator { setSelected(false, forSegment: index) }
+    updateIndicator(animated: true); needsDisplay = true
+  }
+  override func keyDown(with event: NSEvent) {
+    guard isEnabled else { return }
+    let step = [123, 126].contains(event.keyCode) ? -1 : [124, 125].contains(event.keyCode) ? 1 : 0
+    if step != 0, segmentCount > 0, event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+      var index = max(0, selectedSegment)
+      for _ in 0..<segmentCount { index = (index + step + segmentCount) % segmentCount; if isEnabled(forSegment: index) { activate(index); break } }
+    } else if [36, 49, 76].contains(event.keyCode), event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+              selectedSegment >= 0 { activate(selectedSegment) }
+    else { super.keyDown(with: event) }
+  }
+  override func draw(_ dirtyRect: NSRect) {
+    // Native AX or cell-based selection can bypass the Swift property setter.
+    if presentation == .tabs && previousIndicatorSegment != selectedSegment { updateIndicator(animated: true) }
+    let look = ModernControlColors(self)
+    for (index, rect) in segmentFrames().enumerated() where rect.width > 0 {
+      let selected = isSelected(forSegment: index), enabled = isEnabled && isEnabled(forSegment: index)
+      let hovered = active && hoverSegment == index && enabled, pressed = active && pressedSegment == index && enabled
+      let back = pressed ? look.pressed : hovered ? look.hover : selected && presentation == .modes ? look.modeSelected : .clear
+      if back.alphaComponent > 0 {
+        let resolved = (Self.reduceTransparencyOverride ?? ModernPalette.reduceTransparency) ? ModernPalette.opaqueTint(back, over: look.surface) : back
+        resolved.setFill(); NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 2), xRadius: 7, yRadius: 7).fill()
+      }
+      let tint = !enabled ? look.disabled : selected || hovered ? look.text : look.muted
+      let paragraph = NSMutableParagraphStyle(); paragraph.alignment = .center; paragraph.lineBreakMode = .byTruncatingTail
+      let label = label(forSegment: index) ?? ""
+      let attributes: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: tint, .paragraphStyle: paragraph]
+      let size = (label as NSString).size(withAttributes: attributes)
+      let image = image(forSegment: index)
+      let iconWidth = image == nil ? CGFloat.zero : ModernSpacing.icon
+      let textWidth = min(ceil(size.width), max(0, rect.width - ModernSpacing.sm - iconWidth - (image != nil && !label.isEmpty ? ModernSpacing.sm : 0)))
+      let gap = image != nil && !label.isEmpty ? ModernSpacing.sm : 0
+      var x = rect.midX - (textWidth + iconWidth + gap) / 2
+      if let image { ModernControlColors.draw(image, color: tint, in: NSRect(x: x, y: rect.midY - iconWidth / 2, width: iconWidth, height: iconWidth)); x += iconWidth + gap }
+      (label as NSString).draw(in: NSRect(x: x, y: rect.midY - size.height / 2, width: textWidth, height: size.height), withAttributes: attributes)
+    }
+  }
+}
+
+/// Native radio semantics with exact custom hit regions rather than the
+/// private NSSegmentedCell's differently-sized accessibility rectangles.
+private final class ModernSegmentAccessibility: NSAccessibilityElement {
+  weak var owner: ModernSegmentedControl?
+  let index: Int
+  init(owner: ModernSegmentedControl, index: Int) {
+    self.owner = owner; self.index = index; super.init()
+    setAccessibilityElement(true); setAccessibilityRole(.radioButton); setAccessibilityParent(owner)
+  }
+  override func accessibilityLabel() -> String? {
+    guard let owner, (0..<owner.segmentCount).contains(index) else { return nil }
+    return owner.label(forSegment: index) ?? owner.image(forSegment: index)?.accessibilityDescription
+  }
+  override func accessibilityFrame() -> NSRect { owner?.accessibleSegmentFrame(index) ?? .zero }
+  override func isAccessibilitySelected() -> Bool { owner?.isSelected(forSegment: index) == true }
+  override func accessibilityValue() -> Any? { NSNumber(value: isAccessibilitySelected()) }
+  override func isAccessibilityEnabled() -> Bool { owner?.isEnabled == true && owner?.isEnabled(forSegment: index) == true }
+  override func accessibilityPerformPress() -> Bool { owner?.accessibilityActivate(index) == true }
+}
+
+/// Resolve chrome against the control's effective appearance. Canvas tools can
+/// intentionally be light inside dark chrome; no global accent is overwritten.
+struct ModernControlColors {
+  let surface, text, muted, line, accent, hover, pressed, modeSelected, disabled: NSColor
+  init(_ view: NSView) {
+    let dark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let match = dark == ModernPalette.dark
+    surface = match ? ModernPalette.surface : ModernPalette.color(dark ? "#262629" : "#FAFAFB")
+    text = match ? ModernPalette.text : ModernPalette.color(dark ? "#EEEEF0" : "#242630")
+    muted = match ? ModernPalette.muted : ModernPalette.color(dark ? "#A0A0AA" : "#656973")
+    line = match ? ModernPalette.line : ModernPalette.color(dark ? "#38383D" : "#E3E5EA")
+    accent = match ? ModernPalette.accent : ModernPalette.color(dark ? "#9A85E8" : "#497FE0")
+    hover = dark ? .white.withAlphaComponent(0.07) : .black.withAlphaComponent(0.05)
+    pressed = dark ? .white.withAlphaComponent(0.13) : .black.withAlphaComponent(0.11)
+    modeSelected = dark ? .white.withAlphaComponent(0.14) : .black.withAlphaComponent(0.10)
+    disabled = muted.blended(withFraction: 0.24, of: surface) ?? muted
+  }
+  static func draw(_ image: NSImage, color: NSColor, in available: NSRect) {
+    let factor = min(available.width / max(1, image.size.width), available.height / max(1, image.size.height))
+    let size = NSSize(width: image.size.width * factor, height: image.size.height * factor)
+    let rect = NSRect(x: available.midX - size.width / 2, y: available.midY - size.height / 2, width: size.width, height: size.height)
+    if !image.isTemplate { image.draw(in: rect); return }
+    let tinted = NSImage(size: size, flipped: false) { drawing in
+      image.draw(in: drawing); color.setFill(); drawing.fill(using: .sourceAtop); return true
+    }
+    tinted.draw(in: rect)
+  }
+}
+
+/// Match AppKit's quiet action hierarchy in the existing SwiftUI day planner.
+/// Button still owns its keyboard shortcut and accessibility action.
+struct ModernSwiftButtonStyle: ButtonStyle {
+  enum Role { case plain, secondary, primary, icon, row }
+  var role: Role = .plain
+  var accent: Color = Color(nsColor: ModernPalette.accent)
+  func makeBody(configuration: Configuration) -> some View { ButtonContent(configuration: configuration, role: role, accent: accent) }
+  private struct ButtonContent: View {
+    let configuration: Configuration
+    let role: Role
+    let accent: Color
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.isFocused) private var focused
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var hovering = false
+    var body: some View {
+      let dark = scheme == .dark
+      let neutral = dark ? Color.white : Color.black
+      let fill: Color = !enabled ? (role == .primary ? neutral.opacity(0.07) : .clear)
+        : role == .primary ? accent : configuration.isPressed ? neutral.opacity(0.13)
+        : hovering ? neutral.opacity(0.07) : role == .secondary ? neutral.opacity(0.045) : .clear
+      let foreground: Color = !enabled ? .secondary : role == .primary ? Color(nsColor: ModernPalette.accentForeground) : .primary
+      let background = reduceTransparency && fill != .clear
+        ? Color(nsColor: ModernPalette.opaqueTint(NSColor(fill), over: ModernPalette.surface)) : fill
+      configuration.label
+        .foregroundStyle(foreground)
+        .padding(.horizontal, role == .icon || role == .row ? 0 : ModernSpacing.md)
+        .frame(minHeight: role == .row ? 0 : ModernSpacing.compactControl)
+        .background(background, in: RoundedRectangle(cornerRadius: 7))
+        .overlay {
+          RoundedRectangle(cornerRadius: 7).strokeBorder(focused && enabled ? accent : .clear, lineWidth: 1.25)
+            .allowsHitTesting(false)
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+    }
+  }
+}
+
+/// Shared D-family selector for SwiftUI editing forms. Same native pop-up and
+/// action/keyboard/VoiceOver semantics as settings or calendar editors.
+final class ModernPickerCoordinator: NSObject {
+  var change: ((Int) -> Void)?
+  @objc func selected(_ sender: NSPopUpButton) { change?(sender.indexOfSelectedItem) }
+}
+struct ModernSwiftPicker<Value: Hashable>: NSViewRepresentable {
+  let label: String
+  let choices: [(String, Value)]
+  @Binding var selection: Value
+  func makeCoordinator() -> ModernPickerCoordinator { ModernPickerCoordinator() }
+  func makeNSView(context: Context) -> ModernPopUpButton {
+    let pop = ModernPopUpButton(frame: .zero, pullsDown: false)
+    pop.controlSize = .small; pop.font = .systemFont(ofSize: 12, weight: .medium)
+    pop.setAccessibilityLabel(label); pop.target = context.coordinator
+    pop.action = #selector(ModernPickerCoordinator.selected(_:))
+    return pop
+  }
+  func updateNSView(_ pop: ModernPopUpButton, context: Context) {
+    let titles = choices.map(\.0)
+    if pop.itemArray.map(\.title) != titles { pop.removeAllItems(); pop.addItems(withTitles: titles); pop.invalidateIntrinsicContentSize() }
+    if let index = choices.firstIndex(where: { $0.1 == selection }), pop.indexOfSelectedItem != index { pop.selectItem(at: index) }
+    pop.isEnabled = context.environment.isEnabled
+    context.coordinator.change = { index in if choices.indices.contains(index) { selection = choices[index].1 } }
+    pop.needsDisplay = true
   }
 }
 

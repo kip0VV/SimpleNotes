@@ -4,6 +4,19 @@ import WebKit
 extension NotesApp {
   private var previewNoteIdentity: String { currentURL?.standardizedFileURL.path ?? "draft" }
 
+  func restorePendingMapReadingPosition() {
+    guard let pending = pendingMapReadingPosition, pending.identity == previewNoteIdentity,
+      previewReady, mode.selectedSegment == 1, let view = preview else { return }
+    let identity = (try? JSONSerialization.data(withJSONObject: [pending.identity])).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+    let generation = previewRenderGeneration
+    view.evaluateJavaScript("window.restoreMapReadingPosition(\(identity)[0], \(pending.position.json))") { [weak self] result, error in
+      guard let self, self.preview === view, self.previewRenderGeneration == generation,
+        error == nil, result as? Bool == true,
+        self.pendingMapReadingPosition?.identity == pending.identity else { return }
+      self.pendingMapReadingPosition = nil
+    }
+  }
+
   func jumpToReadingHeading(line: Int) {
     guard mode.selectedSegment == 1, line >= 0 else { return }
     pendingPreviewHeading = (line, previewNoteIdentity)
@@ -59,6 +72,7 @@ extension NotesApp {
       }
       let configuration = WKWebViewConfiguration()
       configuration.userContentController.add(TaskToggleHandler(owner: self), name: "taskToggle")
+      configuration.userContentController.add(MapReadingPositionHandler(owner: self), name: "mapReadingPosition")
       let webView = WKWebView(frame: .zero, configuration: configuration)
       webView.translatesAutoresizingMaskIntoConstraints = false
       webView.setValue(false, forKey: "drawsBackground")
@@ -79,7 +93,6 @@ extension NotesApp {
       webView.pageZoom = noteZoom
       let html = """
         <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; font-src data:"><style>
-        ::highlight(note-matches){background:rgba(255,215,0,.35)}::highlight(note-current){background:rgba(255,150,35,.65)}
         \(mathCSS)
         \(colorsCSS)
         .katex-display{overflow-x:auto;overflow-y:hidden;padding:.25em 0}.katex{overflow-wrap:normal}.math-error{color:var(--note-accent);white-space:pre-wrap}
@@ -128,8 +141,37 @@ extension NotesApp {
         // WebKit can rewrap hundreds of lines when the native library panel
         // changes the viewport. Keep a live DOM range across the resize event,
         // before the next paint, without rerendering Markdown or delaying UI.
-        let noteReadingWidth=document.scrollingElement.clientWidth;
+        function noteReadingLayoutKey(){
+          const root=document.scrollingElement,rect=document.body.getBoundingClientRect();
+          return [root.clientWidth,root.clientHeight,root.scrollHeight,rect.width,rect.height].join(':');
+        }
+        let noteReadingLayout=noteReadingLayoutKey();
         let noteReadingAnchor=null,noteReadingRestoredY=null;
+        let noteReadingResizeFrame=0,noteReadingResizePasses=0;
+        let noteReadingResizeDeadline=0,noteReadingResizeOffsets=[];
+        function cancelNoteReadingResize(){
+          if(noteReadingResizeFrame)cancelAnimationFrame(noteReadingResizeFrame);
+          noteReadingResizeFrame=0;noteReadingResizePasses=0;
+          noteReadingResizeDeadline=0;noteReadingResizeOffsets=[];
+        }
+        function recordNoteReadingResizeOffset(y){
+          if(!noteReadingResizeOffsets.some(value=>Math.abs(value-y)<1)){
+            noteReadingResizeOffsets.push(y);
+            if(noteReadingResizeOffsets.length>8)noteReadingResizeOffsets.shift();
+          }
+        }
+        function beginNoteReadingResize(layout){
+          if(!noteReadingResizeFrame)noteReadingResizeOffsets=[];
+          noteReadingLayout=layout;noteReadingResizePasses=3;
+          // A background WebKit view can throttle animation frames. A pending
+          // verification must not own every subsequent scroll indefinitely.
+          noteReadingResizeDeadline=performance.now()+250;
+          recordNoteReadingResizeOffset(document.scrollingElement.scrollTop);
+        }
+        function resizeOwnsNoteReadingOffset(){
+          const y=document.scrollingElement.scrollTop;
+          return performance.now()<=noteReadingResizeDeadline&&noteReadingResizeOffsets.some(value=>Math.abs(value-y)<1.5);
+        }
         function captureNoteReadingAnchor(){
           const root=document.scrollingElement, body=document.getElementById('body');
           if(root.scrollTop<=1)return {top:true};
@@ -157,45 +199,90 @@ extension NotesApp {
           return block?{block,offset:block.getBoundingClientRect().top}:null;
         }
         function rememberNoteReadingAnchor(){
-          noteReadingWidth=document.scrollingElement.clientWidth;
+          cancelNoteReadingResize();noteReadingLayout=noteReadingLayoutKey();
           noteReadingAnchor=captureNoteReadingAnchor();noteReadingRestoredY=null;
+          if(renderedIdentity){
+            const body=document.getElementById('body'), anchor=noteReadingAnchor;
+            let node=anchor?.range?.startContainer??anchor?.block, path=[];
+            while(node&&node!==body){
+              const parent=node.parentNode;if(!parent){path=[];break;}
+              path.unshift(Array.prototype.indexOf.call(parent.childNodes,node));node=parent;
+            }
+            if(node!==body)path=[];
+            const position={identity:renderedIdentity,y:document.scrollingElement.scrollTop,path,
+              offset:anchor?.offset??0};
+            if(anchor?.range)position.character=anchor.range.startOffset;
+            window.webkit.messageHandlers.mapReadingPosition.postMessage(position);
+          }
         }
         function restoreNoteReadingAnchor(){
           const root=document.scrollingElement, anchor=noteReadingAnchor;
           if(!anchor)return;
-          if(anchor.top){root.scrollTop=0;noteReadingRestoredY=root.scrollTop;return;}
+          if(anchor.top){root.scrollTop=0;noteReadingRestoredY=root.scrollTop;recordNoteReadingResizeOffset(root.scrollTop);return;}
           const rect=anchor.range?.startContainer.isConnected?anchor.range.getBoundingClientRect():
             anchor.block?.isConnected?anchor.block.getBoundingClientRect():null;
           if(!rect)return;
-          root.scrollTop+=rect.top-anchor.offset;
+          if(Math.abs(rect.top-anchor.offset)>0.25)root.scrollTop+=rect.top-anchor.offset;
           noteReadingRestoredY=root.scrollTop;
+          recordNoteReadingResizeOffset(root.scrollTop);
+        }
+        function verifyNoteReadingResize(){
+          const layout=noteReadingLayoutKey();
+          if(layout!==noteReadingLayout)beginNoteReadingResize(layout);
+          else if(!resizeOwnsNoteReadingOffset()){
+            // A new scroll can occur before its scroll event is delivered.
+            // Do not snap back to the previous section in that animation frame.
+            noteReadingResizeFrame=0;rememberNoteReadingAnchor();scheduleNoteScroll();return;
+          }
+          noteReadingResizeFrame=0;
+          // WebKit can deliver viewport resize, body reflow and the final
+          // scrolling-tree update on distinct frames. Keep the same pre-
+          // reflow DOM range until geometry and corrected scroll settle.
+          restoreNoteReadingAnchor();scheduleNoteScroll();
+          if(--noteReadingResizePasses>0)noteReadingResizeFrame=requestAnimationFrame(verifyNoteReadingResize);
         }
         function noteReadingDidResize(){
-          const width=document.scrollingElement.clientWidth;
-          if(width!==noteReadingWidth){
-            noteReadingWidth=width;
-            restoreNoteReadingAnchor();
+          const layout=noteReadingLayoutKey();
+          if(layout!==noteReadingLayout){
+            beginNoteReadingResize(layout);restoreNoteReadingAnchor();
+            if(!noteReadingResizeFrame)noteReadingResizeFrame=requestAnimationFrame(verifyNoteReadingResize);
           }
           scheduleNoteScroll();
         }
+        function userMayScrollReading(){
+          // A real user gesture takes ownership immediately, not after the
+          // resize verification frames. Its next scroll establishes a new range.
+          cancelNoteReadingResize();noteReadingLayout=noteReadingLayoutKey();noteReadingRestoredY=null;
+        }
+        window.addEventListener('wheel',userMayScrollReading,{passive:true});
+        window.addEventListener('touchstart',userMayScrollReading,{passive:true});
+        window.addEventListener('keydown',event=>{
+          if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))userMayScrollReading();
+        });
         window.addEventListener('scroll',()=>{
           const root=document.scrollingElement;
-          if(root.clientWidth!==noteReadingWidth){noteReadingDidResize();return;}
-          // Ignore the scroll event produced by our own correction so repeated
-          // resize ticks use the same logical character instead of drifting.
+          if(noteReadingLayoutKey()!==noteReadingLayout){noteReadingDidResize();return;}
+          // Resize-induced scroll callbacks can arrive after the resize
+          // event, even with the native tree's previous pixel offset.
+          if(noteReadingResizeFrame){
+            if(resizeOwnsNoteReadingOffset()){restoreNoteReadingAnchor();scheduleNoteScroll();return;}
+            // Only offsets observed during this geometry change belong to the
+            // resize, not an unrelated reading/search/assistive scroll jump.
+            rememberNoteReadingAnchor();scheduleNoteScroll();return;
+          }
           if(noteReadingRestoredY!==null&&Math.abs(root.scrollTop-noteReadingRestoredY)<1){scheduleNoteScroll();return;}
           rememberNoteReadingAnchor();scheduleNoteScroll();
         },{passive:true});
         window.addEventListener('resize',noteReadingDidResize,{passive:true});
         if(window.ResizeObserver){
-          const watch=new ResizeObserver(scheduleNoteScroll);
-          watch.observe(document.body);
+          const watch=new ResizeObserver(noteReadingDidResize);
+          watch.observe(document.documentElement);watch.observe(document.body);
         }
         noteScrollThumb.addEventListener('pointerdown',event=>{
           if(event.button!==0)return;
           const {root,range,travel}=noteScrollMetrics();
           if(range<=0||travel<=0)return;
-          event.preventDefault();
+          event.preventDefault();userMayScrollReading();
           noteScrollThumb.setPointerCapture(event.pointerId);
           noteScrollDrag={id:event.pointerId,y:event.clientY,start:root.scrollTop,range,travel};
           noteScrollThumb.classList.add('dragging');
@@ -252,10 +339,32 @@ extension NotesApp {
         window.jumpToSourceHeading=line=>{
           const target=document.querySelector('#body [data-source-heading="'+line+'"]');
           if(!target)return false;
-          target.scrollIntoView({block:'start',behavior:'instant'});
+          target.scrollIntoView({block:'start',behavior:'instant'});rememberNoteReadingAnchor();
           return true;
         };
-        window.renderNote=(note,theme,revision,generation)=>{
+        function applyStoredReadingPosition(position){
+          if(!position||!Number.isFinite(position.y))return;
+          const root=document.scrollingElement, body=document.getElementById('body');
+          let node=body;
+          for(const index of (Array.isArray(position.path)?position.path:[])){
+            node=node?.childNodes[index];if(!node)break;
+          }
+          let rect=null;
+          if(node&&node!==body){
+            if(node.nodeType===Node.TEXT_NODE&&Number.isInteger(position.character)&&node.length){
+              const offset=Math.min(position.character,node.length-1), range=document.createRange();
+              range.setStart(node,offset);range.setEnd(node,offset+1);rect=range.getBoundingClientRect();
+            }else if(node.nodeType===Node.ELEMENT_NODE){rect=node.getBoundingClientRect();}
+          }
+          if(rect&&rect.height>0&&Number.isFinite(position.offset)){
+            root.scrollTop+=rect.top-position.offset;
+          }else root.scrollTop=Math.max(0,position.y);
+        }
+        window.restoreMapReadingPosition=(identity,position)=>{
+          if(identity!==renderedIdentity||!position)return false;
+          applyStoredReadingPosition(position);rememberNoteReadingAnchor();return true;
+        };
+        window.renderNote=(note,theme,revision,generation,restorePosition)=>{
           renderedGeneration=generation;
           authoredNoteLinkAttributes=new WeakMap();
           const position=renderedIdentity===note[3]?window.scrollY:0;
@@ -280,12 +389,13 @@ extension NotesApp {
             tokens[i].attrJoin('class','task-item');
           }
           const body=document.getElementById('body');
+          clearNoteFindPaint();
           body.innerHTML=parser.renderer.render(tokens,parser.options,{});
           document.getElementById('empty-note').hidden=Boolean(note[0].trim());
           const first=body.firstElementChild;
           const norm=value=>value.trim().normalize('NFC').toLowerCase();
           title.hidden=!note[1].trim()||Boolean(first&&first.tagName.match(/^H[1-6]$/)&&norm(first.textContent)===norm(note[1]));
-          window.scrollTo(0,position);
+          if(restorePosition)applyStoredReadingPosition(restorePosition);else window.scrollTo(0,position);
           rememberNoteReadingAnchor();
           scheduleNoteScroll();
           document.querySelectorAll('#body a[href^="#"]').forEach(link=>{
@@ -295,7 +405,7 @@ extension NotesApp {
               try { id=decodeURIComponent(link.getAttribute('href').slice(1)).normalize('NFC'); }
               catch (_) { return; }
               const target=document.getElementById(id);
-              if(target)target.scrollIntoView({block:'start'});
+              if(target){target.scrollIntoView({block:'start'});rememberNoteReadingAnchor();}
             });
           });
           document.querySelectorAll('input[data-line]').forEach(input=>{
@@ -336,6 +446,7 @@ extension NotesApp {
       let styleJSON = String(decoding: styleData, as: UTF8.self).replacingOccurrences(of: "<", with: "\\u003c")
       let contentKey = styleJSON + json + theme + (currentURL?.path ?? "draft")
       guard contentKey != lastPreviewPayload else {
+        restorePendingMapReadingPosition()
         jumpInRenderedPreview()
         refreshLinkAvailability()
         return
@@ -345,7 +456,9 @@ extension NotesApp {
       let generation = previewRenderGeneration
       showPreviewLoading(immediately: coverImmediately)
       if !updatingTask || previewRevision.isEmpty { previewRevision = UUID().uuidString }
-      let payload = "var s=\(styleJSON);document.documentElement.style.setProperty('--note-accent',s.accent);document.body.style.fontFamily=s.font;document.body.style.fontSize=s.size+'px';document.documentElement.style.backgroundColor=s.background;document.body.style.backgroundColor=s.background;document.body.style.color=s.foreground;document.body.dataset.noteWidth=s.readableWidth?'readable':'full';window.renderNote(\(json), '\(theme)', '\(previewRevision)', \(generation))"
+      let restorePosition = pendingMapReadingPosition.flatMap { $0.identity == previewNoteIdentity ? $0.position : nil }
+      let restoreArgument = restorePosition?.json ?? "null"
+      let payload = "var s=\(styleJSON);document.documentElement.style.setProperty('--note-accent',s.accent);document.body.style.fontFamily=s.font;document.body.style.fontSize=s.size+'px';document.documentElement.style.backgroundColor=s.background;document.body.style.backgroundColor=s.background;document.body.style.color=s.foreground;document.body.dataset.noteWidth=s.readableWidth?'readable':'full';window.renderNote(\(json), '\(theme)', '\(previewRevision)', \(generation), \(restoreArgument))"
       let renderingView = preview
       renderingView?.evaluateJavaScript(payload) { [weak self] _, error in
         guard let self = self, generation == self.previewRenderGeneration,
@@ -357,6 +470,10 @@ extension NotesApp {
           self.finishPreviewLoading(error: true)
         } else {
           self.previewRecoveryAttempts = 0
+          if restorePosition != nil, self.pendingMapReadingPosition?.identity == self.previewNoteIdentity {
+            self.pendingMapReadingPosition = nil
+          }
+          self.restorePendingMapReadingPosition()
           self.updateNoteFind()
           self.jumpInRenderedPreview()
           self.refreshLinkAvailability()

@@ -338,26 +338,103 @@ final class NotesTextView: NSTextView {
 // Keeps NSPopUpButton's item model and public selection/action API; only the
 // transient menu presentation is replaced.
 final class ModernPopUpButton: NSPopUpButton {
+  private var hovering = false
+  private var hoverTracking: NSTrackingArea?
+  private var menuItem: NSMenuItem? {
+    guard numberOfItems > 0 else { return nil }
+    return pullsDown ? item(at: 0) : selectedItem ?? item(at: 0)
+  }
+  private var labelFont: NSFont { font ?? .systemFont(ofSize: 13, weight: .medium) }
+  private var displayTitle: String { menuItem?.title ?? "" }
+  private var isHovering: Bool { isEnabled && hovering && window?.isKeyWindow == true && NSApp.isActive }
+  override class var defaultFocusRingType: NSFocusRingType { .default }
+  override var focusRingMaskBounds: NSRect { bounds.insetBy(dx: 2, dy: 2) }
+  override func drawFocusRingMask() {
+    NSColor.black.setFill()
+    NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: 7, yRadius: 7).fill()
+  }
+  override var intrinsicContentSize: NSSize {
+    let choices = pullsDown ? [displayTitle] : itemArray.map(\.title)
+    let ideal = choices.map { ceil(($0 as NSString).size(withAttributes: [.font: labelFont]).width) }.max() ?? 0
+    let icon: CGFloat = menuItem?.image == nil ? 0 : ModernSpacing.icon + ModernSpacing.sm
+    let height = max(controlSize == .small ? ModernSpacing.compactControl : ModernSpacing.control,
+      ceil(labelFont.ascender - labelFont.descender + labelFont.leading) + ModernSpacing.md)
+    // Width follows content but a file name cannot consume the entire form.
+    return NSSize(width: min(320, max(ModernSpacing.compactControl, ideal + icon + ModernSpacing.xxl + 11 + ModernSpacing.sm)), height: height)
+  }
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let hoverTracking { removeTrackingArea(hoverTracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+    hoverTracking = area; addTrackingArea(area)
+  }
+  override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
+  override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+    super.viewWillMove(toWindow: newWindow); hovering = false
+  }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let window {
+      NotificationCenter.default.addObserver(self, selector: #selector(clearHover), name: NSWindow.didResignKeyNotification, object: window)
+      NotificationCenter.default.addObserver(self, selector: #selector(clearHover), name: NSWindow.didBecomeKeyNotification, object: window)
+    }
+  }
+  @objc private func clearHover() { hovering = false; needsDisplay = true }
+  override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+  override func draw(_ dirtyRect: NSRect) {
+    let look = ModernControlColors(self)
+    let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 7, yRadius: 7)
+    let backdrop = isHovering ? look.hover : isBordered ? look.hover.withAlphaComponent(0.035) : .clear
+    if backdrop.alphaComponent > 0 {
+      let fill = ModernPalette.reduceTransparency ? ModernPalette.opaqueTint(backdrop, over: look.surface) : backdrop
+      fill.setFill(); outline.fill()
+    }
+    if isBordered {
+      look.line.setStroke(); outline.lineWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1 : 0.75; outline.stroke()
+    }
+    let textColor = isEnabled ? look.text : look.disabled
+    let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byTruncatingTail
+    let attributes: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: textColor, .paragraphStyle: paragraph]
+    let size = (displayTitle as NSString).size(withAttributes: attributes)
+    var x: CGFloat = ModernSpacing.sm
+    let image = menuItem?.image
+    if let image {
+      ModernControlColors.draw(image, color: textColor, in: NSRect(x: x, y: bounds.midY - 8, width: 16, height: 16)); x += 16 + ModernSpacing.xs
+    }
+    // Always retain the complete control hit target; chevron is a visual hint
+    // following the actual displayed title, not a second tiny button.
+    let arrowGap = ModernSpacing.dense, arrowWidth: CGFloat = 10
+    let width = min(ceil(size.width), max(0, bounds.width - x - arrowGap - arrowWidth - ModernSpacing.sm))
+    if width > 0 { (displayTitle as NSString).draw(in: NSRect(x: x, y: bounds.midY - size.height / 2, width: width, height: size.height), withAttributes: attributes) }
+    let chevron = NSBezierPath()
+    let arrowX = x + width + arrowGap
+    let cy = bounds.midY
+    let upward: CGFloat = (isFlipped ? -2 : 2) * (ModernDropdown.isPresenting(anchoredAt: self) ? -1 : 1)
+    chevron.move(to: NSPoint(x: arrowX + 1, y: cy + upward)); chevron.line(to: NSPoint(x: arrowX + 5, y: cy - upward)); chevron.line(to: NSPoint(x: arrowX + 9, y: cy + upward))
+    chevron.lineCapStyle = .round; chevron.lineJoinStyle = .round; chevron.lineWidth = 1.15
+    (isEnabled ? look.muted : look.disabled).setStroke(); chevron.stroke()
+  }
   override func mouseDown(with event: NSEvent) {
     guard isEnabled else { return }
+    // Keep native focus/selection semantics; menu owns the originating
+    // responder until Escape, outside click, or choosing a value.
     performClick(nil)
   }
-
   override func performClick(_ sender: Any?) {
     guard isEnabled, let menu else { return }
+    hovering = false; needsDisplay = true
     ModernDropdown.present(menu: menu, anchor: self, owner: self)
   }
-
   override func keyDown(with event: NSEvent) {
-    if [36, 49, 76, 125, 126].contains(event.keyCode) {
-      performClick(nil)
-    } else { super.keyDown(with: event) }
+    if [36, 49, 76, 125, 126].contains(event.keyCode) { performClick(nil) }
+    else { super.keyDown(with: event) }
   }
-
   override func accessibilityPerformPress() -> Bool {
     guard isEnabled else { return false }
-    performClick(nil)
-    return true
+    performClick(nil); return true
   }
 }
 
@@ -408,6 +485,8 @@ final class ModernDropdown: NSObject {
     present(menu: menu, anchor: anchor, owner: nil, skipFirst: skipFirst,
             appearance: appearance, preferredEdge: preferredEdge)
   }
+
+  static func isPresenting(anchoredAt anchor: NSView) -> Bool { current?.anchor === anchor }
 
   static func dismiss(anchoredAt anchor: NSView) {
     if let current, current.anchor === anchor { current.dismiss(restore: true) }
@@ -464,6 +543,7 @@ final class ModernDropdown: NSObject {
     open(menu)
     guard !rows.isEmpty else { closeMenus(); return }
     Self.current = self
+    owner?.needsDisplay = true
     parent.addChildWindow(panel, ordered: .above)
     let reduceMotion = Self.reduceMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     let reduceTransparency = Self.reduceTransparencyOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
@@ -677,6 +757,7 @@ final class ModernDropdown: NSObject {
     lifecycleTokens.forEach(NotificationCenter.default.removeObserver)
     lifecycleTokens.removeAll()
     if Self.current === self { Self.current = nil }
+    owner?.needsDisplay = true
     parent?.removeChildWindow(panel)
     panel.orderOut(nil)
     (anchor as? ModernButton)?.resetTransientHighlight()

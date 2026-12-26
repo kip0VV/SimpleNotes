@@ -22,7 +22,7 @@ cp -R "$repo/Sources" "$tmp/Sources"
 cp "$repo/Tests/WidgetJournalProcesses/main.swift" "$tmp/main.swift"
 source_files=()
 while IFS= read -r -d '' source_file; do source_files+=("$source_file"); done < <(find "$tmp/Sources" -name '*.swift' ! -name main.swift -print0)
-xcrun swiftc -swift-version 5 -module-cache-path "$tmp/module-cache" "${source_files[@]}" "$tmp/main.swift" \
+xcrun swiftc -whole-module-optimization -num-threads 3 -swift-version 5 -module-cache-path "$tmp/module-cache" "${source_files[@]}" "$tmp/main.swift" \
   -framework Cocoa -framework WebKit -framework QuartzCore -framework Carbon -framework UserNotifications \
   -framework CoreML -framework EventKit -o "$app/Contents/MacOS/WidgetJournalProcesses"
 for phase in seed-host closed-widget reconcile-host stale-widget publish-new-host new-root-widget final-host; do

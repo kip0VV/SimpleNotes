@@ -128,6 +128,12 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   lazy var colorTransformContext = Self.makeColorTransformContext()
   var terminationWaitingForSave = false
   var saveInProgress = false
+  // The actual menu/drag transaction has one filesystem side-effect boundary.
+  // Native QA substitutes a private fixture trash; production always uses Finder's Trash.
+  var moveLibraryItemToTrash: (URL) throws -> Void = { url in
+    try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+  }
+
   let saveQueue = DispatchQueue(label: "SimpleNotes.save", qos: .userInitiated)
   var draftWork: DispatchWorkItem?
   var noteFindWork: DispatchWorkItem?
@@ -158,6 +164,13 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   var previewRecoveryAttempts = 0
   var lastPreviewPayload: String?
   var pendingPreviewHeading: (line: Int, identity: String)?
+  var previewReadingPositions: [String: MapReadingPosition] = [:]
+  var pendingMapReadingPosition: (identity: String, position: MapReadingPosition)?
+  var mapBackHistory: [MapNavigationEntry] = []
+  var mapForwardHistory: [MapNavigationEntry] = []
+  var isMapNavigation = false
+  var mapNavigationControlsEnabled = false
+  var lastMapHistoryKnownWrite: MapHistoryKnownWrite?
   var previewRevision = ""
   var updatingTask = false
   lazy var markdownScript: String? = Bundle.main.url(
@@ -182,7 +195,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   var shortcutMenuItems: [String: NSMenuItem] = [:]
   var saveNoteButton: NSButton?
   let zoomLabel = ModernButton(title: "100%", target: nil, action: nil)
-  let mode = NSSegmentedControl(
+  let mode = ModernSegmentedControl(
     labels: ["Редактор", "Рендер"], trackingMode: .selectOne, target: nil, action: nil)
   var tree: [NoteNode] = []
   var allNotes: [NoteNode] = []
@@ -614,6 +627,14 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         return true
       }
     }
+    guard let selected = selectStorageFolder() else { return false }
+    root = selected.standardizedFileURL
+    defaults.set(root.path, forKey: "notesDirectory")
+    return true
+  }
+  /// The actual system chooser is shared by startup and the explicit library
+  /// command. Selection itself never changes editor/library state.
+  private func selectStorageFolder() -> URL? {
     NSApp.activate(ignoringOtherApps: true)
     let panel = NSOpenPanel()
     panel.title = window == nil ? "Добро пожаловать в knota" : "Папка заметок"
@@ -627,23 +648,36 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     panel.directoryURL =
       FileManager.default.fileExists(atPath: root.path)
       ? root : FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-    guard panel.runModal() == .OK, let selected = panel.url else { return false }
-    root = selected.standardizedFileURL
-    defaults.set(root.path, forKey: "notesDirectory")
-    return true
+    guard panel.runModal() == .OK else { return nil }
+    return panel.url
   }
+
   @objc func chooseStorage() {
-    guard canLeaveNote() else { return }
+    _ = switchLibrary(selecting: { self.selectStorageFolder() })
+  }
+
+  /// Same guarded production transition as choosing a folder in the system
+  /// picker, also callable when an already selected directory is provided.
+  @discardableResult func switchLibrary(to directory: URL) -> Bool {
+    switchLibrary(selecting: { directory })
+  }
+
+  private func switchLibrary(selecting select: () -> URL?) -> Bool {
+    guard canLeaveNote() else { return false }
     persistDraft()
     let oldRoot = root
-    defaults.removeObject(forKey: "notesDirectory")
-    guard configureStorage() else {
-      root = oldRoot
-      defaults.set(oldRoot.path, forKey: "notesDirectory")
-      return
-    }
-    guard root != oldRoot else { return }
+    guard let selected = select(), selected.isFileURL else { return false }
+    let nextRoot = selected.standardizedFileURL
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: nextRoot.path, isDirectory: &isDirectory),
+      isDirectory.boolValue else { return false }
+    guard nextRoot != oldRoot else { return true }
+    root = nextRoot
+    defaults.set(root.path, forKey: "notesDirectory")
     if floatingWorkspace?.isFullGraphVisible == true { floatingWorkspace?.leaveFullPlanning() }
+    floatingWorkspace?.resetBottomMapForLibrary()
+    mapBackHistory.removeAll(); mapForwardHistory.removeAll(); lastMapHistoryKnownWrite = nil; mapNavigationControlsEnabled = false
+    previewReadingPositions.removeAll(); pendingMapReadingPosition = nil
     connectionsMapController?.closeAll(); connectionsMapController = nil
     materialAttachmentsController?.close(); materialAttachmentsController = nil
     recentMaterialIDs.removeAll()
@@ -686,6 +720,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     floatingWorkspace?.recordActiveNote()
     status.stringValue = "Выбрана папка — " + root.lastPathComponent
     if isHomeVisible { refreshHomePlan() }
+    return true
   }
 
   func configureResizing(outer: NSView, main: NSView) {
@@ -1117,7 +1152,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   }
 
   @objc func saveNote() {
-    guard floatingWorkspace?.isEmptyBoardScopeVisible != true, floatingWorkspace?.isFullPlanningVisible != true else { return }
+    guard floatingWorkspace?.isEmptyDocumentScopeVisible != true, floatingWorkspace?.isFullPlanningVisible != true else { return }
     if let workspace = floatingWorkspace, !quickMode {
       workspace.canvasBoard?.finishEditing()
       guard workspace.flushPendingCanvases() else {
@@ -1156,6 +1191,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: work)
   }
   @discardableResult func saveCurrent(preservingExistingFile: Bool = false, asynchronously: Bool = false) -> Bool {
+    // The empty Boards browser may temporarily cover a real note or draft.
+    // An explicit Save in canLeaveNote must still save that retained content.
+    if floatingWorkspace?.isEmptyDocumentScopeVisible == true, currentURL == nil, !dirty { return false }
     guard !saveInProgress else { status.stringValue = "Дождись завершения сохранения…"; return false }
     floatingWorkspace?.canvasBoard?.finishEditing()
     let body = editor.string
@@ -1205,6 +1243,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       } else { content = bodyWithHeader }
     } catch { showError(error.localizedDescription); return false }
     let oldURL = currentURL, baseline = loadedContent, directory = root
+    let oldFileIdentity = oldURL.flatMap {
+      (try? $0.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier as? NSObject
+    }
     let newBoardCanvasID: UUID? = boardOnly && oldURL == nil ? UUID() : nil
     let originalTitle = titleField.stringValue
     var versionWarning: String?
@@ -1278,7 +1319,11 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         self.showError(error.localizedDescription)
         return false
       case .success(let destination):
-        if let old = oldURL { remapColors(from: old, to: destination) }
+        if let old = oldURL {
+          remapMapHistoryAfterKnownWrite(from: old, to: destination,
+            previousIdentity: oldFileIdentity, id: try? NoteLinkIdentity.read(from: content))
+          remapColors(from: old, to: destination)
+        }
         loadedContent = content
         draftBoardOnly = false
         currentURL = destination
@@ -1544,6 +1589,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
           self.connectionsMapController?.refreshResolvedNotes()
           if self.materialAttachmentsController?.window?.isVisible == true { self.materialAttachmentsController?.reload() }
           self.refreshLinkAvailability()
+          self.floatingWorkspace?.syncBottomMap()
           self.applySearch()
           self.refreshHomeIfVisible(forceSketchRefresh: true)
           if self.requestedLegacyBoardSeparationRoot == directory {
@@ -1563,11 +1609,18 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
           if let saved = self.savedNoteToReveal {
             self.savedNoteToReveal = nil
             if self.currentURL == saved, let node = self.findNode(saved, in: self.tree) {
-              var folder = saved.deletingLastPathComponent()
+              // Ascend normalized absolute paths, not URL representations
+              // that can retain an empty trailing component indefinitely.
+              let rootPath = (self.root.standardizedFileURL.path as NSString).standardizingPath
+              let prefix = rootPath == "/" ? "/" : rootPath + "/"
+              var folderPath = ((saved.standardizedFileURL.path as NSString).deletingLastPathComponent as NSString).standardizingPath
               var parents: [NoteNode] = []
-              while folder.path.hasPrefix(self.root.path + "/") {
+              while folderPath != rootPath, folderPath.hasPrefix(prefix) {
+                let folder = URL(fileURLWithPath: folderPath, isDirectory: true)
                 if let parent = self.findNode(folder, in: self.tree) { parents.append(parent) }
-                folder.deleteLastPathComponent()
+                let nextPath = (folderPath as NSString).deletingLastPathComponent
+                guard !nextPath.isEmpty, nextPath.count < folderPath.count else { break }
+                folderPath = nextPath
               }
               for parent in parents.reversed() { self.outline.expandItem(parent) }
               let row = self.outline.row(forItem: node)
@@ -1712,6 +1765,14 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     outline.selectRowIndexes(selection, byExtendingSelection: false)
     loadingTree = false
     nativeLibraryNavigation?.refreshLibraryChrome()
+    if currentURL == nil, floatingWorkspace?.isEmptyDocumentScopeVisible == true {
+      let hasDocuments = (0..<outline.numberOfRows).contains {
+        (outline.item(atRow: $0) as? NoteNode)?.isFolder == false
+      }
+      let scope = nativeLibraryNavigation?.scope
+      floatingWorkspace?.updateEmptyDocumentScope(filtered: !searchQuery.isEmpty ||
+        (scope != nil && scope != .all && scope != .boards), hasVisibleDocuments: hasDocuments)
+    }
     publishFavoriteNotes()
   }
   func outlineViewItemDidExpand(_ notification: Notification) {
@@ -2310,6 +2371,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     remapReminders(from: source, to: target)
     remapGroupingExclusions(from: source, to: target)
     nativeLibraryNavigation?.remapPaths(from: source, to: target)
+    remapMapHistoryPaths(from: source, to: target)
     guard source != target else { return }
     var colors = itemColors
     let oldKey = relativePath(source)
@@ -2360,7 +2422,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     if menu === notesActionsMenu { updateNoteActionMenu(menu); return }
     if menu === insertionActionsMenu {
       if let item = menu.items.first(where: { $0.action == #selector(showNoteBoardFromMenu) }) {
-        item.title = currentDocumentKind == .board ? "Открыть доску" : "Создать доску…"
+        item.title = currentDocumentKind == .board ? "Открыть доску" : "Создать отдельную доску…"
       }
       return
     }
@@ -2583,6 +2645,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   }
   func moveEntry(_ source: URL, to target: URL, newTitle: String? = nil) throws {
     guard source != target else { return }
+    let oldFileIdentity = (try? source.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier as? NSObject
     guard target.path.hasPrefix(root.path + "/"), !target.path.hasPrefix(source.path + "/") else {
       throw CocoaError(.fileWriteInvalidFileName)
     }
@@ -2640,6 +2703,10 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         ])
       }
       throw operationError
+    }
+    if rewritten {
+      remapMapHistoryAfterKnownWrite(from: source, to: target,
+        previousIdentity: oldFileIdentity, id: renamedContent.flatMap { try? NoteLinkIdentity.read(from: $0) })
     }
     remapColors(from: source, to: target)
     if let opened = currentURL, opened == source || opened.path.hasPrefix(source.path + "/") {
@@ -2725,34 +2792,237 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     return target
   }
   @objc func contextTrash(_ sender: NSMenuItem) {
-    guard let source = preparedContextURL(sender) else { return }
+    guard let source = contextURL(sender) else { return }
     trashLibraryEntry(source, confirm: true)
   }
+
+  /// All menu, shortcut and drag routes share this transaction. Never clear
+  /// editor state, cancel writes, prune history or change preferences until
+  /// the filesystem move succeeds.
   @discardableResult
   func trashLibraryEntry(_ source: URL, confirm: Bool) -> Bool {
+    func busy() -> Bool {
+      guard saveInProgress else { return false }
+      status.stringValue = "Дождись завершения сохранения…"
+      return true
+    }
+    func safeSource(_ url: URL) -> Bool {
+      let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+      guard path.hasPrefix(root.standardizedFileURL.resolvingSymlinksInPath().path + "/"),
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]),
+        values.isSymbolicLink != true
+      else { return false }
+      return values.isDirectory == true || (values.isRegularFile == true && NoteLinkIdentity.containedRegularNote(url, root: root))
+    }
+    guard !busy(), safeSource(source) else { return false }
+    let originalRoot = root
+    let originalTarget = source.standardizedFileURL
+    guard let originalIdentity = (try? originalTarget.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier as? NSObject else {
+      status.stringValue = "Не удалось проверить идентичность файла. Перемещение отменено."
+      return false
+    }
+    func sameConfirmedFile(_ url: URL, permitKnownSave: Bool) -> Bool {
+      guard root == originalRoot, safeSource(url) else { return false }
+      guard let current = (try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier as? NSObject else { return false }
+      if url.standardizedFileURL == originalTarget && originalIdentity.isEqual(current) { return true }
+      guard permitKnownSave, let known = lastMapHistoryKnownWrite,
+        known.source == originalTarget, known.destination == url.standardizedFileURL,
+        known.previousIdentity.isEqual(originalIdentity), known.newIdentity.isEqual(current)
+      else { return false }
+      return true
+    }
+    var target = originalTarget
+    func contains(_ url: URL, in entry: URL) -> Bool {
+      let path = url.standardizedFileURL.path, base = entry.standardizedFileURL.path
+      return path == base || path.hasPrefix(base + "/")
+    }
+    let previousURL = currentURL?.standardizedFileURL
+    let previousIdentity = previousURL.flatMap {
+      (try? $0.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier as? NSObject
+    }
+    func sameCurrentDocument(permitKnownSave: Bool) -> Bool {
+      let current = currentURL?.standardizedFileURL
+      if current == previousURL { return true }
+      guard permitKnownSave, let previousURL, let current, let previousIdentity,
+        let known = lastMapHistoryKnownWrite, known.source == previousURL, known.destination == current,
+        known.previousIdentity.isEqual(previousIdentity),
+        let identity = (try? current.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier as? NSObject,
+        known.newIdentity.isEqual(identity)
+      else { return false }
+      return true
+    }
+    let previousKind = currentDocumentKind
+    let previousReading = mode.selectedSegment == 1
+    let wasCurrent = previousURL == target
+    let affectedBefore = previousURL.map { contains($0, in: target) } ?? false
+    let neighborRows: [URL] = (0..<outline.numberOfRows).compactMap { row in
+      guard let node = outline.item(atRow: row) as? NoteNode, !node.isFolder else { return nil }
+      return node.url.standardizedFileURL
+    }
+    let neighborCandidates: [URL]
+    if let previousURL, let position = neighborRows.firstIndex(of: previousURL) {
+      neighborCandidates = Array(neighborRows[..<position].reversed()) + Array(neighborRows[(position + 1)...])
+    } else {
+      neighborCandidates = neighborRows
+    }
     let alert = NSAlert()
-    alert.messageText = "Переместить «\(source.lastPathComponent)» в Корзину?"
-    let isFolder = (try? source.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-    alert.informativeText =
-      isFolder
+    alert.messageText = "Переместить «\(target.lastPathComponent)» в Корзину?"
+    let isFolder = (try? target.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+    let isBoard = !isFolder && ((try? String(contentsOf: target, encoding: .utf8)).map(NoteLinkIdentity.documentKind(from:)) == .board)
+    alert.informativeText = isFolder
       ? "Папка будет перемещена вместе со всеми записями. Восстановить их можно из Корзины."
-      : "Заметку можно будет восстановить из Корзины."
+      : (isBoard ? "Доску можно будет восстановить из Корзины." : "Заметку можно будет восстановить из Корзины.")
     alert.addButton(withTitle: "В Корзину")
     alert.addButton(withTitle: "Отмена")
     guard !confirm || alert.runModal() == .alertFirstButtonReturn else { return false }
-    do {
-      try FileManager.default.trashItem(at: source, resultingItemURL: nil)
-      removeEntryPreferences(source)
-      if let opened = currentURL, opened == source || opened.path.hasPrefix(source.path + "/") {
-        dirty = false
-        newNote()
+    // A modal runs the main loop, so an asynchronous mini-note write may have
+    // started after the first check. Refuse rather than race a captured path.
+    guard !busy(), sameCurrentDocument(permitKnownSave: false), sameConfirmedFile(target, permitKnownSave: false) else {
+      if !saveInProgress { status.stringValue = "Файл изменился. Повтори перемещение в Корзину." }
+      return false
+    }
+    if affectedBefore {
+      guard canLeaveNote(), !busy() else { return false }
+      // A deliberately saved current note may have been renamed by saveCurrent.
+      if wasCurrent, let saved = currentURL { target = saved.standardizedFileURL }
+      // Finish and flush actual canvas work while the document still exists.
+      // A failed sidecar write blocks trash and keeps the editor/canvas intact.
+      guard floatingWorkspace?.flushPendingCanvases() != false else { return false }
+    }
+    guard !busy(), sameCurrentDocument(permitKnownSave: affectedBefore), sameConfirmedFile(target, permitKnownSave: wasCurrent) else {
+      if !saveInProgress { status.stringValue = "Файл изменился. Повтори перемещение в Корзину." }
+      return false
+    }
+    let removedIDs = Set((try? allDocumentIdentities(in: target)) ?? [])
+    do { try moveLibraryItemToTrash(target) }
+    catch { showError(error.localizedDescription); return false }
+    let affected = currentURL.map { contains($0, in: target) } ?? false
+
+    // Invalidate all delayed editor writes immediately, before any preference
+    // or index refresh can call back into the live editor.
+    if affected { clearEditorAfterTrash() }
+    removeEntryPreferences(target)
+    mapBackHistory.removeAll { contains($0.path, in: target) || $0.id.map(removedIDs.contains) == true }
+    mapForwardHistory.removeAll { contains($0.path, in: target) || $0.id.map(removedIDs.contains) == true }
+    if let change = lastMapHistoryKnownWrite,
+      contains(change.source, in: target) || contains(change.destination, in: target) { lastMapHistoryKnownWrite = nil }
+    previewReadingPositions = previewReadingPositions.filter {
+      !contains(URL(fileURLWithPath: $0.key), in: target)
+    }
+    recentMaterialIDs = recentMaterialIDs.filter { !contains($0.value, in: target) && !removedIDs.contains($0.key) }
+    // Do not display a trashed row during the asynchronous index scan.
+    pruneTrashedIndex(target)
+    refreshTopics(select: selectedTopicPath)
+    applySearch()
+    refreshTree()
+
+    if affected {
+      // The captured displayed order is preferred to an arbitrary filesystem
+      // scan; a previous history entry must still resolve freshly and belong
+      // to the current scope/filter. Missing, ambiguous and deleted IDs skip.
+      func inScope(_ url: URL) -> Bool { findNode(url, in: tree)?.isFolder == false }
+      let fresh = try? freshMaterialIdentities(library: root)
+      var openedReplacement = false
+      isMapNavigation = true
+      defer { isMapNavigation = false; floatingWorkspace?.syncBottomMap() }
+      for index in mapBackHistory.indices.reversed() {
+        let entry = mapBackHistory[index]
+        guard let url = resolveMapHistoryEntry(entry, freshIdentities: fresh),
+          !contains(url, in: target), inScope(url), (try? String(contentsOf: url, encoding: .utf8)) != nil
+        else { continue }
+        prepareMapHistoryPresentation(entry, target: url)
+        openNote(url)
+        if currentURL?.standardizedFileURL == url.standardizedFileURL {
+          mapBackHistory.removeSubrange(index...)
+          restoreMapHistoryPresentation(entry)
+          openedReplacement = true
+          break
+        }
+        pendingMapReadingPosition = nil
       }
-      refreshAfterFileOperation()
-      persistDraft()
-      status.stringValue = "Перемещено в Корзину"
-      return true
-    } catch { showError(error.localizedDescription); return false }
+      if !openedReplacement {
+        for url in neighborCandidates where !contains(url, in: target) && inScope(url) {
+          guard NoteLinkIdentity.containedRegularNote(url, root: root),
+            (try? String(contentsOf: url, encoding: .utf8)) != nil else { continue }
+          openNote(url)
+          if currentURL?.standardizedFileURL == url.standardizedFileURL {
+            if currentDocumentKind != .board { setNoteReading(previousReading) }
+            openedReplacement = true; break
+          }
+        }
+      }
+      if !openedReplacement {
+        if previousKind == .board || nativeLibraryNavigation?.scope == .boards {
+          floatingWorkspace?.showEmptyBoardScope(filtered: !searchQuery.isEmpty)
+        } else {
+          floatingWorkspace?.showEmptyNoteScope(filtered: !searchQuery.isEmpty || nativeLibraryNavigation?.scope != .all)
+        }
+        synchronizeLibrarySelection()
+      }
+    }
+    connectionsMapController?.refreshResolvedNotes()
+    floatingWorkspace?.syncBottomMap()
+    persistDraft()
+    status.stringValue = "Перемещено в Корзину"
+    return true
   }
+
+  private func allDocumentIdentities(in entry: URL) throws -> [UUID] {
+    let values = try entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+    guard values.isSymbolicLink != true else { return [] }
+    if values.isDirectory == true {
+      return try orderedNoteEntries(in: entry, root: root, order: [:]).flatMap { (try? allDocumentIdentities(in: $0)) ?? [] }
+    }
+    guard NoteLinkIdentity.containedRegularNote(entry, root: root),
+      let raw = try? String(contentsOf: entry, encoding: .utf8) else { return [] }
+    do { return try NoteLinkIdentity.read(from: raw).map { [$0] } ?? [] }
+    catch {
+      // Invalid, conflicting terminal markers cannot be reused as a history
+      // address. Ignore ordinary examples that the strict parser treats as text.
+      return Array(NoteLinkIdentity.conflictingIDs(in: raw))
+    }
+  }
+
+  private func pruneTrashedIndex(_ entry: URL) {
+    let path = entry.standardizedFileURL.path
+    func removed(_ url: URL) -> Bool {
+      let value = url.standardizedFileURL.path
+      return value == path || value.hasPrefix(path + "/")
+    }
+    func prune(_ nodes: [NoteNode]) -> [NoteNode] {
+      nodes.compactMap { node in
+        if removed(node.url) { return nil }
+        guard node.isFolder else { return node }
+        return NoteNode(url: node.url, children: prune(node.children), isFolder: true)
+      }
+    }
+    allNotes = prune(allNotes)
+    noteBodyCache = noteBodyCache.filter { !removed($0.key) }
+  }
+
+  private func clearEditorAfterTrash() {
+    quickSaveTimer?.invalidate(); quickSaveTimer = nil
+    saveFeedbackWork?.cancel(); saveFeedbackWork = nil
+    pendingInternalNoteLink = nil; savedNoteToReveal = nil
+    requestedLegacyBoardSeparationRoot = nil
+    pendingMapReadingPosition = nil
+    preparePreviewForNoteSwitch()
+    // Suppress a delayed "show saved canvas" dispatch for the removed URL.
+    installingNoteSelection = true
+    currentURL = nil
+    installingNoteSelection = false
+    loadedContent = nil; draftBoardOnly = false; noteDate = ""
+    dirty = false; quickAutomaticTitle = false; quickTopicChanged = false
+    titleField.stringValue = ""; editor.string = ""
+    editor.undoManager?.removeAllActions()
+    leaveReadingFocus()
+    floatingWorkspace?.closeCanvas()
+    mode.selectedSegment = 0
+    changeMode()
+    finishPreviewLoading()
+    persistDraft()
+  }
+
   func removeEntryPreferences(_ source: URL) {
     nativeLibraryNavigation?.remapPaths(from: source, to: nil)
     removeCalendarLinks(in: source)
@@ -2845,9 +3115,16 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     openNote(node.url)
   }
   func openNote(_ url: URL) {
-    defer { synchronizeLibrarySelection() }
+    let previousMapEntry = !isMapNavigation ? mapNavigationEntry() : nil
+    defer {
+      synchronizeLibrarySelection()
+      if let previousMapEntry, currentURL?.standardizedFileURL == url.standardizedFileURL {
+        recordMapTransition(from: previousMapEntry)
+        floatingWorkspace?.syncBottomMap()
+      }
+    }
     if url == currentURL, loadedContent != nil {
-      floatingWorkspace?.hideEmptyBoardScope()
+      floatingWorkspace?.hideEmptyDocumentScope()
       alignDocumentScopeToCurrentNote()
       showWorkArea()
       leaveReadingFocus()
@@ -2860,7 +3137,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     guard canLeaveNote() else { return }
     do {
       let content = try String(contentsOf: url, encoding: .utf8)
-      floatingWorkspace?.hideEmptyBoardScope()
+      floatingWorkspace?.hideEmptyDocumentScope()
       showWorkArea()
       leaveReadingFocus()
       loadNote(content, url: url)
@@ -2894,7 +3171,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     } else { outline.deselectAll(nil) }
   }
   func revealSearchMatch() {
-    guard !isBoardWorkspaceActive, !searchQuery.isEmpty else { return }
+    guard !isMapNavigation, !isBoardWorkspaceActive, !searchQuery.isEmpty else { return }
     let range = (editor.string as NSString).range(
       of: searchQuery, options: [.caseInsensitive, .diacriticInsensitive])
     guard range.location != NSNotFound else { return }
@@ -2939,6 +3216,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     if switchingNote { floatingWorkspace?.showSavedCanvasMode(for: url) }
     if mode.selectedSegment == 1 && switchingNote { renderMarkdown(coverImmediately: true) }
     floatingWorkspace?.recordActiveNote()
+    floatingWorkspace?.syncBottomMap()
   }
   func restoreEditingState() {
     guard let path = defaults.string(forKey: "draftPath") else {
@@ -2987,7 +3265,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   }
 
   func resetNoteForWriting() {
-    floatingWorkspace?.hideEmptyBoardScope()
+    floatingWorkspace?.hideEmptyDocumentScope()
     floatingWorkspace?.leaveFullPlanning()
     leaveReadingFocus()
     floatingWorkspace?.closeCanvas()
@@ -3200,6 +3478,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     })
     let nextURL = next?.url ?? created.first
     let wasEmptyBoardScope = floatingWorkspace?.isEmptyBoardScopeVisible == true
+    let wasEmptyWithoutDocument = currentURL == nil && !dirty && floatingWorkspace?.isEmptyDocumentScopeVisible == true
     let matchesCurrent = currentDocumentKind == kind && (currentURL != nil || kind == .note)
     // An empty board section overlays the existing note; simply entering it
     // is not a request to discard a draft or to manufacture a board file.
@@ -3210,12 +3489,29 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     floatingWorkspace?.recordActiveNote()
     floatingWorkspace?.setVisible("sidebar", true)
     nativeLibraryNavigation?.selectScope(scope)
+    if wasEmptyWithoutDocument {
+      // An explicit switch to a different document scope can open an
+      // existing document, but an empty scope remains an explicit Create
+      // surface, never an automatically materialized draft.
+      if let nextURL, findNode(nextURL, in: tree)?.isFolder == false {
+        openNote(nextURL)
+        return currentURL?.standardizedFileURL == nextURL.standardizedFileURL
+      }
+      if kind == .board { floatingWorkspace?.showEmptyBoardScope() }
+      else { floatingWorkspace?.showEmptyNoteScope(filtered: scope != .all) }
+      let hasDocuments = (0..<outline.numberOfRows).contains {
+        (outline.item(atRow: $0) as? NoteNode)?.isFolder == false
+      }
+      floatingWorkspace?.updateEmptyDocumentScope(filtered: scope != .all && scope != .boards, hasVisibleDocuments: hasDocuments)
+      synchronizeLibrarySelection()
+      return true
+    }
     if emptyBoards {
       floatingWorkspace?.showEmptyBoardScope()
       synchronizeLibrarySelection()
       return true
     }
-    floatingWorkspace?.hideEmptyBoardScope()
+    floatingWorkspace?.hideEmptyDocumentScope()
     if matchesCurrent {
       if wasEmptyBoardScope { floatingWorkspace?.showSavedCanvasMode(for: currentURL); if floatingWorkspace?.canvasBoard == nil { changeMode() } }
       return true
@@ -3311,6 +3607,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       return id
     }
     if active && loadedContent != raw { throw SafeNoteWrite.conflict(target) }
+    let previousFileIdentity = (try? target.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier as? NSObject
     let id = try NoteLinkIdentity.ensure(for: target, root: library, expected: raw)
     let expected = try NoteLinkIdentity.attach(id, to: raw)
     guard try String(contentsOf: target, encoding: .utf8) == expected else { throw SafeNoteWrite.conflict(target) }
@@ -3319,6 +3616,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       configureExternalNoteWatchers(force: true)
       persistDraft()
     }
+    identifyMapHistoryEntry(at: target, id: id, previousFileIdentity: previousFileIdentity)
     recentMaterialIDs[id] = target
     noteBodyCache.removeValue(forKey: target)
     refreshTree()
@@ -3361,7 +3659,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     return target.standardizedFileURL
   }
 
-  @discardableResult private func openMaterialNote(_ id: UUID, library: URL) -> Bool {
+  @discardableResult func openMaterialNote(_ id: UUID, library: URL) -> Bool {
     let target: URL
     do {
       guard let unique = try freshMaterialIdentities(library: library)[id],
@@ -3441,7 +3739,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     _ = floatingWorkspace?.showFullGraph(ensureConnectionsMapController())
   }
 
-  private func ensureConnectionsMapController() -> ConnectionsMapController {
+  func ensureConnectionsMapController() -> ConnectionsMapController {
     if let controller = connectionsMapController { return controller }
     let directory = root
     let controller = ConnectionsMapController(root: directory,
@@ -3452,7 +3750,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
           guard let self else { throw CocoaError(.fileNoSuchFile) }
           return try self.ensureMaterialNoteID(url, library: directory)
         }, resolve: { [weak self] id in self?.resolveMaterialNote(id, library: directory) },
-        openNote: { [weak self] id in self?.openMaterialNote(id, library: directory) ?? false },
+        openNote: { [weak self] id in self?.openGraphDocument(id, library: directory) ?? false },
         exportResolver: { [weak self] in
           guard let self else { throw CocoaError(.fileNoSuchFile) }
           let snapshot = try self.freshMaterialIdentities(library: directory)
@@ -3466,6 +3764,16 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
           guard self.floatingWorkspace?.flushPendingCanvases() != false else {
             throw self.materialError("Не удалось сохранить наброски. Экспорт отменён.")
           }
+        }, createNote: { [weak self] title in
+          guard let self, self.root == directory else { throw CocoaError(.fileNoSuchFile) }
+          let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+          guard self.validEntryName(name) else { throw self.materialError("Недопустимое название заметки.") }
+          let url = directory.appendingPathComponent(name + ".md")
+          let id = UUID()
+          try SafeNoteWrite.publish(try NoteLinkIdentity.attach(id, to: ""), to: url)
+          self.recentMaterialIDs[id] = url
+          self.refreshTree()
+          return url
         })
     connectionsMapController = controller
     return controller
@@ -3503,7 +3811,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   }
 
   @objc func showNoteAttachments() {
-    guard floatingWorkspace?.isEmptyBoardScopeVisible != true, floatingWorkspace?.isFullPlanningVisible != true else { return }
+    guard floatingWorkspace?.isEmptyDocumentScopeVisible != true, floatingWorkspace?.isFullPlanningVisible != true else { return }
     guard let target = menuDocumentURL(), NoteLinkIdentity.containedRegularNote(target, root: root) else {
       status.stringValue = "Сначала сохрани заметку"; return
     }

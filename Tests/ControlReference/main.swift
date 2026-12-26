@@ -163,27 +163,56 @@ for theme in ["dark","light"] {
   app.showHome(); spin(0.7); try capture(app.window.contentView!,"\(prefix)-\(theme)-home-1200.png")
   app.showWorkArea(); spin()
 }
-// The old hybrid source is an ordinary note. Menus must not expose a
-// text/sketch toggle; separate board creation is the same command everywhere.
+// The old hybrid source is an ordinary note. Its context menu cannot
+// expose a text/sketch toggle or a global document-creation command.
+func noteDocuments() -> Set<String> {
+  let iterator = FileManager.default.enumerator(at: fixture, includingPropertiesForKeys: [.isRegularFileKey],
+    options: [.skipsHiddenFiles])!
+  return Set(iterator.compactMap { ($0 as? URL) }.filter { ["md", "markdown", "txt"].contains($0.pathExtension.lowercased()) }.map(\.path))
+}
 app.openNote(canvasNote);spin()
+let existing = noteDocuments()
 let hybridMore=ws.main.controls.arrangedSubviews.compactMap{$0 as? NSButton}.first{$0.accessibilityLabel()=="Действия с заметкой"}!
 hybridMore.performClick(nil);spin()
 guard let legacyMenu=menuBody() else{fatalError("Missing actual note menu")}
-precondition(dropdownRows(legacyMenu).contains(where:{$0.accessibilityLabel()=="Создать доску…"}) &&
-  !dropdownRows(legacyMenu).contains(where:{$0.accessibilityLabel()=="Открыть набросок"}) && ws.canvasBoard==nil,
-  "Legacy source is text-only; no dual-mode action")
+precondition(dropdownRows(legacyMenu).contains(where:{$0.accessibilityLabel()=="Вид текста"}) &&
+  !dropdownRows(legacyMenu).contains(where:{($0.accessibilityLabel() ?? "").localizedCaseInsensitiveContains("доску") || $0.accessibilityLabel()=="Открыть набросок"}) && ws.canvasBoard==nil,
+  "Legacy source is text-only; no dual-mode or global creation action")
 sendKey(53,body:legacyMenu)
+precondition(noteDocuments()==existing,"Opening and closing the context menu never creates a board")
 app.openNote(first);spin()
 let original=try String(contentsOf:first,encoding:.utf8)
+let beforeCreation = noteDocuments()
 let newMore=ws.main.controls.arrangedSubviews.compactMap{$0 as? NSButton}.first{$0.accessibilityLabel()=="Действия с заметкой"}!
 newMore.performClick(nil);spin()
-guard let newMenu=menuBody(),let create=dropdownRows(newMenu).first(where:{$0.accessibilityLabel()=="Создать доску…"}) else{fatalError("Missing actual new board menu action")}
-try capture(newMenu,"\(prefix)-note-actions-create-board.png")
-create.performClick(nil);spin()
+guard let newMenu=menuBody() else{fatalError("Missing actual note menu")}
+precondition(!dropdownRows(newMenu).contains(where:{($0.accessibilityLabel() ?? "").localizedCaseInsensitiveContains("доску")}),
+  "New board creation does not belong to a note's context menu")
+try capture(newMenu,"\(prefix)-note-actions-no-board-creation.png")
+sendKey(53,body:newMenu)
+precondition(noteDocuments()==beforeCreation,"Showing the note menu creates no documents")
+guard let insertion=NSApp.mainMenu?.item(withTitle:"Вставка")?.submenu,
+  let create=insertion.items.first(where:{$0.action == #selector(NotesApp.showNoteBoardFromMenu)})
+else { fatalError("Missing real global separate-board action") }
+insertion.delegate?.menuNeedsUpdate?(insertion) // Same callback as system menu presentation.
+insertion.update()
+precondition(create.title=="Создать отдельную доску…" && create.isEnabled &&
+  NSApp.sendAction(create.action!,to:create.target,from:create),"Explicit global action creates a separate board")
+spin()
 precondition(app.currentDocumentKind == .board && app.currentURL != first && ws.canvasBoard?.allowsReturnToNote==false,
-  "Actual Note ellipsis creates independent pure board, not a hybrid")
+  "Actual global command creates an independent pure board, not a hybrid")
 let preserved=try String(contentsOf:first,encoding:.utf8)
-precondition(preserved==original,"Actual note menu board creation leaves source note bytes unchanged")
-try capture(ws.host,"\(prefix)-board-created-from-note-action.png")
+precondition(preserved==original,"Global board creation leaves the source note bytes unchanged")
+precondition(noteDocuments().subtracting(beforeCreation).count==1 &&
+  beforeCreation.isSubset(of: noteDocuments()),"Exactly one independent document is added, none removed")
+let afterCreation=noteDocuments()
+insertion.delegate?.menuNeedsUpdate?(insertion)
+insertion.update()
+print("Global board action after creation: \(create.title), kind=\(app.currentDocumentKind)")
+precondition(create.title=="Открыть доску" &&
+  NSApp.sendAction(create.action!,to:create.target,from:create),"Existing board remains available through the global command")
+spin()
+precondition(noteDocuments()==afterCreation,"Opening an existing board does not create duplicates")
+try capture(ws.host,"\(prefix)-board-created-from-global-action.png")
 app.window.orderOut(nil)
 print("PASS matched native control reference: actual dashboard/header/dropdowns, pointer hover/exit, keyboard nav/return/esc, same synthetic 4-note fixture 1200×800 dark/light")

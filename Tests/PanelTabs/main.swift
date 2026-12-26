@@ -126,9 +126,14 @@ check(ws.activePanel == "editor" && !ws.main.isHidden &&
       "The note tab restores the canvas and its keyboard focus")
 checkCanvasRailLayout("Returning from library")
 let returnMarkdown = findView(ws.canvasBoard!, id: "canvasReturnToNote") as! NSButton
-check(returnMarkdown.isEnabled, "Return to grouped Markdown is available in the board")
-returnMarkdown.performClick(nil)
+// Since 0.11, new boards are pure canvases; a hidden legacy return control
+// must not switch a standalone board into Markdown. Reopen the original
+// independent text document via the same note-opening route as the library.
+check(ws.canvasBoard?.allowsReturnToNote == false && (!returnMarkdown.isEnabled || returnMarkdown.isHiddenOrHasHiddenAncestor),
+      "A standalone board cannot switch into Markdown")
+notes.openNote(note)
 spin()
+check(notes.currentURL == note && notes.currentDocumentKind == .note, "Reopening original grouped note restores text document")
 check(ws.canvasBoard == nil && ws.main.bodyLeading.constant == 40 &&
       findView(ws.main, id: "canvasDockedPanelTabs") == nil,
       "Markdown restores its left tab gutter, not the canvas overlay")
@@ -169,21 +174,27 @@ ws.detachPanel("tools",at:nil);spin()
 check(ws.groupedPanels.count == 2 && !ws.toolsPanel.isHidden,"Detach")
 ws.detachPanel("sidebar",at:nil);spin()
 check(ws.groupedPanels.isEmpty && ws.frames["sidebar"] == original["sidebar"] && !ws.main.isHidden,"Independent frames")
-notes.showDateBoard(); notes.showAllReminders();spin()
+// Named layouts still restore freely arranged note/tool panels. Planning is
+// deliberately a full workspace page or independent window since 0.11, not
+// an editor-side floating pane. Test that current contract, not obsolete UI.
+let savedNoteFrame = ws.frames["editor"], savedLibraryFrame = ws.frames["sidebar"]
+ws.saveLayout(named: "Учёба")
+ws.resetLayout(); spin()
+check(ws.groupedPanels.isEmpty && !ws.isFullPlanningVisible, "Reset clears the explicit panel grouping")
+ws.applyLayout(named: "Учёба"); spin()
+check(ws.frames["editor"] == savedNoteFrame && ws.frames["sidebar"] == savedLibraryFrame && ws.groupedPanels.isEmpty,
+      "Named layout restores independent note and library rectangles")
+notes.showDateBoard(); notes.showAllReminders(); spin()
 let board = notes.dateBoardController!.window!
 let reminders = notes.remindersController!.window!
-let embeddedBoard = ws.host.subviews.compactMap { $0 as? WorkspacePanelView }.first { $0.label.stringValue == "Полотно дат" }!
-check(!board.isVisible && reminders.isVisible && notes.dateBoardController?.scroll.window === notes.window &&
-  notes.remindersController?.table.window === reminders, "Board embeds while reminders use a separate window")
+check(ws.isFullPlanningVisible && ws.fullPlanningSection == .board && !board.isVisible && reminders.isVisible &&
+      notes.dateBoardController?.scroll.window === notes.window && notes.remindersController?.table.window === reminders,
+      "Date board occupies full workspace while reminders use a separate window")
+check(ws.main.isHidden && ws.sidebar.isHidden, "Full planning is not mixed with library or editor")
 check(ws.panelChoices.contains { $0.0 == "reminders" }, "View menu still opens reminders")
 check(!ws.presentEmbedded("reminders") && ws.groupedPanels.isEmpty, "Reminders are not embeddable")
 check(!ws.host.subviews.compactMap { $0 as? WorkspacePanelView }.contains { $0.label.stringValue == "Напоминания" },
       "Library workspace contains no reminders panel")
-ws.saveLayout(named: "Учёба")
-ws.resetLayout(); spin()
-check(!ws.isVisible("board") && ws.groupedPanels.isEmpty, "Reset closes the embedded board")
-ws.applyLayout(named: "Учёба"); spin()
-check(ws.isVisible("board") && ws.groupedPanels.isEmpty, "Named layout restores the board without embedding reminders")
 let savedTabGroup = ws.groupedPanels
 let savedActivePanel = ws.activePanel
 notes.window.orderOut(nil)
@@ -194,7 +205,7 @@ check(board.isVisible && !notes.window.isVisible && notes.dateBoardController?.s
 check(ws.groupedPanels == savedTabGroup && ws.activePanel == savedActivePanel, "Widget pop-out does not change the workspace group")
 board.close(); spin()
 check(!board.isVisible && !notes.window.isVisible && notes.dateBoardController?.scroll.window === notes.window,
-  "Closing the widget board returns it to its original placement")
+  "Closing the widget board returns it to its original full workspace")
 notes.openCalendarNoteURL(URL(string: "simplenotes://day-plan")!)
 spin()
 let widgetPlan = application.windows.first { $0.isVisible && $0.title == "План на день · knota" }
@@ -202,20 +213,13 @@ check(widgetPlan != nil && !notes.window.isVisible && !board.isVisible, "Day-pla
 widgetPlan?.close()
 notes.window.makeKeyAndOrderFront(nil)
 spin()
-func edgeDrag(_ view: WorkspacePanelView, wait: Double) {
-  let label = view.label.bounds
-  let start = view.label.convert(NSPoint(x: label.midX, y: label.midY), to: nil)
-  let end = ws.host.convert(NSPoint(x: ws.host.bounds.maxX - 4, y: ws.host.bounds.midY), to: nil)
-  ws.activatePanel(containing: view)
-  view.header.mouseDown(with: mouse(.leftMouseDown, start))
-  view.header.mouseDragged(with: mouse(.leftMouseDragged, end))
-  spin(wait)
-  view.header.mouseUp(with: mouse(.leftMouseUp, end)); spin()
-}
-edgeDrag(embeddedBoard, wait: 0.1); spin(1.05)
-check(!board.isVisible && notes.dateBoardController?.scroll.window === notes.window, "Edge drag cancels on early release")
-edgeDrag(embeddedBoard, wait: 1.18)
-check(board.isVisible && notes.dateBoardController?.scroll.window === board, "Header held at edge moves board into independent window")
+// The current three-dot command is the explicit replacement for dragging the
+// former embedded date pane out. The same controller must survive detaching.
+let originalCanvas = notes.dateBoardController!.canvas
+check(ws.isFullPlanningVisible && ws.fullPlanningSection == .board, "Returning to main retains full date planning")
+ws.detachFullPlanning(); spin()
+check(board.isVisible && notes.dateBoardController?.scroll.window === board && notes.dateBoardController?.canvas === originalCanvas && !ws.isFullPlanningVisible,
+      "Explicit detach moves the same date board to independent window")
 let bFrame = board.frame, rFrame = reminders.frame
 ws.windowTabs.combine(board,with: reminders,original: bFrame); spin()
 check(board.isVisible && !reminders.isVisible && ws.windowTabs.contains(reminders), "Window group")
