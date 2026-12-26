@@ -22,7 +22,7 @@ case "${1:-}" in
   --panel-tabs) suite=PanelTabs; shift ;;
   --editor-polish) suite=EditorPolish; shift ;;
 esac
-xcrun swiftc -swift-version 5 "${source_files[@]}" "$project_root/Tests/$suite/main.swift" \
+xcrun swiftc -whole-module-optimization -num-threads 3 -swift-version 5 "${source_files[@]}" "$project_root/Tests/$suite/main.swift" \
   -framework Cocoa -framework WebKit -framework QuartzCore -framework Carbon -framework UserNotifications \
   -framework CoreML -framework EventKit -o "$test_app/Contents/MacOS/WorkspaceTests"
 "$test_app/Contents/MacOS/WorkspaceTests" "$@" 2>&1 | tee "$project_root/build/workspace-test-result.txt"

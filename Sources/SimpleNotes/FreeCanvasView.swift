@@ -26,7 +26,7 @@ final class FreeCanvasView: NSView {
   private weak var moreButton: CanvasToolButton?
   private var currentQuickTool: FreeCanvasShortcut = .select
   private weak var paletteControl: NSButton?
-  private let zoomLabel = NSButton(title: "100%", target: nil, action: nil)
+  private let zoomLabel = CanvasToolButton(title: "100%", target: nil, action: nil)
   private weak var returnToNoteButton: NSButton?
   private weak var canvasSaveButton: NSButton?
   /// Pure boards expose no text-return command; legacy hybrid canvases keep it.
@@ -100,11 +100,12 @@ final class FreeCanvasView: NSView {
     line.widthAnchor.constraint(equalToConstant: 17).isActive = true
     line.heightAnchor.constraint(equalToConstant: 1).isActive = true
     tools.addArrangedSubview(line)
-    let ink = NSButton(image: swatchImage(surface.ink, chevron: false), target: self, action: #selector(showPalette(_:)))
+    let ink = CanvasToolButton(image: swatchImage(surface.ink, chevron: false), target: self, action: #selector(showPalette(_:)))
     ink.identifier = NSUserInterfaceItemIdentifier("canvasPenOptions")
     ink.isBordered = false
     ink.imagePosition = .imageOnly
     ink.setAccessibilityLabel("Цвет и толщина")
+    ink.toolTip = "Цвет и толщина"
     ink.widthAnchor.constraint(equalToConstant: 38).isActive = true
     ink.heightAnchor.constraint(equalToConstant: 24).isActive = true
     tools.addArrangedSubview(ink)
@@ -163,6 +164,7 @@ final class FreeCanvasView: NSView {
     zoomLabel.action = #selector(resetZoom)
     zoomLabel.isBordered = false
     zoomLabel.setAccessibilityLabel("Сбросить масштаб")
+    zoomLabel.toolTip = "Сбросить масштаб"
     zoomLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
     zoomLabel.widthAnchor.constraint(equalToConstant: 46).isActive = true
     zoomLabel.heightAnchor.constraint(equalToConstant: 33).isActive = true
@@ -381,6 +383,7 @@ final class FreeCanvasView: NSView {
     button.selectedFill = selectionInk
     button.imagePosition = .imageOnly
     button.setAccessibilityLabel(title)
+    button.toolTip = title
     button.widthAnchor.constraint(equalToConstant: width).isActive = true
     button.heightAnchor.constraint(equalToConstant: height).isActive = true
     return button
@@ -415,6 +418,7 @@ final class FreeCanvasView: NSView {
     glyph?.isTemplate = true
     lockAction.image = glyph
     lockAction.setAccessibilityLabel(title)
+    lockAction.toolTip = title
     lockAction.contentTintColor = iconInk
     positionLockAction()
   }
@@ -548,9 +552,10 @@ final class FreeCanvasView: NSView {
     let (columns, columnField) = control("Столбцы", selected?.table?.columns ?? 3)
     tableRows = rowField
     tableColumns = columnField
-    let apply = NSButton(title: selected == nil ? "Добавить" : "Применить", target: self,
+    let apply = ModernButton(title: selected == nil ? "Добавить" : "Применить", target: self,
                          action: #selector(applyTableOptions(_:)))
-    apply.bezelStyle = .rounded
+    apply.role = .primary
+    apply.controlSize = .small
     apply.identifier = NSUserInterfaceItemIdentifier("canvasApplyTable")
     let stack = NSStackView(views: [title, rows, columns, apply])
     stack.orientation = .vertical
@@ -741,7 +746,7 @@ final class FreeCanvasView: NSView {
       (rows.arrangedSubviews.last as? NSStackView)?.addArrangedSubview(tile)
     }
 
-    let fill = NSSegmentedControl(labels: ["Контур", "Заливка"], trackingMode: .selectOne, target: self,
+    let fill = ModernSegmentedControl(labels: ["Контур", "Заливка"], trackingMode: .selectOne, target: self,
                                   action: #selector(chooseShapeFill(_:)))
     fill.controlSize = .small
     fill.selectedSegment = surface.shapeFilled ? 1 : 0
@@ -782,17 +787,19 @@ final class FreeCanvasView: NSView {
     colors.alignment = .centerY
     colors.spacing = 2
     for (index, preset) in CanvasPopoverStyle.suggestedInks.enumerated() {
-      let item = NSButton(image: swatchImage(preset.color, chevron: false), target: self,
+      let item = CanvasToolButton(image: swatchImage(preset.color, chevron: false), target: self,
                           action: #selector(choosePreset(_:)))
       item.tag = index
       item.isBordered = false
       item.widthAnchor.constraint(equalToConstant: 22).isActive = true
       item.heightAnchor.constraint(equalToConstant: 23).isActive = true
       item.setAccessibilityLabel(preset.title)
+      item.toolTip = preset.title
       colors.addArrangedSubview(item)
     }
-    let custom = NSButton(title: "Свой цвет…", target: self, action: #selector(showCustomColor))
-    custom.bezelStyle = .inline
+    let custom = ModernButton(title: "Свой цвет…", target: self, action: #selector(showCustomColor))
+    custom.role = .plain
+    custom.controlSize = .small
     let width = NSSlider(value: surface.penWidth, minValue: 1, maxValue: 14, target: self,
                          action: #selector(changeWidth(_:)))
     width.controlSize = .small
@@ -974,18 +981,27 @@ private final class CanvasFloatingPanel: NSView {
 }
 
 private final class CanvasToolButton: NSButton {
-  var selectedFill = NSColor.controlAccentColor.withAlphaComponent(0.20) {
-    didSet { needsDisplay = true }
-  }
+  var selectedFill = NSColor.controlAccentColor.withAlphaComponent(0.20) { didSet { needsDisplay = true } }
   var picked = false { didSet { needsDisplay = true } }
-
+  private var hovering = false
+  private var hoverTracking: NSTrackingArea?
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let hoverTracking { removeTrackingArea(hoverTracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+    hoverTracking = area; addTrackingArea(area)
+  }
+  override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
+  override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
   override func draw(_ dirtyRect: NSRect) {
-    if picked || isHighlighted {
-      (picked ? selectedFill : (contentTintColor ?? NSColor.labelColor).withAlphaComponent(0.10)).setFill()
-      let size = min(28, bounds.width - 4, bounds.height - 4)
-      let highlight = CGRect(x: bounds.midX - size / 2, y: bounds.midY - size / 2,
-                             width: size, height: size)
-      NSBezierPath(roundedRect: highlight, xRadius: 6, yRadius: 6).fill()
+    let look = ModernControlColors(self)
+    let hover = hovering && window?.isKeyWindow == true && NSApp.isActive
+    let background = picked ? selectedFill : isEnabled && isHighlighted ? look.pressed : isEnabled && hover ? look.hover : .clear
+    if background.alphaComponent > 0 {
+      (ModernPalette.reduceTransparency ? ModernPalette.opaqueTint(background, over: look.surface) : background).setFill()
+      let width = min(max(0, bounds.width - 4), max(28, title.isEmpty ? 28 : bounds.width - 4))
+      let height = min(28, bounds.height - 4)
+      NSBezierPath(roundedRect: NSRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height), xRadius: 7, yRadius: 7).fill()
     }
     super.draw(dirtyRect)
   }

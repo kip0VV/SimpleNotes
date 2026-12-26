@@ -38,11 +38,9 @@ jobs:
       - name: Test application color formatting
         run: node Tests/note-colors.cjs
 
-  macos:
-    name: Native application build and regression tests
+  macos_core:
+    name: Native host and core regressions
     runs-on: macos-26-intel
-    # Intel runner compiles the native test harnesses separately. The V3 run
-    # was cancelled during regressions after a successful host build.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
@@ -58,16 +56,6 @@ jobs:
         run: ./scripts/test.sh
       - name: Test free canvas and lasso
         run: bash scripts/test-free-canvas.sh
-      - name: Test editable canvas tables
-        run: bash scripts/test-canvas-table-revision.sh
-      - name: Test folder tree navigation
-        run: bash scripts/test-library-tree-revision.sh
-      - name: Test native layout and navigation grid
-        run: bash scripts/test-navigation-revision.sh
-      - name: Test editor library resize
-        run: bash scripts/test-library-editor-resize.sh
-      - name: Test Markdown reading library resize
-        run: bash scripts/test-reading-library-resize.sh
       - name: Show native test diagnostics
         if: always()
         run: |
@@ -82,10 +70,127 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: native-test-diagnostics
+          name: native-core-diagnostics
           path: |
             build/test-stderr.txt
             build/test-result.txt
             build/highlight-paint-results.txt
             build/highlight-*.png
+          if-no-files-found: warn
+  macos_library:
+    name: Native board and library regressions
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Test editable canvas tables
+        run: bash scripts/test-canvas-table-revision.sh
+      - name: Test folder tree navigation
+        run: bash scripts/test-library-tree-revision.sh
+      - name: Upload tree diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: native-library-diagnostics
+          path: build/*test-result.txt
+          if-no-files-found: warn
+  macos_navigation:
+    name: Native layout and navigation regressions
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Test native layout and navigation grid
+        run: bash scripts/test-navigation-revision.sh
+      - name: Upload navigation diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: native-navigation-diagnostics
+          path: build/*test-result.txt
+          if-no-files-found: warn
+  macos_resize:
+    name: Native editor and reading resize regressions
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Test editor library resize
+        run: bash scripts/test-library-editor-resize.sh
+      - name: Test Markdown reading library resize
+        run: bash scripts/test-reading-library-resize.sh
+      - name: Upload resize diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: native-resize-diagnostics
+          path: build/*test-result.txt
+          if-no-files-found: warn
+  macos:
+    # Branch protection uses this exact required check. It is not successful
+    # unless every underlying Intel macOS job finishes successfully.
+    name: Native application build and regression tests
+    needs: [macos_core, macos_library, macos_navigation, macos_resize, native_acceptance]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all native checks
+        env:
+          CORE: ${{ needs.macos_core.result }}
+          LIBRARY: ${{ needs.macos_library.result }}
+          NAVIGATION: ${{ needs.macos_navigation.result }}
+          RESIZE: ${{ needs.macos_resize.result }}
+          ACCEPTANCE: ${{ needs.native_acceptance.result }}
+        run: |
+          set -euo pipefail
+          printf 'core=%s library=%s navigation=%s resize=%s acceptance=%s\n' "$CORE" "$LIBRARY" "$NAVIGATION" "$RESIZE" "$ACCEPTANCE"
+          for result in "$CORE" "$LIBRARY" "$NAVIGATION" "$RESIZE" "$ACCEPTANCE"; do
+            test "$result" = success
+          done
+
+  native_acceptance:
+    name: Native workspace, graph and controls acceptance
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Test full graph, native interactions and map storage
+        run: bash scripts/test-connections-map.sh
+      - name: Test bottom map and real editor navigation
+        env:
+          BOTTOM_MAP_QA_BUILD: ${{ github.workspace }}/build/bottom-map-qa
+          BOTTOM_MAP_SNAPSHOTS: ${{ github.workspace }}/build/bottom-map-qa/snapshots
+        run: bash scripts/test-bottom-map-acceptance.sh
+      - name: Test controls and accessibility
+        env:
+          CONTROL_SNAPSHOTS: ${{ github.workspace }}/build/controls-audit
+        run: |
+          set -euo pipefail
+          mkdir -p "$CONTROL_SNAPSHOTS"
+          bash scripts/test-controls-audit.sh 2>&1 | tee build/controls-audit-result.txt
+        shell: bash
+      - name: Test workspace panel tabs
+        run: bash scripts/test-workspace.sh --panel-tabs
+      - name: Test portable attachments and day planning
+        run: |
+          bash scripts/test-attachments.sh
+          bash scripts/test-day-plan.sh
+      - name: Test widget journal in isolated processes
+        run: bash scripts/test-widget-journal-processes.sh
+      - name: Upload graph and controls diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: native-workspace-acceptance
+          path: |
+            build/connections-map-test-result.txt
+            build/bottom-map-qa/acceptance.log
+            build/bottom-map-qa/restart-seed.log
+            build/bottom-map-qa/restart-check.log
+            build/bottom-map-qa/build.log
+            build/bottom-map-qa/snapshots/*.png
+            build/controls-audit-result.txt
+            build/controls-audit/*.png
+            build/workspace-test-result.txt
+            build/attachments-test-result.txt
           if-no-files-found: warn

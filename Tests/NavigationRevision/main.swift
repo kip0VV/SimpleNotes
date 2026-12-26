@@ -17,7 +17,7 @@ func wait(_ message:String,timeout:Double=5,_ condition:()->Bool){
 }
 func views(_ v:NSView)->[NSView]{[v]+v.subviews.flatMap(views)}
 func find(_ id:String,_ w:NSWindow, visible:Bool=true)->NSView?{
-  let list=(w.contentView.map(views) ?? []) + w.titlebarAccessoryViewControllers.flatMap{views($0.view)}
+  let list=(w.contentView.map(views) ?? []) + (w.styleMask.contains(.titled) ? w.titlebarAccessoryViewControllers.flatMap{views($0.view)} : [])
   return list.first{$0.identifier?.rawValue==id && (!visible || !$0.isHiddenOrHasHiddenAncestor) && $0.window===w}
 }
 func click(_ id:String,_ w:NSWindow){
@@ -57,18 +57,21 @@ func drawGesture(_ surface:NSView,_ w:NSWindow,from:CGPoint,to:CGPoint){
   surface.mouseUp(with:e(.leftMouseUp,to));spin()
 }
 func selectPicker(owner:NSWindow,title:String){
-  wait("Actual picker sheet opened"){owner.attachedSheet != nil}
-  let sheet=owner.attachedSheet!,field=find("noteLinkPicker.search",sheet) as! NSSearchField
+  func popup()->NSWindow?{NSApp.windows.first{$0.isVisible && find("connectionsChoiceSearch",$0) != nil}}
+  wait("Actual graph searchable popup opened"){popup() != nil}
+  let window=popup()!,field=find("connectionsChoiceSearch",window) as! NSSearchField
   field.stringValue=title
   check(NSApp.sendAction(field.action!,to:field.target,from:field),"Actual picker search action")
   spin()
-  let table=find("noteLinkPicker.results",sheet) as! NSTableView
+  let table=find("connectionsChoiceResults",window) as! NSTableView
   check(table.numberOfRows==1,"Actual unique document in picker: "+title)
   table.selectRowIndexes(IndexSet(integer:0),byExtendingSelection:false)
-  click("noteLinkPicker.insert",sheet);wait("Picker closes"){owner.attachedSheet==nil}
+  check(field.delegate?.control?(field,textView:NSTextView(),doCommandBy:#selector(NSResponder.insertNewline(_:)))==true,"Picker Return chooses actual matching row")
+  wait("Picker closes"){popup()==nil}
 }
 func maps()->[NSWindow]{ NSApp.windows.filter{$0.isVisible && $0.identifier?.rawValue=="connectionsMapWindow"} }
 func makeMap(_ w:NSWindow){
+  click("connectionsMapActions",w)
   var done=false
   DispatchQueue.main.asyncAfter(deadline:.now()+0.12){
     guard let modal=NSApp.modalWindow,let content=modal.contentView else{return}
@@ -78,7 +81,7 @@ func makeMap(_ w:NSWindow){
     field.stringValue="Карта двух типов";done=true;button.performClick(nil)
   }
   DispatchQueue.main.asyncAfter(deadline:.now()+2){if !done && NSApp.modalWindow != nil {NSApp.abortModal()}}
-  click("connectionsMapNew",w);check(done,"Actual named map command confirmed")
+  menu("Новая карта…");check(done,"Actual named map command confirmed")
 }
 
 if CommandLine.arguments.contains("--cold-widget") {
@@ -354,11 +357,12 @@ check(graphSession?.canUndo==true,"Live graph session has undo history")
 try capture(main,"graph-note-and-board.png")
 main.setContentSize(NSSize(width:640,height:650));spin()
 let graphTools=find("connectionsMapToolsBar",main)!
-check(graphTools.subviews.compactMap{$0 as? NSButton}.allSatisfy{graphTools.bounds.contains($0.frame)},
-  "Narrow main graph keeps its controls within the toolbar")
+let toolButtons=views(graphTools).compactMap{$0 as? NSButton}
+check(toolButtons.count>=5 && toolButtons.allSatisfy{graphTools.bounds.contains($0.convert($0.bounds,to:graphTools))},
+  "Narrow main graph keeps five real controls within the floating toolbar")
 try capture(main,"graph-narrow.png")
 main.setContentSize(NSSize(width:1200,height:800));spin()
-click("fullPlanningMenu",main);menu("Вынести в отдельное окно")
+click("connectionsMapActions",main);menu("Вынести в отдельное окно")
 wait("Graph detaches to an independent window and restores Home"){app.isHomeVisible && maps().count==1}
 let graphWindow=maps()[0]
 check(graphWindow.windowController===map && map.canvas.window===graphWindow && !map.isHostedInWorkspace,

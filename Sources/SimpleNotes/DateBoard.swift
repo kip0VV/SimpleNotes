@@ -494,7 +494,7 @@ final class DateBoardCardView: NSView {
     actions.font = .systemFont(ofSize: 10); actions.target = self; actions.action = #selector(showActions(_:))
     for view in [accent, day, weekday, body, handle, actions] { addSubview(view) }
     if let path = card.notePath {
-      let note = NSButton(title: "↗ " + URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent,
+      let note = ModernButton(title: "↗ " + URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent,
         target: self, action: #selector(openNote))
       note.isBordered = false; note.alignment = .left; note.font = .systemFont(ofSize: 11)
       note.lineBreakMode = .byTruncatingTail; note.toolTip = "Открыть заметку: " + path
@@ -817,7 +817,7 @@ final class DateBoardController: NSWindowController, NSWindowDelegate {
   let todayLabel = NSTextField(labelWithString: "")
   let countdownItems = NSStackView()
   private var countdownCardID: String?
-  let undoDelete = NSButton(title: "Вернуть удалённое", target: nil, action: nil)
+  let undoDelete = ModernButton(title: "Вернуть удалённое", target: nil, action: nil)
   private(set) var cards: [DateBoardCard] = []
   private(set) var library: URL
   private var loaded = false
@@ -1938,7 +1938,7 @@ private struct DayPlanDateBar: View {
           .padding(.horizontal, compact ? 5 : 10).frame(height: 30)
           .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ModernSwiftButtonStyle(role: .row, accent: accent))
         .accessibilityLabel("Выбрать дату")
         .accessibilityValue(DayPlanCalendar.label(date, template: "EEEE d MMMM yyyy"))
         .popover(isPresented: $choosing, arrowEdge: .bottom) { monthGrid }
@@ -1949,7 +1949,7 @@ private struct DayPlanDateBar: View {
       .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
       if !compact || !today {
         Button("Сегодня") { select(Date()) }
-          .buttonStyle(.borderless)
+          .buttonStyle(ModernSwiftButtonStyle(role: .plain, accent: accent))
           .disabled(today)
           .foregroundStyle(today ? Color.secondary : accent)
           .fixedSize()
@@ -1970,7 +1970,7 @@ private struct DayPlanDateBar: View {
       Image(systemName: icon).font(.system(size: 10, weight: .semibold))
         .frame(width: compact ? 24 : 30, height: 30).contentShape(Rectangle())
     }
-    .buttonStyle(.plain).accessibilityLabel(label).help(label)
+    .buttonStyle(ModernSwiftButtonStyle(role: .icon, accent: accent)).accessibilityLabel(label).help(label)
   }
 
   private var monthGrid: some View {
@@ -2066,7 +2066,7 @@ private struct DayPlanView: View {
             Image(systemName: "plus").font(.system(size: 14, weight: .medium))
               .frame(width: 28, height: 30).contentShape(Rectangle())
           }
-          .buttonStyle(.borderless)
+          .buttonStyle(ModernSwiftButtonStyle(role: .icon, accent: accent))
           .accessibilityLabel(showsQuickEntry && draft.isEmpty ? "Скрыть ввод дела" : "Новое дело")
         }
       } else {
@@ -2085,7 +2085,7 @@ private struct DayPlanView: View {
             if compact { Image(systemName: "checkmark") }
             else { Label("Добавить", systemImage: "plus") }
           }
-          .buttonStyle(.borderedProminent).tint(accent)
+          .buttonStyle(ModernSwiftButtonStyle(role: .primary, accent: accent))
           .accessibilityLabel("Добавить дело")
           .disabled(!model.ready || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
@@ -2106,9 +2106,9 @@ private struct DayPlanView: View {
                 .font(.subheadline.weight(.medium))
               HStack(spacing: 12) {
                 Button("Перенести на сегодня") { model.decideCarry(true) }
-                  .buttonStyle(.bordered).disabled(!model.ready)
+                  .buttonStyle(ModernSwiftButtonStyle(role: .secondary, accent: accent)).disabled(!model.ready)
                 Button("Оставить") { model.decideCarry(false) }
-                  .buttonStyle(.plain).foregroundStyle(.secondary).disabled(!model.ready)
+                  .buttonStyle(ModernSwiftButtonStyle(role: .plain, accent: accent)).disabled(!model.ready)
               }
             }
             .padding(.bottom, 8)
@@ -2231,7 +2231,7 @@ private struct DayPlanView: View {
           DayPlanTaskLabel(task: task, compact: presentation.embedded)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(ModernSwiftButtonStyle(role: .row, accent: accent))
           .frame(maxWidth: .infinity, alignment: .leading)
           .disabled(!model.ready)
           .accessibilityLabel("Изменить дело: " + task.text)
@@ -2242,7 +2242,7 @@ private struct DayPlanView: View {
             Image(systemName: "paperclip").font(.system(size: 12, weight: .medium))
               .foregroundStyle(.secondary).frame(width: 28, height: lineHeight)
               .contentShape(Rectangle())
-          }.buttonStyle(.plain).disabled(!model.ready)
+          }.buttonStyle(ModernSwiftButtonStyle(role: .icon, accent: accent)).disabled(!model.ready)
             .accessibilityLabel("Материалы дела: " + task.text)
             .accessibilityIdentifier("dayPlan.attachments." + task.id.uuidString)
             .help("Материалы")
@@ -2380,18 +2380,13 @@ private struct DayPlanEditSheet: View {
         }
         VStack(alignment: .leading, spacing: 5) {
           Text("Размер текста").font(.caption).foregroundStyle(.secondary)
-          Picker("Размер текста", selection: $task.fontSize) {
-            ForEach(sizes, id: \.self) { size in Text("\(Int(size)) пт").tag(size) }
-          }.labelsHidden().frame(width: 86)
+          ModernSwiftPicker(label: "Размер текста", choices: sizes.map { ("\(Int($0)) пт", $0) }, selection: $task.fontSize)
+            .frame(width: 86)
         }
         VStack(alignment: .leading, spacing: 5) {
           Text("Цвет текста").font(.caption).foregroundStyle(.secondary)
-          Picker("Цвет текста", selection: $task.textColor) {
-            Text("Обычный").tag(nil as DayPlanTextColor?)
-            ForEach(DayPlanTextColor.allCases, id: \.self) { swatch in
-              Text(swatch.title).tag(Optional(swatch))
-            }
-          }.labelsHidden().frame(width: 132)
+          ModernSwiftPicker(label: "Цвет текста", choices: [("Обычный", nil as DayPlanTextColor?)] +
+            DayPlanTextColor.allCases.map { ($0.title, Optional($0)) }, selection: $task.textColor).frame(width: 132)
         }
       }
       if invalidTime {
@@ -2405,7 +2400,7 @@ private struct DayPlanEditSheet: View {
       }
       HStack {
         Spacer()
-        Button("Отмена") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button("Отмена") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(ModernSwiftButtonStyle(role: .plain, accent: accent))
         Button("Сохранить") {
           guard let formatted = DayPlanTask.normalizedTime(time) else { return }
           task.text = task.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2413,7 +2408,7 @@ private struct DayPlanEditSheet: View {
           if save(task) { dismiss() }
           else { failure = failureMessage() ?? "Не удалось сохранить дело. Повтори попытку." }
         }
-        .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(accent)
+        .keyboardShortcut(.defaultAction).buttonStyle(ModernSwiftButtonStyle(role: .primary, accent: accent))
         .disabled(invalidTime || task.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
     }

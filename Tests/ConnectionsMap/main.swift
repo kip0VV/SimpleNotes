@@ -139,20 +139,17 @@ let host=controller.window!.contentView!
 func checkBars(_ width:CGFloat,_ height:CGFloat) {
   controller.window!.setContentSize(NSSize(width:width,height:height))
   host.layoutSubtreeIfNeeded(); spin()
-  let ids=["connectionsMapPicker","connectionsMapNew","connectionsMapRename","connectionsMapNewWindow",
-    "connectionsMapReload","connectionsMapExport","connectionsMapRemoveMap","connectionsMapAdd",
-    "connectionsMapConnect","connectionsMapOpen","connectionsMapDelete","connectionsMapUndo",
-    "connectionsMapRedo","connectionsMapZoomOut","connectionsMapZoomIn","connectionsMapFit"]
-  let canvasRect=controller.canvas.convert(controller.canvas.bounds,to:host)
+  let ids=["connectionsMapPicker","connectionsMapActions","connectionsMapSearch","connectionsMapAdd",
+    "connectionsMapConnect","connectionsMapPan","connectionsMapUndo","connectionsMapRedo","connectionsMapZoomOut","connectionsMapZoomIn","connectionsMapFit"]
   var frames:[NSRect]=[]
   for id in ids {
     guard let view=findControl(host,id:id) else {check(false,"Control exists: "+id);continue}
     let frame=view.convert(view.bounds,to:host)
     check(!view.isHidden && frame.width>=20 && frame.height>=20 && host.bounds.contains(frame),"Visible usable map control: "+id)
-    check(!canvasRect.intersects(frame),"Control does not overlap canvas: "+id)
     check(!frames.contains(where:{$0.intersects(frame)}),"Controls do not collide: "+id)
     frames.append(frame)
   }
+  check(controller.canvas.bounds.height>height-76,"Floating controls do not reserve two tall command rows")
 }
 checkBars(1020,660); checkBars(720,430); checkBars(1020,660)
 check(controller.addNote(second,at:CGPoint(x:350,y:180)),"Actual add-note handler inserts existing note")
@@ -171,17 +168,27 @@ canvas.mouseDown(with:event(.leftMouseDown,source));canvas.mouseDragged(with:eve
 check(controller.session!.document.edges.count==1,"Actual handle drag connects real cards")
 controller.undoMap(); check(controller.session!.document.edges.isEmpty,"Native undo")
 controller.redoMap(); check(controller.session!.document.edges.count==1,"Native redo")
-canvas.zoom(by:1.2); check(controller.session!.document.viewport.zoom==1.2,"Native zoom saved")
+let persistedViewport=controller.session!.document.viewport
+canvas.zoom(by:1.2); check(canvas.viewport.zoom==1.2 && controller.session!.document.viewport==persistedViewport,"Native camera does not change shared composition")
+let primaryCamera=canvas.viewport
 func find(_ view:NSView, id:String)->NSView? {
   if view.identifier?.rawValue==id {return view}
   return view.subviews.lazy.compactMap{find($0,id:id)}.first
 }
-let newWindow=find(controller.window!.contentView!,id:"connectionsMapNewWindow") as? NSButton
-check(newWindow != nil && newWindow!.isEnabled,"Actual separate-window command")
-newWindow!.performClick(nil);spin()
+func chooseMenu(_ title:String) {
+  let rows=NSApp.windows.filter(\.isVisible).compactMap(\.contentView).flatMap{view -> [NSView] in
+    func descendants(_ view:NSView)->[NSView]{[view]+view.subviews.flatMap(descendants)};return descendants(view)
+  }.compactMap{$0 as? NSButton}.filter{String(describing:type(of:$0))=="DropdownRow" && $0.accessibilityLabel()==title}
+  check(rows.count==1 && rows[0].isEnabled,"Actual reachable menu: "+title);rows[0].performClick(nil);spin()
+}
+let actions=find(controller.window!.contentView!,id:"connectionsMapActions") as! NSButton
+actions.performClick(nil);spin();chooseMenu("Новое окно той же карты")
 let otherWindow=NSApp.windows.first { $0 !== controller.window && $0.identifier?.rawValue=="connectionsMapWindow" && $0.isVisible }
 check(otherWindow != nil,"A real second window opened, same map")
 let otherCanvas=find(otherWindow!.contentView!,id:"connectionsMapCanvas") as! ConnectionsMapCanvas
+otherCanvas.zoom(by:0.8)
+let secondaryCamera=otherCanvas.viewport
+check(canvas.viewport==primaryCamera && secondaryCamera != primaryCamera,"Second window camera is independent")
 let card=ids[0]
 let firstRect=canvas.cardRect(id:card)!
 let firstDown=CGPoint(x:firstRect.midX,y:firstRect.midY), firstUp=CGPoint(x:firstDown.x+24,y:firstDown.y+24)
@@ -195,6 +202,39 @@ let staleRect=otherCanvas.cardRect(id:card)!
 let oldDown=CGPoint(x:staleRect.midX,y:staleRect.midY), oldUp=CGPoint(x:oldDown.x-80,y:oldDown.y-40)
 otherCanvas.mouseDown(with:otherEvent(.leftMouseDown,oldDown));otherCanvas.mouseDragged(with:otherEvent(.leftMouseDragged,oldUp));otherCanvas.mouseUp(with:otherEvent(.leftMouseUp,oldUp))
 check(try ConnectionsMapStore(root:root).load().catalog.maps.first{$0.id==b.id}!.document.cards.first{$0.id==card}!.position==savedPosition,"Stale drag in actual second window cannot overwrite first window")
+// Allow ordinary external-change polling; the second editable view converges
+// without overwriting its camera or silently accepting a stale mutation.
+RunLoop.current.run(until:Date().addingTimeInterval(0.9))
+check(otherCanvas.document.cards.first(where:{$0.id==card})?.position==savedPosition && otherCanvas.viewport==secondaryCamera,"Second window sees committed composition with its own camera")
+let beforeBottom=try store.load().catalog
+var activeID=firstID,opened:UUID?
+let bottomWindow=NSWindow(contentRect:NSRect(x:0,y:0,width:650,height:260),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+let bottom=BottomConnectionsMapView(root:root,preferredMapID:b.id,resolve:resolve,openDocument:{id in opened=id;activeID=id;return true},currentDocument:{activeID},ensureCurrentID:{activeID},expand:{_ in},close:{})
+bottomWindow.contentView=bottom;bottomWindow.makeKeyAndOrderFront(nil)
+bottom.sync(currentID:firstID,chooseInitial:true);spin()
+check(bottom.currentMapID==b.id && bottom.canvas.currentDocumentID==firstID,"Bottom selects last suitable actual map and marks current document")
+let bottomStart=bottom.canvas.viewport
+bottom.canvas.zoom(by:0.85);let bottomCamera=bottom.canvas.viewport
+check(try bottomCamera != bottomStart && canvas.viewport==primaryCamera && store.load().catalog==beforeBottom,"Bottom zoom never mutates shared document or full camera")
+let bottomCard=bottom.canvas.document.cards.first{$0.noteID==secondID}!
+bottom.canvas.focusCard(bottomCard.id);bottom.canvas.selectCard(bottomCard.id)
+check(bottom.canvas.selectedCard==bottomCard.id && bottom.canvas.currentDocumentID==firstID,"Future navigational selection differs from current document")
+let rect=bottom.canvas.cardRect(id:bottomCard.id)!, bp=CGPoint(x:rect.midX,y:rect.midY)
+func bottomEvent(_ type:NSEvent.EventType,_ p:CGPoint,_ clicks:Int=1)->NSEvent {
+  NSEvent.mouseEvent(with:type,location:bottom.canvas.convert(p,to:nil),modifierFlags:[],timestamp:0,windowNumber:bottomWindow.windowNumber,context:nil,eventNumber:1,clickCount:clicks,pressure:1)!
+}
+bottom.canvas.mouseDown(with:bottomEvent(.leftMouseDown,bp));bottom.canvas.mouseDragged(with:bottomEvent(.leftMouseDragged,CGPoint(x:bp.x+40,y:bp.y+20)));bottom.canvas.mouseUp(with:bottomEvent(.leftMouseUp,bp))
+check((try store.load().catalog)==beforeBottom,"Dragging card in navigation-only bottom view cannot mutate composition")
+bottom.canvas.mouseDown(with:bottomEvent(.leftMouseDown,bp,2));spin()
+check(opened==secondID && bottom.canvas.currentDocumentID==secondID,"Actual double click opens selected existing document and updates current marker")
+check((try store.load().catalog)==beforeBottom,"Navigation does not create links, copies or cards")
+let bottomRetained=bottom.canvas.viewport
+bottom.reloadIfNeeded();check(bottom.canvas.viewport==bottomRetained,"Bottom refresh retains local camera")
+bottomWindow.close()
 controller.closeAll()
 check(otherWindow?.isVisible==false,"Closing parent context closes descendant windows")
+let reopenedController=ConnectionsMapController(root:root,candidates:{[first,second]},ensureID:{try NoteLinkIdentity.ensure(for:$0,root:root)},resolve:resolve,openNote:{_ in true})
+reopenedController.present(owner:nil,mapID:b.id);spin()
+check(reopenedController.canvas.viewport==primaryCamera,"Reopening primary full graph restores per-mode camera, not second-window or bottom camera")
+reopenedController.closeAll()
 print("ConnectionsMap checks passed: \(checks)")

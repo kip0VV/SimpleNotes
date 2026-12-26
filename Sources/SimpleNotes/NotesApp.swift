@@ -158,6 +158,12 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   var previewRecoveryAttempts = 0
   var lastPreviewPayload: String?
   var pendingPreviewHeading: (line: Int, identity: String)?
+  var previewReadingPositions: [String: MapReadingPosition] = [:]
+  var pendingMapReadingPosition: (identity: String, position: MapReadingPosition)?
+  var mapBackHistory: [MapNavigationEntry] = []
+  var mapForwardHistory: [MapNavigationEntry] = []
+  var isMapNavigation = false
+  var lastMapHistoryKnownWrite: MapHistoryKnownWrite?
   var previewRevision = ""
   var updatingTask = false
   lazy var markdownScript: String? = Bundle.main.url(
@@ -182,7 +188,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   var shortcutMenuItems: [String: NSMenuItem] = [:]
   var saveNoteButton: NSButton?
   let zoomLabel = ModernButton(title: "100%", target: nil, action: nil)
-  let mode = NSSegmentedControl(
+  let mode = ModernSegmentedControl(
     labels: ["Редактор", "Рендер"], trackingMode: .selectOne, target: nil, action: nil)
   var tree: [NoteNode] = []
   var allNotes: [NoteNode] = []
@@ -614,6 +620,14 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         return true
       }
     }
+    guard let selected = selectStorageFolder() else { return false }
+    root = selected.standardizedFileURL
+    defaults.set(root.path, forKey: "notesDirectory")
+    return true
+  }
+  /// The actual system chooser is shared by startup and the explicit library
+  /// command. Selection itself never changes editor/library state.
+  private func selectStorageFolder() -> URL? {
     NSApp.activate(ignoringOtherApps: true)
     let panel = NSOpenPanel()
     panel.title = window == nil ? "Добро пожаловать в knota" : "Папка заметок"
@@ -627,23 +641,36 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     panel.directoryURL =
       FileManager.default.fileExists(atPath: root.path)
       ? root : FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-    guard panel.runModal() == .OK, let selected = panel.url else { return false }
-    root = selected.standardizedFileURL
-    defaults.set(root.path, forKey: "notesDirectory")
-    return true
+    guard panel.runModal() == .OK else { return nil }
+    return panel.url
   }
+
   @objc func chooseStorage() {
-    guard canLeaveNote() else { return }
+    _ = switchLibrary(selecting: { self.selectStorageFolder() })
+  }
+
+  /// Same guarded production transition as choosing a folder in the system
+  /// picker, also callable when an already selected directory is provided.
+  @discardableResult func switchLibrary(to directory: URL) -> Bool {
+    switchLibrary(selecting: { directory })
+  }
+
+  private func switchLibrary(selecting select: () -> URL?) -> Bool {
+    guard canLeaveNote() else { return false }
     persistDraft()
     let oldRoot = root
-    defaults.removeObject(forKey: "notesDirectory")
-    guard configureStorage() else {
-      root = oldRoot
-      defaults.set(oldRoot.path, forKey: "notesDirectory")
-      return
-    }
-    guard root != oldRoot else { return }
+    guard let selected = select(), selected.isFileURL else { return false }
+    let nextRoot = selected.standardizedFileURL
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: nextRoot.path, isDirectory: &isDirectory),
+      isDirectory.boolValue else { return false }
+    guard nextRoot != oldRoot else { return true }
+    root = nextRoot
+    defaults.set(root.path, forKey: "notesDirectory")
     if floatingWorkspace?.isFullGraphVisible == true { floatingWorkspace?.leaveFullPlanning() }
+    floatingWorkspace?.resetBottomMapForLibrary()
+    mapBackHistory.removeAll(); mapForwardHistory.removeAll(); lastMapHistoryKnownWrite = nil
+    previewReadingPositions.removeAll(); pendingMapReadingPosition = nil
     connectionsMapController?.closeAll(); connectionsMapController = nil
     materialAttachmentsController?.close(); materialAttachmentsController = nil
     recentMaterialIDs.removeAll()
@@ -686,6 +713,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     floatingWorkspace?.recordActiveNote()
     status.stringValue = "Выбрана папка — " + root.lastPathComponent
     if isHomeVisible { refreshHomePlan() }
+    return true
   }
 
   func configureResizing(outer: NSView, main: NSView) {
@@ -1205,6 +1233,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       } else { content = bodyWithHeader }
     } catch { showError(error.localizedDescription); return false }
     let oldURL = currentURL, baseline = loadedContent, directory = root
+    let oldFileIdentity = oldURL.flatMap {
+      (try? $0.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier as? NSObject
+    }
     let newBoardCanvasID: UUID? = boardOnly && oldURL == nil ? UUID() : nil
     let originalTitle = titleField.stringValue
     var versionWarning: String?
@@ -1278,7 +1309,11 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         self.showError(error.localizedDescription)
         return false
       case .success(let destination):
-        if let old = oldURL { remapColors(from: old, to: destination) }
+        if let old = oldURL {
+          remapMapHistoryAfterKnownWrite(from: old, to: destination,
+            previousIdentity: oldFileIdentity, id: try? NoteLinkIdentity.read(from: content))
+          remapColors(from: old, to: destination)
+        }
         loadedContent = content
         draftBoardOnly = false
         currentURL = destination
@@ -1544,6 +1579,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
           self.connectionsMapController?.refreshResolvedNotes()
           if self.materialAttachmentsController?.window?.isVisible == true { self.materialAttachmentsController?.reload() }
           self.refreshLinkAvailability()
+          self.floatingWorkspace?.syncBottomMap()
           self.applySearch()
           self.refreshHomeIfVisible(forceSketchRefresh: true)
           if self.requestedLegacyBoardSeparationRoot == directory {
@@ -2310,6 +2346,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     remapReminders(from: source, to: target)
     remapGroupingExclusions(from: source, to: target)
     nativeLibraryNavigation?.remapPaths(from: source, to: target)
+    remapMapHistoryPaths(from: source, to: target)
     guard source != target else { return }
     var colors = itemColors
     let oldKey = relativePath(source)
@@ -2583,6 +2620,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   }
   func moveEntry(_ source: URL, to target: URL, newTitle: String? = nil) throws {
     guard source != target else { return }
+    let oldFileIdentity = (try? source.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier as? NSObject
     guard target.path.hasPrefix(root.path + "/"), !target.path.hasPrefix(source.path + "/") else {
       throw CocoaError(.fileWriteInvalidFileName)
     }
@@ -2640,6 +2678,10 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
         ])
       }
       throw operationError
+    }
+    if rewritten {
+      remapMapHistoryAfterKnownWrite(from: source, to: target,
+        previousIdentity: oldFileIdentity, id: renamedContent.flatMap { try? NoteLinkIdentity.read(from: $0) })
     }
     remapColors(from: source, to: target)
     if let opened = currentURL, opened == source || opened.path.hasPrefix(source.path + "/") {
@@ -2845,7 +2887,14 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     openNote(node.url)
   }
   func openNote(_ url: URL) {
-    defer { synchronizeLibrarySelection() }
+    let previousMapEntry = !isMapNavigation && floatingWorkspace?.bottomMapRequested == true ? mapNavigationEntry() : nil
+    defer {
+      synchronizeLibrarySelection()
+      if let previousMapEntry, currentURL?.standardizedFileURL == url.standardizedFileURL {
+        recordMapTransition(from: previousMapEntry)
+        floatingWorkspace?.syncBottomMap()
+      }
+    }
     if url == currentURL, loadedContent != nil {
       floatingWorkspace?.hideEmptyBoardScope()
       alignDocumentScopeToCurrentNote()
@@ -2894,7 +2943,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     } else { outline.deselectAll(nil) }
   }
   func revealSearchMatch() {
-    guard !isBoardWorkspaceActive, !searchQuery.isEmpty else { return }
+    guard !isMapNavigation, !isBoardWorkspaceActive, !searchQuery.isEmpty else { return }
     let range = (editor.string as NSString).range(
       of: searchQuery, options: [.caseInsensitive, .diacriticInsensitive])
     guard range.location != NSNotFound else { return }
@@ -2939,6 +2988,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     if switchingNote { floatingWorkspace?.showSavedCanvasMode(for: url) }
     if mode.selectedSegment == 1 && switchingNote { renderMarkdown(coverImmediately: true) }
     floatingWorkspace?.recordActiveNote()
+    floatingWorkspace?.syncBottomMap()
   }
   func restoreEditingState() {
     guard let path = defaults.string(forKey: "draftPath") else {
@@ -3311,6 +3361,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       return id
     }
     if active && loadedContent != raw { throw SafeNoteWrite.conflict(target) }
+    let previousFileIdentity = (try? target.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier as? NSObject
     let id = try NoteLinkIdentity.ensure(for: target, root: library, expected: raw)
     let expected = try NoteLinkIdentity.attach(id, to: raw)
     guard try String(contentsOf: target, encoding: .utf8) == expected else { throw SafeNoteWrite.conflict(target) }
@@ -3319,6 +3370,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       configureExternalNoteWatchers(force: true)
       persistDraft()
     }
+    identifyMapHistoryEntry(at: target, id: id, previousFileIdentity: previousFileIdentity)
     recentMaterialIDs[id] = target
     noteBodyCache.removeValue(forKey: target)
     refreshTree()
@@ -3361,7 +3413,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     return target.standardizedFileURL
   }
 
-  @discardableResult private func openMaterialNote(_ id: UUID, library: URL) -> Bool {
+  @discardableResult func openMaterialNote(_ id: UUID, library: URL) -> Bool {
     let target: URL
     do {
       guard let unique = try freshMaterialIdentities(library: library)[id],
@@ -3441,7 +3493,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     _ = floatingWorkspace?.showFullGraph(ensureConnectionsMapController())
   }
 
-  private func ensureConnectionsMapController() -> ConnectionsMapController {
+  func ensureConnectionsMapController() -> ConnectionsMapController {
     if let controller = connectionsMapController { return controller }
     let directory = root
     let controller = ConnectionsMapController(root: directory,
@@ -3452,7 +3504,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
           guard let self else { throw CocoaError(.fileNoSuchFile) }
           return try self.ensureMaterialNoteID(url, library: directory)
         }, resolve: { [weak self] id in self?.resolveMaterialNote(id, library: directory) },
-        openNote: { [weak self] id in self?.openMaterialNote(id, library: directory) ?? false },
+        openNote: { [weak self] id in self?.openGraphDocument(id, library: directory) ?? false },
         exportResolver: { [weak self] in
           guard let self else { throw CocoaError(.fileNoSuchFile) }
           let snapshot = try self.freshMaterialIdentities(library: directory)
@@ -3466,6 +3518,16 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
           guard self.floatingWorkspace?.flushPendingCanvases() != false else {
             throw self.materialError("Не удалось сохранить наброски. Экспорт отменён.")
           }
+        }, createNote: { [weak self] title in
+          guard let self, self.root == directory else { throw CocoaError(.fileNoSuchFile) }
+          let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+          guard self.validEntryName(name) else { throw self.materialError("Недопустимое название заметки.") }
+          let url = directory.appendingPathComponent(name + ".md")
+          let id = UUID()
+          try SafeNoteWrite.publish(try NoteLinkIdentity.attach(id, to: ""), to: url)
+          self.recentMaterialIDs[id] = url
+          self.refreshTree()
+          return url
         })
     connectionsMapController = controller
     return controller

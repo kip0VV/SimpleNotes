@@ -5,7 +5,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
 {
   unowned let app: NotesApp
   let search = NSSearchField()
-  let filter = NSSegmentedControl(
+  let filter = ModernSegmentedControl(
     labels: ["Все", "Сегодня", "7 дней", "С повтором"], trackingMode: .selectOne,
     target: nil, action: nil)
   let sort = ModernPopUpButton(frame: .zero, pullsDown: false)
@@ -43,7 +43,6 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
   private let repeatLabel = NSTextField(labelWithString: "")
   private let location = NSTextField(labelWithString: "")
   private let folders = ModernPopUpButton(frame: .zero, pullsDown: true)
-  private var filterButtons: [ModernButton] = []
   private var folderScope: String?
   private var detailsClosed = false
   private var reloading = false
@@ -120,16 +119,13 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     header.spacing = 12
     header.edgeInsets = NSEdgeInsets(top: 8, left: 18, bottom: 8, right: 14)
     surface(header)
-    filter.selectedSegment = 0
-    let segments = NSStackView(); segments.spacing = 2
-    for index in 0..<filter.segmentCount {
-      let option = ModernButton(title: filter.label(forSegment: index) ?? "", target: self, action: #selector(filterClicked(_:)))
-      option.controlSize = .small; option.tag = index; option.font = .systemFont(ofSize: 11)
-      filterButtons.append(option); segments.addArrangedSubview(option)
-    }
-    segments.wantsLayer = true; segments.layer?.backgroundColor = ModernPalette.sidebar.cgColor
-    segments.layer?.cornerRadius = 9
-    sidebarSurfaces.append(segments)
+    filter.presentation = .tabs
+    filter.font = .systemFont(ofSize: 11, weight: .medium)
+    filter.selectedSegment = 0; filter.target = self; filter.action = #selector(changeFilter)
+    filter.setAccessibilityLabel("Период напоминаний")
+    filter.setAccessibilityIdentifier("reminders.period")
+    let segments = NSStackView(views: [filter])
+    segments.spacing = ModernSpacing.controlGap
     sort.addItems(withTitles: ["Ближайшие сначала", "По названию"])
     sort.target = self; sort.action = #selector(changeFilter); sort.isBordered = false
     sort.font = .systemFont(ofSize: 11); sort.setAccessibilityLabel("Сортировка напоминаний")
@@ -301,10 +297,6 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     applyFilter()
   }
 
-  @objc private func filterClicked(_ button: NSButton) {
-    filter.selectedSegment = button.tag
-    applyFilter()
-  }
   @objc private func selectFolder() {
     folderScope = folders.selectedItem?.representedObject as? String
     applyFilter()
@@ -417,10 +409,7 @@ final class RemindersWindowController: NSWindowController, NSTableViewDataSource
     // menu, rather than returning nil. Cold styling/filter events are safe.
     guard folders.numberOfItems >= 2 else { return }
     let selected = selectedReminder?.path
-    for option in filterButtons {
-      option.showsSelection = true
-      option.state = option.tag == filter.selectedSegment ? .on : .off
-    }
+    filter.needsDisplay = true
     folders.item(at: 0)?.title = folderScope.map { $0.isEmpty ? "Без папки" : $0 } ?? "Мои папки"
     let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     let calendar = Calendar.current
