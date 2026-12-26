@@ -872,6 +872,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     if quickStatus.stringValue == "Не сохранено · ошибка записи" { updateQuickSaveFeedback(.failed) }
     dateBoardController?.applyStyle()
     remindersController?.applyStyle()
+    settingsController?.refreshStyle()
     floatingWorkspace?.applyStyle()
     connectionsMapController?.applyTheme(owner: window)
     homeView?.refreshAppearance()

@@ -613,7 +613,7 @@ final class ModernDropdown: NSObject {
       let row = DropdownRow(item, reservesImage: hasIcons, chosen: item.map {
         owner?.pullsDown == false && owner?.selectedItem === $0
       } ?? false)
-      row.frame = NSRect(x: 0, y: y, width: width - 12, height: item?.isSeparatorItem == true ? 9 : 28)
+      row.frame = NSRect(x: 0, y: y, width: width - 2 * ModernSpacing.menuInset, height: item?.isSeparatorItem == true ? 9 : ModernSpacing.compactControl)
       y += row.frame.height
       row.target = self
       row.action = #selector(rowClicked(_:))
@@ -622,15 +622,15 @@ final class ModernDropdown: NSObject {
       document.addSubview(row)
       return row
     }
-    let height = min(maxHeight, y + 12)
+    let height = min(maxHeight, y + 2 * ModernSpacing.menuInset)
     body.frame.size = NSSize(width: width, height: height)
     let positioned = placement(for: body.frame.size)
     revealOffset = positioned.offset
     panel.setFrame(positioned.frame, display: panel.isVisible)
     if panel.isVisible { panel.invalidateShadow() }
-    scroll.frame = NSRect(x: 6, y: 6, width: width - 12, height: height - 12)
-    scroll.hasVerticalScroller = y > height - 12
-    document.frame = NSRect(x: 0, y: 0, width: width - 12, height: y)
+    scroll.frame = NSRect(x: ModernSpacing.menuInset, y: ModernSpacing.menuInset, width: width - 2 * ModernSpacing.menuInset, height: height - 2 * ModernSpacing.menuInset)
+    scroll.hasVerticalScroller = y > height - 2 * ModernSpacing.menuInset
+    document.frame = NSRect(x: 0, y: 0, width: width - 2 * ModernSpacing.menuInset, height: y)
     scroll.contentView.scroll(to: .zero)
     scroll.reflectScrolledClipView(scroll.contentView)
     let desired = priorItem ?? (root && owner?.pullsDown == false ? owner?.selectedItem : nil)

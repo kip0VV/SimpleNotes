@@ -138,7 +138,11 @@ func homeGeometry(wide:Bool)throws {
   check(labels==["Заметки","Доска","План на день","Полотно дат","Граф связей"],"Five exact user-facing direction labels")
   let common=cards[0].superview!,r=cards.map{$0.convert($0.bounds,to:common)}
   print("Home layout wide=\(wide): frame=\(main.contentView!.bounds) cards=\(r)")
+  let gap = ModernSpacing.panelGap
+  let verticalPairs = wide ? [(0,2),(1,3),(2,4)] : [(0,1),(1,2),(2,3),(3,4)]
+  check(verticalPairs.allSatisfy{ abs(r[$0.1].minY-r[$0.0].maxY-gap)<1 },"Home cards follow the shared vertical 12pt guide")
   if wide {
+    check(abs(r[1].minX-r[0].maxX-gap)<1 && abs(r[3].minX-r[2].maxX-gap)<1,"Home two-column card gap follows the same grid")
     check(abs(r[0].minY-r[1].minY)<1 && abs(r[0].height-r[1].height)<1 && r[0].maxX<r[1].minX,"Wide top row has equal Notes and Board cards")
     check(abs(r[2].minY-r[3].minY)<1 && abs(r[2].height-r[3].height)<1 && r[2].minY>r[0].maxY,"Second row Plan and Dates")
     check(r[4].minY>r[2].maxY && abs(r[4].minX-r[0].minX)<1 && abs(r[4].maxX-r[1].maxX)<1,"Graph full-width third row")
@@ -379,6 +383,50 @@ check(ws.fullGraphController===map && map.canvas.document==graphDocument && map.
   "Reopening graph from Home restores exact same composition and viewport")
 app.openNote(note);spin()
 check(!ws.isFullGraphVisible && maps().isEmpty,"Direct note navigation cleanly leaves full graph")
+
+// Inspect the actual settings pages in both themes, including the four
+// widget options. No production preferences are loaded by this bundle.
+app.showSettings(); spin()
+let settings = app.settingsController!
+let settingsWindow = settings.window!, settingsTabs = settings.workspaceTabs!
+for theme in ["dark", "light"] {
+  defaults.set(theme, forKey: "appearance"); app.applyTheme(); spin()
+  settingsTabs.selectTabViewItem(withIdentifier: "Интеграции"); spin()
+  settingsWindow.contentView!.layoutSubtreeIfNeeded()
+  let settingsBackground = NSColor(cgColor: settingsWindow.contentView!.layer!.backgroundColor!)!.usingColorSpace(.sRGB)!
+  let expectedBackground = ModernPalette.surface.usingColorSpace(.sRGB)!
+  check(abs(settingsBackground.redComponent - expectedBackground.redComponent) < 0.01 &&
+        abs(settingsBackground.greenComponent - expectedBackground.greenComponent) < 0.01 &&
+        abs(settingsBackground.blueComponent - expectedBackground.blueComponent) < 0.01,
+        "Live settings background follows the active theme: " + theme)
+  check(settingsTabs.selectedTabViewItem?.label == "Виджеты" && settingsWindow.contentView!.bounds.height >= 480, "Settings widget page retains usable geometry in " + theme)
+  try capture(settingsWindow, "settings-widgets-\(theme).png")
+  let originalSize = settingsWindow.contentView!.bounds.size
+  for tab in settingsTabs.tabViewItems {
+    settingsTabs.selectTabViewItem(tab); spin(0.06)
+    check(settingsWindow.contentView!.bounds.size == originalSize && (tab.view?.bounds.height ?? 0) >= 480, "Settings page remains aligned: " + tab.label)
+  }
+}
+settings.close()
+for theme in ["dark", "light"] {
+  defaults.set(theme, forKey: "appearance"); app.applyTheme(); spin()
+  app.showNoteAttachments(); spin()
+  let material = NSApp.windows.first { $0.isVisible && $0.windowController is NativeAttachmentsController }!
+  material.contentView!.layoutSubtreeIfNeeded()
+  let controls = ["attachments.add", "attachments.open", "attachments.remove", "attachments.close"]
+  check(controls.allSatisfy{ id in
+    guard let v = find(id,material), let content = material.contentView else { return false }
+    return content.bounds.contains(v.convert(v.bounds, to: content)) && v.bounds.width >= ModernSpacing.compactControl
+  }, "Materials controls fit on the shared panel grid in " + theme)
+  try capture(material, "materials-\(theme).png")
+  click("attachments.add", material)
+  wait("Material picker opens"){ material.attachedSheet != nil }
+  let sheet = material.attachedSheet!
+  try capture(sheet, "material-picker-\(theme).png")
+  click("noteLinkPicker.cancel", sheet)
+  wait("Material picker closes without mutation"){ material.attachedSheet == nil }
+  click("attachments.close",material)
+}
 
 for route in ["date-board","day-plan"] {
   defaults.synchronize()

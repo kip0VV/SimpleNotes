@@ -101,15 +101,15 @@ final class NativeAttachmentsController: NSWindowController, NSWindowDelegate, N
     closeButton.keyEquivalent = "\u{1b}"
     let spacer = NSView(); spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
     let controls = NSStackView(views: [add, open, remove, spacer, closeButton]); controls.orientation = .horizontal
-    controls.alignment = .centerY; controls.spacing = 6
+    controls.alignment = .centerY; controls.spacing = ModernSpacing.controlGap
     let content = NSStackView(views: showUsages ? [mode, scroll, status, controls] : [scroll, status, controls])
-    content.orientation = .vertical; content.alignment = .leading; content.spacing = 10
+    content.orientation = .vertical; content.alignment = .leading; content.spacing = ModernSpacing.md
     content.translatesAutoresizingMaskIntoConstraints = false; body.addSubview(content)
     NSLayoutConstraint.activate([
       content.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 16),
       content.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -16),
-      content.topAnchor.constraint(equalTo: body.topAnchor, constant: 14),
-      content.bottomAnchor.constraint(equalTo: body.bottomAnchor, constant: -14),
+      content.topAnchor.constraint(equalTo: body.topAnchor, constant: ModernSpacing.panelInset),
+      content.bottomAnchor.constraint(equalTo: body.bottomAnchor, constant: -ModernSpacing.panelInset),
       scroll.widthAnchor.constraint(equalTo: content.widthAnchor), scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 130),
       status.widthAnchor.constraint(equalTo: content.widthAnchor), controls.widthAnchor.constraint(equalTo: content.widthAnchor),
       controls.heightAnchor.constraint(greaterThanOrEqualToConstant: 30),
@@ -212,7 +212,7 @@ final class NativeAttachmentsController: NSWindowController, NSWindowDelegate, N
     for label in [title, detail] { label.translatesAutoresizingMaskIntoConstraints = false; cell.addSubview(label) }
     cell.textField = title
     NSLayoutConstraint.activate([
-      title.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 10), title.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -14),
+      title.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: ModernSpacing.rowInset), title.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -ModernSpacing.rowInset),
       title.topAnchor.constraint(equalTo: cell.topAnchor, constant: 5), detail.leadingAnchor.constraint(equalTo: title.leadingAnchor),
       detail.trailingAnchor.constraint(equalTo: title.trailingAnchor), detail.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
       detail.bottomAnchor.constraint(lessThanOrEqualTo: cell.bottomAnchor, constant: -4),

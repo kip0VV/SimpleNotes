@@ -1,5 +1,32 @@
 import Cocoa
 
+/// SimpleNotes chrome uses logical macOS points. See docs/design-system.md.
+/// Do not apply these to document coordinates, saved layout geometry, or the
+/// system's own controls. Optical corrections may use half a grid step.
+enum ModernSpacing {
+  static let micro: CGFloat = 2
+  static let xs: CGFloat = 4
+  static let dense: CGFloat = 6
+  static let sm: CGFloat = 8
+  static let md: CGFloat = 12
+  static let lg: CGFloat = 16
+  static let xl: CGFloat = 20
+  static let xxl: CGFloat = 24
+  static let xxxl: CGFloat = 32
+  static let panelGap = md
+  static let panelInset = lg
+  static let sidebarInset = md
+  static let rowInset = sm
+  static let rowGap = xs
+  static let iconGap = sm
+  static let controlGap = xs
+  static let compactControl: CGFloat = 28
+  static let control: CGFloat = 32
+  static let icon: CGFloat = 16
+  static let menuInset = dense // compact floating menu; equal on all edges
+  static let canvasInset = md
+}
+
 /// Original AppKit implementation inspired by Notesnook's quiet, flat workspace.
 /// No third-party code, artwork, fonts or brand assets are embedded.
 enum ModernPalette {
@@ -12,7 +39,7 @@ enum ModernPalette {
     color(dark ? (UserDefaults.standard.string(forKey: "appearance") == "matteOrange" ? "#1B1714" : "#17171A") : "#E9EAEE")
   }
   static var cardSurface: NSColor { surface }
-  static let panelGap: CGFloat = 12
+  static let panelGap = ModernSpacing.panelGap
   static let panelRadius: CGFloat = 16
   static var line: NSColor { dark ? color("#35353A") : color("#E3E5EA") }
   static var text: NSColor { dark ? color("#EEEEF0") : color("#242630") }
@@ -116,11 +143,11 @@ final class ModernButton: NSButton {
   private var displayTitle: String { imagePosition == .imageOnly || (image != nil && title == "Button") ? "" : title }
   private var hasTrailingImage: Bool { image != nil && !displayTitle.isEmpty && imagePosition == .imageTrailing }
   private var iconWidth: CGFloat { image == nil ? 0 : hasTrailingImage ? 11 : 16 }
-  private var iconGap: CGFloat { iconWidth == 0 || displayTitle.isEmpty ? 0 : hasTrailingImage ? 6 : compactTitlebar ? 5 : 8 }
+  private var iconGap: CGFloat { iconWidth == 0 || displayTitle.isEmpty ? 0 : hasTrailingImage ? ModernSpacing.dense : compactTitlebar ? ModernSpacing.xs : ModernSpacing.iconGap }
   override var intrinsicContentSize: NSSize {
-    let height: CGFloat = controlSize == .small ? 28 : 32
+    let height: CGFloat = controlSize == .small ? ModernSpacing.compactControl : ModernSpacing.control
     let textWidth = (displayTitle as NSString).size(withAttributes: [.font: font ?? NSFont.systemFont(ofSize: 12, weight: .medium)]).width
-    return NSSize(width: displayTitle.isEmpty ? height : ceil(textWidth) + (compactTitlebar ? 12 : 24) + iconWidth + iconGap, height: height)
+    return NSSize(width: displayTitle.isEmpty ? height : ceil(textWidth) + (compactTitlebar ? ModernSpacing.md : ModernSpacing.xxl) + iconWidth + iconGap, height: height)
   }
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
@@ -176,7 +203,7 @@ final class ModernButton: NSButton {
     let attributes: [NSAttributedString.Key: Any] = [.font: font ?? NSFont.systemFont(ofSize: 12, weight: .medium),
       .foregroundColor: color, .paragraphStyle: paragraph]
     let textSize = (displayTitle as NSString).size(withAttributes: attributes)
-    let horizontalPadding: CGFloat = alignment == .left ? 12 : 6
+    let horizontalPadding: CGFloat = alignment == .left ? ModernSpacing.md : ModernSpacing.dense
     let contentWidth = max(0, bounds.width - horizontalPadding * 2)
     let displayedTextWidth = min(ceil(textSize.width), max(0, contentWidth - iconWidth - iconGap))
     let total = displayedTextWidth + iconWidth + iconGap
@@ -220,12 +247,12 @@ final class ModernRowView: NSTableRowView {
     guard selectionHighlightStyle != .none else { return }
     let activeWindow = window?.isKeyWindow == true && NSApp.isActive
     let fill = activeWindow ? ModernPalette.selection : ModernPalette.inactiveSelection
-    var selectionRect = bounds.insetBy(dx: isLibrarySelection ? 8 : 5, dy: 3)
+    var selectionRect = bounds.insetBy(dx: isLibrarySelection ? ModernSpacing.rowInset : ModernSpacing.xs, dy: ModernSpacing.micro)
     if isLibrarySelection, visibleRect.width > 16 {
       // A scrolled row can be wider than its viewport. Keep a real inset
       // from both *visible* edges; never clip the rounded selection at the seam.
-      let minX = max(selectionRect.minX, visibleRect.minX + 8)
-      let maxX = min(selectionRect.maxX, visibleRect.maxX - 8)
+      let minX = max(selectionRect.minX, visibleRect.minX + ModernSpacing.rowInset)
+      let maxX = min(selectionRect.maxX, visibleRect.maxX - ModernSpacing.rowInset)
       selectionRect.origin.x = minX
       selectionRect.size.width = max(0, maxX - minX)
     }
@@ -267,7 +294,7 @@ extension NotesApp {
     main?.wantsLayer = true
     main?.layer?.backgroundColor = ModernPalette.canvas.cgColor
     applyLibrarySurface(standard: floatingWorkspace?.standardLayout ?? (defaults.object(forKey: "standardWorkspaceLayout") as? Bool ?? true))
-    outline.intercellSpacing = NSSize(width: 0, height: 3)
+    outline.intercellSpacing = NSSize(width: 0, height: ModernSpacing.rowGap)
     outline.rowHeight = 36
     titleField.isBordered = false
     titleField.drawsBackground = false

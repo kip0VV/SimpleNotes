@@ -262,17 +262,17 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
     }
     feedbackHeight = feedback.heightAnchor.constraint(equalToConstant: 0)
     NSLayoutConstraint.activate([
-      app.searchField.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 10),
-      app.searchField.topAnchor.constraint(equalTo: body.topAnchor, constant: 9),
+      app.searchField.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: ModernSpacing.sidebarInset),
+      app.searchField.topAnchor.constraint(equalTo: body.topAnchor, constant: ModernSpacing.sm),
       app.searchField.heightAnchor.constraint(equalToConstant: 28),
-      app.searchField.trailingAnchor.constraint(equalTo: plus.leadingAnchor, constant: -4),
-      plus.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -8),
+      app.searchField.trailingAnchor.constraint(equalTo: plus.leadingAnchor, constant: -ModernSpacing.controlGap),
+      plus.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -ModernSpacing.sidebarInset),
       plus.centerYAnchor.constraint(equalTo: app.searchField.centerYAnchor),
-      plus.widthAnchor.constraint(equalToConstant: 30), plus.heightAnchor.constraint(equalToConstant: 28),
-      scopePicker.leadingAnchor.constraint(equalTo: app.searchField.leadingAnchor, constant: -4),
-      scopePicker.topAnchor.constraint(equalTo: app.searchField.bottomAnchor, constant: 3),
-      scopePicker.heightAnchor.constraint(equalToConstant: 30),
-      scopePicker.trailingAnchor.constraint(equalTo: commands.leadingAnchor, constant: -4),
+      plus.widthAnchor.constraint(equalToConstant: ModernSpacing.compactControl), plus.heightAnchor.constraint(equalToConstant: ModernSpacing.compactControl),
+      scopePicker.leadingAnchor.constraint(equalTo: app.searchField.leadingAnchor, constant: -ModernSpacing.xs),
+      scopePicker.topAnchor.constraint(equalTo: app.searchField.bottomAnchor, constant: ModernSpacing.xs),
+      scopePicker.heightAnchor.constraint(equalToConstant: ModernSpacing.compactControl),
+      scopePicker.trailingAnchor.constraint(equalTo: commands.leadingAnchor, constant: -ModernSpacing.controlGap),
       commands.trailingAnchor.constraint(equalTo: plus.trailingAnchor),
       commands.centerYAnchor.constraint(equalTo: scopePicker.centerYAnchor),
       commands.widthAnchor.constraint(equalToConstant: 28), commands.heightAnchor.constraint(equalToConstant: 28),
@@ -281,18 +281,18 @@ final class NativeLibraryNavigation: NSView, NSOutlineViewDataSource, NSOutlineV
       feedback.trailingAnchor.constraint(equalTo: plus.trailingAnchor), feedbackHeight!,
       listScroll.leadingAnchor.constraint(equalTo: body.leadingAnchor),
       listScroll.trailingAnchor.constraint(equalTo: body.trailingAnchor),
-      listScroll.topAnchor.constraint(equalTo: feedback.bottomAnchor, constant: 3),
+      listScroll.topAnchor.constraint(equalTo: feedback.bottomAnchor, constant: ModernSpacing.xs),
       listScroll.bottomAnchor.constraint(equalTo: footerLine.topAnchor, constant: -4),
-      footerLine.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 10),
-      footerLine.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -10),
+      footerLine.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: ModernSpacing.sidebarInset),
+      footerLine.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -ModernSpacing.sidebarInset),
       footerLine.heightAnchor.constraint(equalToConstant: 1),
       footerLine.bottomAnchor.constraint(equalTo: libraryTrash.topAnchor, constant: -4),
-      libraryTrash.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 11),
+      libraryTrash.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: ModernSpacing.sidebarInset),
       libraryTrash.widthAnchor.constraint(equalToConstant: 92),
       libraryTrash.heightAnchor.constraint(equalToConstant: 28),
-      libraryTrash.bottomAnchor.constraint(equalTo: body.bottomAnchor, constant: -5),
-      app.settingsButton.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -8),
-      app.settingsButton.widthAnchor.constraint(equalToConstant: 30),
+      libraryTrash.bottomAnchor.constraint(equalTo: body.bottomAnchor, constant: -ModernSpacing.sm),
+      app.settingsButton.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -ModernSpacing.sidebarInset),
+      app.settingsButton.widthAnchor.constraint(equalToConstant: ModernSpacing.compactControl),
       app.settingsButton.heightAnchor.constraint(equalToConstant: 28),
       app.settingsButton.centerYAnchor.constraint(equalTo: libraryTrash.centerYAnchor),
     ])
@@ -911,11 +911,11 @@ extension NotesApp {
       .compactMap { $0 }.joined(separator: ", "))
     cell.toolTip = path
     NSLayoutConstraint.activate([
-      icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 3),
+      icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: ModernSpacing.xs),
       icon.widthAnchor.constraint(equalToConstant: 16),
       icon.heightAnchor.constraint(equalToConstant: 16),
       icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-      label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 7),
+      label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: ModernSpacing.iconGap),
       label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
     ])
     if !node.isFolder && isFavorite(node.url) {
@@ -923,14 +923,14 @@ extension NotesApp {
       star.translatesAutoresizingMaskIntoConstraints = false
       cell.addSubview(star)
       NSLayoutConstraint.activate([
-        star.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16),
+        star.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -ModernSpacing.lg),
         star.widthAnchor.constraint(equalToConstant: 22),
         star.heightAnchor.constraint(equalToConstant: 22),
         star.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         label.trailingAnchor.constraint(equalTo: star.leadingAnchor, constant: -3),
       ])
     } else {
-      label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16).isActive = true
+      label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -ModernSpacing.lg).isActive = true
     }
     return cell
   }
@@ -997,11 +997,11 @@ extension NotesApp {
     }
     cell.textField = heading
     NSLayoutConstraint.activate([
-      icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 9),
+      icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: ModernSpacing.sm),
       icon.widthAnchor.constraint(equalToConstant: 14), icon.heightAnchor.constraint(equalToConstant: 14),
       icon.centerYAnchor.constraint(equalTo: heading.centerYAnchor),
       heading.topAnchor.constraint(equalTo: cell.topAnchor, constant: 6),
-      heading.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 7),
+      heading.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: ModernSpacing.iconGap),
       excerpt.leadingAnchor.constraint(equalTo: heading.leadingAnchor),
       excerpt.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 2),
       excerpt.bottomAnchor.constraint(lessThanOrEqualTo: cell.bottomAnchor, constant: -4),
@@ -1011,17 +1011,17 @@ extension NotesApp {
         heading.trailingAnchor.constraint(equalTo: star.leadingAnchor, constant: -2),
         star.widthAnchor.constraint(equalToConstant: 22), star.heightAnchor.constraint(equalToConstant: 22),
         star.centerYAnchor.constraint(equalTo: heading.centerYAnchor),
-        star.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16),
+        star.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -ModernSpacing.lg),
       ])
-    } else { heading.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16).isActive = true }
+    } else { heading.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -ModernSpacing.lg).isActive = true }
     if date != nil {
       metadata.setContentCompressionResistancePriority(.required, for: .horizontal)
       NSLayoutConstraint.activate([
-        metadata.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16),
+        metadata.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -ModernSpacing.lg),
         metadata.centerYAnchor.constraint(equalTo: excerpt.centerYAnchor),
         excerpt.trailingAnchor.constraint(equalTo: metadata.leadingAnchor, constant: -5),
       ])
-    } else { excerpt.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16).isActive = true }
+    } else { excerpt.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -ModernSpacing.lg).isActive = true }
     return cell
   }
 

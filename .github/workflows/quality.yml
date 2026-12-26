@@ -62,6 +62,8 @@ jobs:
         run: bash scripts/test-canvas-table-revision.sh
       - name: Test folder tree navigation
         run: bash scripts/test-library-tree-revision.sh
+      - name: Test native layout and navigation grid
+        run: bash scripts/test-navigation-revision.sh
       - name: Show native test diagnostics
         if: always()
         run: |

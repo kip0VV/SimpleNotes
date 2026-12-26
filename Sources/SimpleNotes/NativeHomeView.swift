@@ -266,14 +266,14 @@ private final class HomeDirectionButton: NSButton {
     background.setFill(); card.fill()
     (hover || pressed ? ModernPalette.accent : ModernPalette.line).setStroke()
     card.lineWidth = 1; card.stroke()
-    let mark = NSRect(x: 16, y: 16, width: 32, height: 32)
+    let mark = NSRect(x: ModernSpacing.panelInset, y: ModernSpacing.panelInset, width: ModernSpacing.control, height: ModernSpacing.control)
     let markPath = NSBezierPath(roundedRect: mark, xRadius: 9, yRadius: 9)
     ModernPalette.opaqueTint(ModernPalette.selection, over: palette).setFill(); markPath.fill()
     icon(symbol, rect: mark, color: isEnabled ? ModernPalette.accent : ModernPalette.muted)
-    text(heading, rect: NSRect(x: 58, y: 22, width: max(1, bounds.width - 96), height: 25),
+    text(heading, rect: NSRect(x: mark.maxX + ModernSpacing.iconGap, y: mark.midY - 12, width: max(1, bounds.width - 96), height: 24),
       font: .systemFont(ofSize: 19, weight: .semibold), color: ModernPalette.text)
     if isEnabled { icon("arrow.right", rect: NSRect(x: bounds.width - 38, y: 16, width: 25, height: 32), color: ModernPalette.muted) }
-    let left: CGFloat = 16, right: CGFloat = 16
+    let left = ModernSpacing.panelInset, right = ModernSpacing.panelInset
     if let thumbnail {
       let imageRect = NSRect(x: left, y: 54, width: max(1, bounds.width - left - right), height: max(1, bounds.height - 82))
       let scale = min(imageRect.width / max(1, thumbnail.size.width), imageRect.height / max(1, thumbnail.size.height))
@@ -286,7 +286,7 @@ private final class HomeDirectionButton: NSButton {
       }
     } else {
       for (i, line) in lines.prefix(3).enumerated() {
-        let y = 60 + CGFloat(i) * 23
+        let y = mark.maxY + ModernSpacing.md + CGFloat(i) * ModernSpacing.xxl
         guard y + 18 < bounds.height else { break }
         text(line, rect: NSRect(x: left, y: y, width: max(1, bounds.width - left - right), height: 20),
           font: .systemFont(ofSize: 13.5, weight: .regular),
@@ -799,7 +799,7 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     scroll.frame = bounds
     let width = max(1, scroll.contentView.bounds.width)
     let viewport = max(1, scroll.contentView.bounds.height)
-    let margin: CGFloat = width < 720 ? 18 : 32
+    let margin = width < 720 ? ModernSpacing.lg : ModernSpacing.xxxl
     let contentWidth = max(1, min(1000, width - 2 * margin))
     let x = (width - contentWidth) / 2
     if isShowingConnections {
@@ -822,10 +822,10 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
       let gap = ModernPalette.panelGap
       let stacked = contentWidth < 620
       let compactHeader = contentWidth < 440
-      let firstCaptureY: CGFloat = compactHeader ? 78 : 56
-      let resumeY = firstCaptureY + 47
-      let firstCardY = resumeY + (resume.isHidden ? 8 : 37)
-      let graphHeight: CGFloat = 110
+      let firstCaptureY: CGFloat = compactHeader ? 80 : 56
+      let resumeY = firstCaptureY + 40 + ModernSpacing.sm
+      let firstCardY = resumeY + (resume.isHidden ? ModernSpacing.sm : ModernSpacing.control + ModernSpacing.sm)
+      let graphHeight: CGFloat = 112
       let cardWidth = stacked ? contentWidth : floor((contentWidth - gap) / 2)
       let columnRows: CGFloat = stacked ? 4 : 2
       let cardHeight = min(178, max(142, floor((viewport - firstCardY - graphHeight - gap * columnRows - 20) / columnRows)))
@@ -834,7 +834,7 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
       document.frame = NSRect(x: 0, y: 0, width: width, height: max(viewport, contentHeight))
       // Every outside border uses the same content edges; the title, capture
       // text, continuation and card icons use the matching 16pt inner guide.
-      let inset: CGFloat = 16
+      let inset = ModernSpacing.panelInset
       appTitle.frame = NSRect(x: x + inset - 2, y: 17, width: max(1, contentWidth - (compactHeader ? 64 : 280)), height: 26)
       settings.frame = NSRect(x: x + contentWidth - 32, y: 10, width: 32, height: 32)
       search.frame = compactHeader
@@ -843,7 +843,7 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
       captureSurface.frame = NSRect(x: x, y: firstCaptureY, width: max(1, contentWidth - 52), height: 40)
       capture.frame = NSRect(x: x + inset - 2, y: firstCaptureY + 9, width: max(1, contentWidth - 52 - 2 * inset + 2), height: 24)
       captureButton.frame = NSRect(x: x + contentWidth - 44, y: firstCaptureY, width: 44, height: 40)
-      resume.frame = NSRect(x: x + inset - 12, y: resumeY, width: max(1, contentWidth - inset + 12), height: 30)
+      resume.frame = NSRect(x: x + inset - 12, y: resumeY, width: max(1, contentWidth - inset + 12), height: ModernSpacing.control)
       for (index, card) in [notesCard, boardsCard, planCard, taskBoardCard].enumerated() {
         let row = stacked ? index : index / 2
         let column = stacked ? 0 : index % 2
