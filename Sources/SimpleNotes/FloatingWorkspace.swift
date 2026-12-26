@@ -1069,6 +1069,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   private static let dockHeaderHeight: CGFloat = 38
   private(set) var isHomeVisible = false
   private(set) var fullPlanningSection: NativePlanningWorkspace.Section?
+  private(set) var fullGraphController: ConnectionsMapController?
+  private var fullWorkspaceActive: Bool { fullPlanningSection != nil || fullGraphController != nil }
   private let fullPlanningShell = NSView()
   private let fullPlanningBody = NSView()
   private let fullPlanningTitle = NSTextField(labelWithString: "")
@@ -1077,7 +1079,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   private var prePlanningVisibleViews: [NSView] = []
   private(set) weak var planningReturnResponder: NSResponder?
   var fullPlanningFrame: NSRect { fullPlanningShell.frame }
-  var fullPlanningIsVisible: Bool { fullPlanningSection != nil && !fullPlanningShell.isHidden && !isHomeVisible }
+  var fullPlanningIsVisible: Bool { fullWorkspaceActive && !fullPlanningShell.isHidden && !isHomeVisible }
+  var isFullGraphVisible: Bool { fullGraphController != nil && fullPlanningIsVisible }
   var isFullPlanningVisible: Bool { fullPlanningIsVisible }
   private var preHomeVisibleViews: [NSView] = []
   var auxiliaryHeaderFrame: NSRect { auxiliaryDrag.convert(auxiliaryDrag.bounds, to: host) }
@@ -1098,7 +1101,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       if let planning = standardPlanning, planning.superview === host { views.append(planning) }
       preHomeVisibleViews = views.filter { $0.superview === host && !$0.isHidden }
       preHomeVisibleViews.forEach { $0.isHidden = true }
-      titlebarGear?.isHidden = true; notesToggle?.isHidden = true; navigationToggle?.isHidden = true
+      setTitlebarGearVisible(false); setTitlebarLibraryVisible(false)
     } else {
       preHomeVisibleViews.forEach { $0.isHidden = false }; preHomeVisibleViews.removeAll()
       layout()
@@ -1162,12 +1165,26 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   private var standardRouting = false
   var standardPlanning: NativePlanningWorkspace?
   private var standardNavigation: NativeLibraryNavigation?
-  private var nativeEditorChrome: NativeNoteEditorChrome?
   private weak var floatingCanvasButton: NSButton?
   private weak var libraryTrashButton: NSView?
-  private var navigationToggle: NSButton?
   private var notesToggle: NSButton?
   private weak var titlebarGear: NSButton?
+  // .right titlebar accessory controllers observe their view's width. Merely
+  // hiding the view leaves its entire width reserved in the titlebar, hence
+  // the old list icon floated inward by the 36pt invisible settings button.
+  private func setTitlebarButton(_ button: NSButton?, visible: Bool, width: CGFloat) {
+    guard let button else { return }
+    let target: CGFloat = visible ? width : 0
+    if abs(button.frame.width - target) > 0.1 { button.frame.size.width = target }
+    button.isHidden = !visible
+  }
+  private func setTitlebarGearVisible(_ visible: Bool) {
+    setTitlebarButton(titlebarGear, visible: visible, width: 36)
+  }
+  private func setTitlebarLibraryVisible(_ visible: Bool) {
+    guard let notesToggle else { return }
+    setTitlebarButton(notesToggle, visible: visible, width: notesToggle.intrinsicContentSize.width)
+  }
   private var standardInstalled = false
   var unsavedCanvasDocuments: [URL: [UUID: FreeCanvasDocument]] = [:]
   private(set) var frames: [String: WorkspacePanelFrame] = [:]
@@ -1384,7 +1401,6 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     app.titleField.maximumNumberOfLines = 0; app.titleField.lineBreakMode = .byWordWrapping
   }
   func updateContextFormatting() { contextFormat?.update() }
-  func refreshNoteBoardAvailability() { nativeEditorChrome?.refresh(forceRead: true) }
   func recordActiveNote() {
     leaveFullPlanning()
     beginPanelTransition(); defer { endPanelTransition() }
@@ -1480,7 +1496,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       ?? NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)
     openCanvas.imagePosition = .imageOnly
     openCanvas.identifier = NSUserInterfaceItemIdentifier("editorOpenFreeCanvas")
-    openCanvas.setAccessibilityLabel("Открыть набросок")
+    openCanvas.setAccessibilityLabel("Открыть доску")
     openCanvas.target = self
     openCanvas.action = #selector(showFreeCanvas)
     openCanvas.widthAnchor.constraint(equalToConstant: 28).isActive = true
@@ -1627,7 +1643,6 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       sidebar.label.stringValue = "Библиотека"
       libraryCount?.stringValue = "Всего (\(app.allNotes.reduce(0) { $0 + $1.noteCount }))"
     }
-    nativeEditorChrome?.refresh()
     contextFormat?.update()
     for (id, control) in settingsChecks { control.state = isVisible(id) ? .on : .off }
   }
@@ -1655,7 +1670,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     if menu === more.menu {
       for item in menu.items {
         if item.action == #selector(NotesApp.showNoteBoardFromMenu) {
-          item.title = app.currentDocumentKind == .board ? "Открыть доску" : (nativeEditorChrome?.boardCommandTitle ?? "Создать доску…")
+          item.title = app.currentDocumentKind == .board ? "Открыть доску" : "Создать доску…"
           item.state = canvasBoard == nil ? .off : .on
         }
         if item.action == #selector(NotesApp.toggleReadableNoteWidth) { item.state = app.readableNoteWidth ? .on : .off }
@@ -1686,7 +1701,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       else { app.dateBoardController?.sharedDayPlanController().close() }
       return
     }
-    if id == "reminders" && fullPlanningSection != nil { if visible { _ = openAuxiliaryIndependently(id) } else { app.remindersController?.close() }; return }
+    if id == "reminders" && fullWorkspaceActive { if visible { _ = openAuxiliaryIndependently(id) } else { app.remindersController?.close() }; return }
     leaveFullPlanning()
     revealWorkAreaIfNeeded()
     if app.quickMode { app.expandQuickNote() }
@@ -1928,8 +1943,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     canvasDragHandle.isHidden = true // The visible note header is the drag handle.
     canvasBoard?.isHidden = !boardVisible
     canvasBoard?.usesNativeNoteNavigation = standardLayout
-    canvasBoard?.allowsReturnToNote = !boardOnly
-    nativeEditorChrome?.refresh()
+    canvasBoard?.allowsReturnToNote = false
     main.contentTop.constant = app.quickMode ? 0 : 42
     if main.showingCanvas != (boardVisible || boardOnly) { main.showingCanvas = boardVisible || boardOnly }
     if railOnCanvas != shouldOverlayRailOnCanvas { rebuildRail() }
@@ -1939,7 +1953,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     guard !adjusting, !app.readingFocus.isActive, !isHomeVisible else { return }
     adjusting = true; defer { adjusting = false }
     let quick = app.quickMode
-    if fullPlanningSection != nil {
+    if fullWorkspaceActive {
       if quick { leaveFullPlanning() }
       else { layoutFullPlanning(); return }
     }
@@ -1962,13 +1976,13 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       layoutStandardWorkspace()
       return
     }
-    navigationToggle?.isHidden = true; notesToggle?.isHidden = true
+    setTitlebarLibraryVisible(false)
     fullPlanningShell.isHidden = true; auxiliaryShell.isHidden = true; libraryDivider.isHidden = true; auxiliaryDivider.isHidden = true
     main.grip.isHidden = quick
     main.resizeEnabled = !quick; sidebar.resizeEnabled = !quick
     main.header.stablePosition = false; sidebar.header.stablePosition = false
     main.closeButton.isHidden = false; sidebar.closeButton.isHidden = false
-    if !standardLayout { titlebarGear?.isHidden = false }
+    if !standardLayout { setTitlebarGearVisible(true) }
     sidebar.isHidden = quick || !app.menuVisible
     for (id, view) in embedded { view.isHidden = quick || !embeddedVisible.contains(id) }
     if quick {
@@ -2046,26 +2060,25 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       self.layout()
       self.refreshControls()
     }
-    let chrome = NativeNoteEditorChrome(workspace: self)
-    nativeEditorChrome = chrome
-    main.controls.insertArrangedSubview(chrome, at: max(0, main.controls.arrangedSubviews.count - 1))
     let accessory = NSTitlebarAccessoryViewController()
     accessory.layoutAttribute = .right
-    let navButton = NSButton(image: NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Навигация")!, target: self, action: #selector(toggleStandardNavigation))
-    let listButton = NSButton(image: NSImage(systemSymbolName: "list.bullet", accessibilityDescription: "Список заметок")!, target: self, action: #selector(toggleStandardList))
-    for (button, id, label) in [(navButton, "standardNavigationToggle", "Навигация"), (listButton, "standardListToggle", "Список заметок")] {
-      button.identifier = NSUserInterfaceItemIdentifier(id)
-      button.setAccessibilityLabel(label)
-      button.isBordered = false
-      button.frame.size = NSSize(width: 34, height: 26)
-    }
-    let buttons = NSStackView(views: [navButton, listButton])
-    buttons.orientation = .horizontal; buttons.spacing = 2
-    buttons.frame = NSRect(x: 0, y: 0, width: 38, height: 26)
-    accessory.view = buttons
+    // A single, labelled accessory. A hidden sibling in an NSStackView used
+    // to leave a large visual gap before the unexplained list icon.
+    let listButton = ModernButton(title: "Библиотека", target: self, action: #selector(toggleStandardList))
+    listButton.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: nil)
+    listButton.imagePosition = .imageLeading
+    listButton.role = .muted
+    listButton.controlSize = .small
+    listButton.font = .systemFont(ofSize: 13, weight: .medium)
+    listButton.compactTitlebar = true
+    listButton.identifier = NSUserInterfaceItemIdentifier("standardListToggle")
+    listButton.setAccessibilityIdentifier("standardListToggle")
+    listButton.setAccessibilityLabel("Библиотека")
+    listButton.isBordered = false
+    listButton.frame = NSRect(origin: .zero, size: NSSize(width: listButton.intrinsicContentSize.width, height: 26))
+    accessory.view = listButton
     app.window.addTitlebarAccessoryViewController(accessory)
-    navigationToggle = navButton; notesToggle = listButton
-    navigationToggle?.isHidden = true
+    notesToggle = listButton
     detachedInspectorVisible = !toolsPanel.isHidden
     standardInstalled = true
     if standardLayout { app.menuVisible = standardShowList }
@@ -2163,7 +2176,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
   @discardableResult
   func showStandardPlanning(_ section: NativePlanningWorkspace.Section, day: String? = nil) -> Bool {
     if section == .today || section == .board { return showFullPlanning(section, day: day) }
-    if fullPlanningSection != nil { return openAuxiliaryIndependently("reminders") }
+    if fullWorkspaceActive { return openAuxiliaryIndependently("reminders") }
     revealWorkAreaIfNeeded()
     beginPanelTransition(); defer { endPanelTransition() }
     guard standardLayout && standardInstalled else { return false }
@@ -2245,21 +2258,9 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     guard !app.quickMode else { return false }
     app.leaveReadingFocus()
     if app.window.attachedSheet != nil { return false }
+    if fullGraphController != nil { leaveFullPlanning() }
     cancelPanelTransition(); clearDockPreview(); cancelJoin()
-    if fullPlanningSection == nil {
-      var views: [NSView] = [main, sidebar, toolsPanel, auxiliaryShell, libraryDivider, auxiliaryDivider, rail]
-      views.append(contentsOf: embedded.values.map { $0 as NSView })
-      if let navigation = standardNavigation, navigation.superview === host { views.append(navigation) }
-      prePlanningVisibleViews = views.filter { $0.superview === host && !$0.isHidden }
-      let responder = app.window.firstResponder
-      // AppKit field editors are reused; retain the actual control rather
-      // than an editor that may be reassigned to the planner or Home.
-      if let field = [app.titleField, app.searchField, app.noteFindField].first(where: { $0.currentEditor() === responder }) {
-        planningReturnResponder = field
-      } else { planningReturnResponder = responder }
-      prePlanningVisibleViews.forEach { $0.isHidden = true }
-      app.window.makeFirstResponder(nil)
-    }
+    rememberFullWorkspaceReturn()
     // Explicit opening from Home or a returning window reclaims the original
     // board. A widget-only route never calls this method.
     if section == .board, boardOutForWidget, let window = app.dateBoardController?.window, window.attachedSheet == nil { window.close() }
@@ -2271,14 +2272,60 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     fullPlanningSection = section
     standardPlanningContent = true
     fullPlanningTitle.stringValue = section == .board ? "Полотно дат" : "План на день"
+    fullPlanningMenu.setAccessibilityLabel("Действия планирования")
     planning.show(section, day: day)
     if section == .board { app.dateBoardController?.reloadLibrary() }
     layout()
     app.showWindow()
     return true
   }
+  private func rememberFullWorkspaceReturn() {
+    guard !fullWorkspaceActive else { return }
+    var views: [NSView] = [main, sidebar, toolsPanel, auxiliaryShell, libraryDivider, auxiliaryDivider, rail]
+    views.append(contentsOf: embedded.values.map { $0 as NSView })
+    if let navigation = standardNavigation, navigation.superview === host { views.append(navigation) }
+    prePlanningVisibleViews = views.filter { $0.superview === host && !$0.isHidden }
+    let responder = app.window.firstResponder
+    // AppKit field editors are reused; retain the actual control rather
+    // than an editor that may be reassigned to the utility or Home.
+    if let field = [app.titleField, app.searchField, app.noteFindField].first(where: { $0.currentEditor() === responder }) {
+      planningReturnResponder = field
+    } else { planningReturnResponder = responder }
+    prePlanningVisibleViews.forEach { $0.isHidden = true }
+    app.window.makeFirstResponder(nil)
+  }
+  @discardableResult func showFullGraph(_ controller: ConnectionsMapController) -> Bool {
+    guard standardInstalled, app.window.attachedSheet == nil, controller.canMountInWorkspace else { return false }
+    revealWorkAreaIfNeeded()
+    if app.quickMode { app.expandQuickNote() }
+    guard !app.quickMode else { return false }
+    app.leaveReadingFocus()
+    guard app.window.attachedSheet == nil else { return false }
+    if fullPlanningSection != nil { leaveFullPlanning() }
+    cancelPanelTransition(); clearDockPreview(); cancelJoin()
+    rememberFullWorkspaceReturn()
+    installFullPlanningChrome()
+    guard controller.mountInWorkspace(owner: app.window, target: fullPlanningBody) else {
+      prePlanningVisibleViews.forEach { $0.isHidden = false }; prePlanningVisibleViews.removeAll()
+      layout()
+      if let responder = planningReturnResponder { app.window.makeFirstResponder(responder) }
+      planningReturnResponder = nil
+      return false
+    }
+    fullGraphController = controller
+    standardPlanning?.setActive(false); standardPlanningContent = false
+    fullPlanningTitle.stringValue = "Граф связей"
+    fullPlanningMenu.setAccessibilityLabel("Действия графа связей")
+    layout()
+    app.showWindow(); app.window.makeFirstResponder(controller.canvas)
+    return true
+  }
   func leaveFullPlanning() {
-    guard fullPlanningSection != nil else { return }
+    guard fullWorkspaceActive else { return }
+    if let graph = fullGraphController {
+      _ = graph.restoreStandalone(cancelPicker: true)
+      fullGraphController = nil
+    }
     fullPlanningSection = nil
     fullPlanningShell.isHidden = true
     standardPlanning?.setActive(false); standardPlanningContent = false
@@ -2291,7 +2338,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     planningReturnResponder = nil
   }
   private func layoutFullPlanning() {
-    guard let section = fullPlanningSection, let planning = standardPlanning else { return }
+    guard fullWorkspaceActive else { return }
     let gap = Self.dockInset
     fullPlanningShell.frame = host.bounds.insetBy(dx: gap, dy: gap)
     fullPlanningShell.layer?.backgroundColor = ModernPalette.surface.cgColor
@@ -2300,11 +2347,18 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     fullPlanningTitle.textColor = ModernPalette.text
     for view in [main, sidebar, toolsPanel, auxiliaryShell, libraryDivider, auxiliaryDivider, rail] as [NSView] { view.isHidden = true }
     if let nav = standardNavigation, nav.superview === host { nav.isHidden = true }
-    for (id, panel) in embedded where id != section.rawValue { panel.isHidden = true }
-    titlebarGear?.isHidden = true; notesToggle?.isHidden = true; navigationToggle?.isHidden = true
+    for (id, panel) in embedded where id != fullPlanningSection?.rawValue { panel.isHidden = true }
+    setTitlebarGearVisible(false); setTitlebarLibraryVisible(false)
     app.sideHandle.isHidden = true
     fullPlanningShell.isHidden = false; host.addSubview(fullPlanningShell, positioned: .above, relativeTo: nil)
     fullPlanningShell.layoutSubtreeIfNeeded()
+    if let graph = fullGraphController, graph.isHostedInWorkspace {
+      standardPlanning?.isHidden = true
+      mountDockView(graph.content, in: fullPlanningBody); graph.content.isHidden = false
+      graph.refreshHostedLayout()
+      return
+    }
+    guard let section = fullPlanningSection, let planning = standardPlanning else { return }
     mountDockView(planning, in: fullPlanningBody); planning.setActive(true); planning.isHidden = false
     if section == .today {
       planning.refreshDayPlanHost()
@@ -2325,13 +2379,24 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     host.layoutSubtreeIfNeeded()
   }
   @objc private func showFullPlanningMenu(_ sender: NSButton) {
-    let menu = NSMenu(title: "Действия планирования")
+    let menu = NSMenu(title: fullGraphController == nil ? "Действия планирования" : "Действия графа связей")
     let item = NSMenuItem(title: "Вынести в отдельное окно", action: #selector(detachFullPlanning), keyEquivalent: "")
     item.target = self; menu.addItem(item)
     ModernDropdown.present(menu: menu, anchor: sender)
   }
   @objc func detachFullPlanning() {
-    guard let section = fullPlanningSection, app.window.attachedSheet == nil else { return }
+    guard app.window.attachedSheet == nil else { return }
+    if let graph = fullGraphController {
+      guard graph.restoreStandalone(), let window = graph.window else { return }
+      installRedockAccessory(window, action: #selector(returnGraphToWorkspace(_:)))
+      if let accessory = window.titlebarAccessoryViewControllers.first(where: { $0.view.identifier?.rawValue == "redockWorkspacePanel" }), let button = accessory.view as? NSButton {
+        button.setAccessibilityLabel("Вернуть в основное окно"); button.toolTip = "Вернуть в основное окно"
+      }
+      app.showHome()
+      graph.present(owner: app.window)
+      return
+    }
+    guard let section = fullPlanningSection else { return }
     if section == .today {
       guard let controller = app.dateBoardController?.sharedDayPlanController(), controller.restoreStandalone(), let window = controller.window else { return }
       installStandalonePlanningReturn(.today, window: window)
@@ -2352,6 +2417,10 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     if let accessory = window.titlebarAccessoryViewControllers.first(where: { $0.view.identifier?.rawValue == "redockWorkspacePanel" }), let button = accessory.view as? NSButton {
       button.setAccessibilityLabel("Вернуть в основное окно"); button.toolTip = "Вернуть в основное окно"
     }
+  }
+  @objc private func returnGraphToWorkspace(_ sender: NSButton) {
+    guard sender.window?.attachedSheet == nil else { return }
+    app.showNoteMap()
   }
   func refreshExternalPlanningPage() { if fullPlanningSection != nil && !isHomeVisible { layout() } }
   private var pendingUtilitySheetObserver: NSObjectProtocol?
@@ -3033,7 +3102,8 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
       nav.autoresizingMask = []; nav.frame = NSRect(x: layout.outer.minX, y: layout.outer.minY, width: min(280, layout.outer.width), height: layout.outer.height)
       nav.isHidden = false; host.addSubview(nav, positioned: .above, relativeTo: nil)
     }
-    navigationToggle?.isHidden = true; notesToggle?.isHidden = false
+    setTitlebarLibraryVisible(true)
+    notesToggle?.setAccessibilityLabel("\(!sidebar.isHidden ? "Скрыть" : "Показать") библиотеку")
     app.sideHandle.isHidden = true
   }
 
@@ -3172,6 +3242,11 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     }
     read.contentTintColor = ModernPalette.muted
     info?.window?.backgroundColor = ModernPalette.surface
+    if fullWorkspaceActive {
+      fullPlanningShell.layer?.backgroundColor = ModernPalette.surface.cgColor
+      fullPlanningShell.layer?.borderColor = ModernPalette.line.cgColor
+      fullPlanningTitle.textColor = ModernPalette.text
+    }
   }
   private func restoreEditorLayout(activateLegacy: Bool = true) {
     NSLayoutConstraint.deactivate(compactEditorLayout)
@@ -3198,8 +3273,7 @@ final class FloatingWorkspace: NSObject, NSMenuDelegate {
     let stable = standardLayout && standardInstalled
     libraryTrashButton?.isHidden = stable
     floatingCanvasButton?.isHidden = true
-    nativeEditorChrome?.isHidden = false
-    titlebarGear?.isHidden = isHomeVisible || stable
+    setTitlebarGearVisible(!isHomeVisible && !stable)
     app.readingFocusButton.isHidden = compact
     app.workspaceFindBar?.isHidden = compact && !app.noteFindExpanded
     if compact { legacyFindLeading?.isActive = false; compactFindLeading?.isActive = true }

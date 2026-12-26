@@ -28,6 +28,13 @@ func checkLibraryTransition(
   defer { workspace.detachPanel("sidebar", at: nil) }
   func selectLibraryNote(_ url: URL) {
     workspace.selectPanel("sidebar")
+    // Notes and Boards are now disjoint scopes. Populate the matching actual
+    // row list before selecting the document through its outline action.
+    notes.nativeLibraryNavigation?.selectScope(url == canvasNote ? .boards : .all)
+    notes.applySearch()
+    let rowDeadline = Date().addingTimeInterval(4)
+    while !(0..<notes.outline.numberOfRows).contains(where: { (notes.outline.item(atRow: $0) as? NoteNode)?.url == url }),
+          Date() < rowDeadline { spin(0.02) }
     notes.window.contentView?.layoutSubtreeIfNeeded()
     let outline = notes.outline
     guard let row = (0..<outline.numberOfRows).first(where: {

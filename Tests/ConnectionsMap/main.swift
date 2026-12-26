@@ -101,6 +101,26 @@ check(try ConnectionsMapStore(root:exportURL).load().catalog.maps.first?.documen
 rejects("Package cannot overwrite existing folder"){_=try ConnectionsMapExport.write(record:one.record,root:root,destination:exportURL,resolve:resolve)}
 check(try [first,second,third].map {try Data(contentsOf:$0)}==originals,"Original Markdown never modified")
 
+// Once the legacy drawing has become an independent Board, the old text's
+// recovery xattr is local-only. Exporting both documents preserves the Board
+// itself without recreating a hybrid note on the receiving computer.
+let splitBoard = try LegacyCanvasSeparation.migrate(source:first,root:root)!
+let splitBoardID = try NoteLinkIdentity.read(from:String(contentsOf:splitBoard,encoding:.utf8))!
+let splitCanvasID = try FreeCanvasStore.id(for:splitBoard)!
+check(try LegacyCanvasSeparation.isCompleted(source:first,root:root),"Legacy source separation verified before mixed graph export")
+let mixed = try ConnectionsMapSession(root:root,mapID:store.create(name:"Разделённые материалы").id)
+_ = try mixed.add(noteID:firstID,at:CGPoint(x:100,y:100))
+_ = try mixed.add(noteID:splitBoardID,at:CGPoint(x:320,y:100))
+let splitExport=base.appendingPathComponent("SeparatedExport")
+let splitResult=try ConnectionsMapExport.write(record:mixed.record,root:root,destination:splitExport,resolve:{ id in id == splitBoardID ? splitBoard : resolve(id) })
+let exportedSource=splitExport.appendingPathComponent("Projects/First.md")
+let boardRelative=String(splitBoard.path.dropFirst(root.path.count+1))
+let exportedBoard=splitExport.appendingPathComponent(boardRelative)
+check(try splitResult.copiedNotes==3 && Data(contentsOf:exportedSource)==originals[0],"Completed split text exports intact, with its attached material and separate Board")
+check(try FreeCanvasStore.id(for:exportedSource)==nil,"Exported pure text does not retain local recovery canvas xattr")
+check(try FreeCanvasStore.id(for:exportedBoard)==splitCanvasID && FreeCanvasStore(root:splitExport).load(splitCanvasID,requirePersisted:true)==drawing,"Exported separate Board contains actual drawing")
+check(try FreeCanvasStore.id(for:first)==canvasID && canvasStore.load(canvasID,requirePersisted:true)==drawing && Data(contentsOf:first)==originals[0],"Export never touches original text or source recovery drawing")
+
 // Native entry point, synthetic local events only. No installed app or user library.
 let app=NSApplication.shared
 app.setActivationPolicy(.accessory)

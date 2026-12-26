@@ -22,12 +22,11 @@ defaults.set(library.path, forKey: "notesDirectory")
 defaults.set(false, forKey: "notificationsEnabled")
 let notes = NotesApp()
 notes.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-// Standard mode must not allocate a detached board merely by opening a note.
+// A text note has no canvas or legacy mode switch. The actual Insert
+// command creates a separate board, preserving the original Markdown bytes.
+let boardFile: URL
 do {
-  let boardNote = library.appendingPathComponent("StandardBoard.md")
-  let body = "# Стандартная заметка с доской\n\nТекст сохраняется отдельно."
-  try body.write(to: boardNote, atomically: true, encoding: .utf8)
-  notes.openNote(boardNote)
+  notes.openNote(file)
   let workspace = notes.floatingWorkspace!
   workspace.restoreStandardWorkspace()
   RunLoop.current.run(until: Date().addingTimeInterval(0.15))
@@ -35,22 +34,25 @@ do {
     if view.identifier?.rawValue == id { return view }
     return view.subviews.lazy.compactMap { findControl(id, $0) }.first
   }
-  let chrome = findControl("nativeNoteSurfaceSwitch", workspace.main) as! NativeNoteEditorChrome
-  let initialID = try FreeCanvasStore.id(for: boardNote)
-  precondition(initialID == nil)
-  chrome.refresh(forceRead: true)
-  let afterRefreshID = try FreeCanvasStore.id(for: boardNote)
-  precondition(afterRefreshID == nil, "Rendering Add Board is read-only")
-  let modes = findControl("nativeNoteBoardModes", chrome) as! NSSegmentedControl
-  precondition(findControl("nativeAddNoteBoard", chrome) == nil && modes.isHidden &&
-               chrome.boardCommandTitle == "Добавить набросок", "Absent board does not occupy permanent toolbar space")
+  let originalCanvasID = try FreeCanvasStore.id(for: file)
+  precondition(originalCanvasID == nil)
+  workspace.showFreeCanvas()
+  precondition(workspace.canvasBoard == nil && notes.currentURL == file,
+               "An ordinary note cannot open a hybrid canvas")
   let insertMenu = NSApp.mainMenu?.item(withTitle: "Вставка")?.submenu
   let add = insertMenu?.items.first { $0.action == #selector(NotesApp.showNoteBoardFromMenu) }
-  precondition(add != nil, "An empty note exposes Add Board in the actual Insert menu")
+  precondition(add != nil, "A note exposes explicit separate board creation in Insert")
   precondition(NSApp.sendAction(add!.action!, to: add!.target, from: add!))
-  guard let board = workspace.canvasBoard, let id = try FreeCanvasStore.id(for: boardNote) else {
-    fatalError("Add Board did not allocate a board on explicit interaction")
+  guard let board = workspace.canvasBoard, let created = notes.currentURL,
+        created != file, let id = try FreeCanvasStore.id(for: created) else {
+    fatalError("Create Board did not allocate an independent document")
   }
+  boardFile = created
+  precondition(notes.currentDocumentKind == .board)
+  let unchangedMarkdown = try String(contentsOf: file, encoding: .utf8)
+  precondition(unchangedMarkdown == math)
+  precondition(findControl("canvasReturnToNote", board)?.isHidden == true,
+               "A standalone board never exposes a text-return command")
   let originalBoard = board.documentSnapshot
   let pasteboard = NSPasteboard.withUniqueName()
   pasteboard.setString("Вымышленный текст на доске", forType: .string)
@@ -58,48 +60,38 @@ do {
   let changedBoard = board.documentSnapshot
   let surface = board.subviews.first!
   precondition(surface.undoManager?.canUndo == true, "Board edit creates real undo state")
+  surface.undoManager?.undo()
+  precondition(board.documentSnapshot == originalBoard, "Undo is local to the standalone board")
+  surface.undoManager?.redo()
+  precondition(board.documentSnapshot == changedBoard)
   board.dispatchZoom("zoomIn")
   let viewportKey = "freeCanvas.\(id.uuidString).viewport"
   let viewport = defaults.data(forKey: viewportKey)
-  let returnToText = findControl("canvasReturnToNote", board) as! NSButton
-  returnToText.performClick(nil)
-  precondition(workspace.canvasBoard == nil && notes.currentURL == boardNote && notes.editor.string == body)
-  precondition(!modes.isHidden && modes.selectedSegment == 0)
-  modes.selectedSegment = 1
-  precondition(NSApp.sendAction(modes.action!, to: modes.target, from: modes))
-  precondition(workspace.canvasBoard === board && board.documentSnapshot == changedBoard &&
-               surface.undoManager?.canUndo == true && defaults.data(forKey: viewportKey) == viewport,
-               "Text to Board restores the same surface, undo, edited document and viewport")
-  surface.undoManager?.undo()
-  precondition(board.documentSnapshot == originalBoard, "Undo works after a Text/Board round trip")
-  returnToText.performClick(nil)
+  notes.openNote(file)
+  precondition(workspace.canvasBoard == nil && notes.currentURL == file && notes.editor.string == math)
+  notes.openNote(created)
+  precondition(workspace.canvasBoard?.documentSnapshot == changedBoard && defaults.data(forKey: viewportKey) == viewport,
+               "Opening a separate board restores its drawing and viewport")
+  notes.openNote(file)
   let store = FreeCanvasStore(root: library)
   let replacement = FreeCanvasDocument(objects: [FreeCanvasObject(kind: .text,
       frame: CGRect(x: 0, y: 0, width: 120, height: 50), text: "Внешнее изменение доски")])
   try store.save(replacement, id: id)
-  modes.selectedSegment = 1
-  precondition(NSApp.sendAction(modes.action!, to: modes.target, from: modes))
-  precondition(workspace.canvasBoard !== board && workspace.canvasBoard?.documentSnapshot == replacement,
-               "A suspended canvas is not reused over updated on-disk content")
-  workspace.showRegularNote()
+  notes.openNote(created)
+  precondition(workspace.canvasBoard?.documentSnapshot == replacement,
+               "A previously opened board is not reused over updated on-disk content")
   notes.openNote(file)
+  try store.save(originalBoard, id: id)
+  defaults.removeObject(forKey: viewportKey)
   workspace.setStandardLayout(false)
-  try fm.removeItem(at: boardNote)
-  print("PASS standard Text/Board: explicit allocation, undo, viewport, same note and external change")
+  print("PASS Text and Board: separate creation, preserved Markdown, undo, viewport, external change")
 }
 notes.openNote(file)
 do {
   let mode = NSApp.mainMenu?.item(withTitle: "Вид")?.submenu
-  let canvasItem = NSApp.mainMenu?.item(withTitle: "Вставка")?.submenu?.items.first {
-    $0.action == #selector(NotesApp.showNoteBoardFromMenu)
-  }
-  precondition(canvasItem != nil)
   let workspace = notes.floatingWorkspace!
-  let originalURL = notes.currentURL
-  let openCanvas = workspace.main.controls.arrangedSubviews.compactMap { $0 as? NSButton }.first {
-    $0.identifier?.rawValue == "editorOpenFreeCanvas"
-  }!
-  precondition(openCanvas.image != nil && openCanvas.toolTip == nil && openCanvas.accessibilityLabel() == "Открыть набросок")
+  let textNote = file
+  let canvasFile = boardFile
   let sidebarItem = mode!.items.first { $0.representedObject as? String == "sidebar" }!
   let outer = notes.window.contentView!
   let edge = NSPoint(x: 8, y: outer.bounds.midY)
@@ -107,9 +99,9 @@ do {
   notes.suppressHoverUntil = .distantPast
   notes.handleHover(edge, in: outer)
   precondition(notes.pendingVisibility == true, "The editor still schedules edge reveal")
-  openCanvas.performClick(nil)
-  precondition(workspace.canvasBoard != nil && notes.currentURL == originalURL,
-               "The header shortcut opens the canvas of the current note")
+  notes.openNote(canvasFile)
+  precondition(workspace.canvasBoard != nil && notes.currentURL == canvasFile,
+               "Selecting the board opens its separate canvas")
   precondition(notes.pendingVisibility == nil, "Opening the canvas cancels the queued edge reveal")
   notes.handleHover(edge, in: outer)
   RunLoop.current.run(until: Date().addingTimeInterval(0.25))
@@ -119,6 +111,10 @@ do {
   precondition(workspace.isVisible("sidebar"), "The View menu still opens the library on the canvas")
   try checkExplicitCanvasSidebarClose(notes, workspace: workspace, sidebarMenuItem: sidebarItem, edge: edge)
   print("Canvas sidebar: queued hover canceled, edge reveal blocked, manual opening preserved")
+  // The notes-only scrollbar/favourite assertions use actual text notes,
+  // not the separate board scope with a deliberately tiny fixture.
+  notes.openNote(textNote)
+  workspace.setVisible("sidebar", true)
   let deadline = Date().addingTimeInterval(4)
   while notes.outline.numberOfRows < 30 && Date() < deadline {
     RunLoop.current.run(until: Date().addingTimeInterval(0.02))
@@ -192,15 +188,16 @@ do {
   }
   workspace.resize("sidebar", dx: -54, dy: 0, edges: .right)
   workspace.finishGesture()
+  notes.openNote(canvasFile)
   let board = workspace.canvasBoard!
   notes.window.contentView!.layoutSubtreeIfNeeded()
   let reading = workspace.main.controls.arrangedSubviews.compactMap { $0 as? NSButton }.first {
     $0.identifier?.rawValue == "noteReadingToggle"
   }!
   precondition(!workspace.main.header.isHidden && workspace.main.contentTop.constant == 42 &&
-               !reading.isHiddenOrHasHiddenAncestor && reading.title == "Чтение" &&
+               reading.isHiddenOrHasHiddenAncestor &&
                board.frame == workspace.main.body.frame && workspace.canvasDragHandle.isHidden,
-               "V4 sketch has a compact signed Reading header; actual board fills the body without duplicate drag chrome")
+               "Board fills the body without duplicated drag chrome or Reading controls")
   let windowGrip = workspace.main.header
   precondition(!windowGrip.isHidden && !windowGrip.stablePosition && windowGrip.frame.height == 42)
   let candidatePoints = [CGFloat(10), 30, 60, 100, windowGrip.bounds.midX].map { x in
@@ -237,9 +234,9 @@ do {
   precondition(notes.window.frame.width == 640 && notes.window.frame.height == 430)
   precondition(notes.window.contentView!.bounds.contains(workspace.main.frame)
                && workspace.main.frame.width >= 560
-               && !workspace.main.header.isHidden && !reading.isHiddenOrHasHiddenAncestor &&
+               && !workspace.main.header.isHidden && reading.isHiddenOrHasHiddenAncestor &&
                workspace.canvasDragHandle.isHidden,
-               "The actual smaller window keeps the canvas inside bounds and direct Reading visible")
+               "The smaller window keeps the standalone board inside its bounds")
   let compactDock = board.subviews.compactMap { $0 as? OverlayThumbScrollView }.first!
   precondition(!compactDock.hasVerticalScroller,
                "The tool panel must not show the wide native scroller")
@@ -313,7 +310,7 @@ do {
   mouse(.leftMouseDown, 245, 180)
   mouse(.leftMouseDragged, 280, 190)
   mouse(.leftMouseUp, 280, 190)
-  let viewportPref = "freeCanvas." + (try FreeCanvasStore.id(for: file)!).uuidString + ".viewport"
+  let viewportPref = "freeCanvas." + (try FreeCanvasStore.id(for: canvasFile)!).uuidString + ".viewport"
   let panned = try JSONDecoder().decode(FreeCanvasViewport.self, from: defaults.data(forKey: viewportPref)!)
   precondition(panned.offset == CGPoint(x: 35, y: 10), "Holding Space temporarily pans instead of drawing")
   mouse(.leftMouseDown, 280, 190)
@@ -323,7 +320,7 @@ do {
   mouse(.leftMouseDown, 245, 180)
   mouse(.leftMouseUp, 245, 180)
   let spaceTestStore = FreeCanvasStore(root: library)
-  let spaceTestID = try FreeCanvasStore.id(for: file)!
+  let spaceTestID = try FreeCanvasStore.id(for: canvasFile)!
   let afterSpaceRelease = try spaceTestStore.load(spaceTestID)
   precondition(afterSpaceRelease.objects.last?.kind == .stroke, "Releasing Space returns to the previous tool")
   surface.undoManager?.undo()
@@ -365,7 +362,7 @@ do {
   mouse(.leftMouseDragged, 100, 145)
   mouse(.leftMouseUp, 105, 145)
   let store = FreeCanvasStore(root: library)
-  let canvasID = try FreeCanvasStore.id(for: file)!
+  let canvasID = try FreeCanvasStore.id(for: canvasFile)!
   let before = try store.load(canvasID)
   precondition(before.objects.count == 3 && before.objects.first?.text == "Подпись к схеме")
   tool(.eraser)
@@ -657,7 +654,7 @@ do {
   precondition(saveOnCanvas.image != nil && saveCommand.keyEquivalent == "s",
                "Canvas has a quiet save icon and the standard Save shortcut")
   saveOnCanvas.performClick(nil)
-  precondition(board.saveStatusText == "Сохранено: Test")
+  precondition(board.saveStatusText == "Сохранено: " + canvasFile.deletingPathExtension().lastPathComponent)
   let timerDeadline = Date().addingTimeInterval(3)
   while !board.saveStatusText.isEmpty && Date() < timerDeadline {
     RunLoop.current.run(until: Date().addingTimeInterval(0.02))
@@ -665,9 +662,9 @@ do {
   precondition(board.saveStatusText.isEmpty && notes.status.stringValue.isEmpty,
                "Save confirmation disappears in both modes")
   let returnToNote = findButton("canvasReturnToNote", in: board)!
-  precondition(returnToNote.image != nil && returnToNote.toolTip == nil && returnToNote.accessibilityLabel() == "К тексту")
-  returnToNote.performClick(nil)
-  precondition(notes.currentURL == originalURL, "Return stays in the same note")
+  precondition(returnToNote.isHiddenOrHasHiddenAncestor, "Board has no text-return command")
+  notes.openNote(textNote)
+  precondition(notes.currentURL == textNote, "Returning to Notes selects a separate document")
   precondition((notes.saveNoteButton as? ModernButton)?.role == .plain &&
                notes.saveNoteButton?.imagePosition == .imageOnly)
   notes.dirty = true
@@ -681,7 +678,7 @@ do {
   notes.cancelSidebarHover()
   print("Free canvas runtime: View menu, text, pen, eraser, deselection, figures, image paste and resizing, lock and undo passed")
 
-  precondition(NSApp.sendAction(canvasItem!.action!, to: canvasItem!.target, from: canvasItem))
+  notes.openNote(canvasFile)
   let reopened = try store.load(canvasID)
   precondition(workspace.canvasBoard != nil && reopened == before)
   guard let reopenedBoard = workspace.canvasBoard else { preconditionFailure("Canvas reopens") }
@@ -698,9 +695,13 @@ do {
     }
     precondition(condition(), "The canvas-to-note transition did not settle")
   }
+  // Establish a real Reading destination before opening the board. A board
+  // itself has no Reading command, so the transition test must not use it.
+  notes.openNote(textNote)
   notes.mode.selectedSegment = 1
   notes.changeMode()
   waitForCanvasTransition { notes.previewReady && notes.previewStatus.isHidden }
+  notes.openNote(canvasFile)
   let differentNote = library.appendingPathComponent("Следующая заметка.md")
   try "# Следующая заметка\n\nТекст без полотна".write(to: differentNote, atomically: true, encoding: .utf8)
   notes.openNote(differentNote)
@@ -713,6 +714,6 @@ do {
   precondition(!workspace.main.body.isHidden && !notes.previewContainer.isHidden)
   precondition(notes.currentURL == differentNote && notes.editor.string.contains("Текст без полотна"))
   print("Canvas transition: next note's reading view is covered until WebKit paints")
-  try checkLibraryTransition(notes, workspace: workspace, canvasNote: file, otherNote: differentNote)
+  try checkLibraryTransition(notes, workspace: workspace, canvasNote: canvasFile, otherNote: differentNote)
   notes.window.orderOut(nil)
 }

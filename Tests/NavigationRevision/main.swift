@@ -120,10 +120,8 @@ let note=root.appendingPathComponent("Обычная заметка.md")
 let hybrid=root.appendingPathComponent("Старая заметка с наброском.md")
 let noteText="Обычный текст.\n\n- [ ] Проверить проект",hybridText="Старый текст остаётся доступен."
 try noteText.write(to:note,atomically:true,encoding:.utf8)
-try hybridText.write(to:hybrid,atomically:true,encoding:.utf8)
-let store=FreeCanvasStore(root:root),hybridCanvasID=try store.ensureID(for:hybrid)
+let store=FreeCanvasStore(root:root)
 let legacyDrawing=FreeCanvasDocument(objects:[FreeCanvasObject(kind:.shape,points:[CGPoint(x:10,y:15),CGPoint(x:170,y:100)],width:4,shape:.rectangle)])
-try store.save(legacyDrawing,id:hybridCanvasID)
 let day=DateBoardCard.day(Date()),tomorrow=DateBoardCard.day(Calendar.current.date(byAdding:.day,value:1,to:Date())!)
 defaults.set(root.path,forKey:"notesDirectory");defaults.set(true,forKey:"startupShowHome")
 defaults.set(false,forKey:"notificationsEnabled");defaults.set("dark",forKey:"appearance")
@@ -131,7 +129,7 @@ _ = try DateDayPlanStore(defaults:defaults).save([DayPlanTask(day:day,text:"Се
 try DateBoardStore(defaults:defaults).save([DateBoardCard(day:day,text:"Событие",x:60,y:70)],library:root)
 let app=NotesApp();app.pendingRegularWindow=true
 app.applicationDidFinishLaunching(Notification(name:NSApplication.didFinishLaunchingNotification))
-wait("Startup Home and graph ready"){app.isHomeVisible && app.noteLinkGraph?.nodes.count==2}
+wait("Startup Home and graph ready"){app.isHomeVisible && app.noteLinkGraph?.nodes.count==1}
 let main=app.window!,ws=app.floatingWorkspace!,ids=["nativeHomeNotes","nativeHomeBoards","nativeHomePlan","nativeHomeTaskBoard","nativeHomeConnections"]
 func homeGeometry(wide:Bool)throws {
   let cards=ids.map{find($0,main)!}
@@ -180,6 +178,24 @@ try capture(main,"home-capture-idle.png")
 check(captureField.currentEditor()==nil && abs(idleWidth-1)<0.1,"Home capture idle returns neutral outline")
 click("nativeHomeNotes",main);app.openNote(note);spin()
 check(!app.isHomeVisible && app.currentURL==note && app.nativeLibraryNavigation?.scope == .all && app.currentDocumentKind == .note,"Notes direction opens actual text list")
+let homeControl=find("workspaceHome",main) as! ModernButton, libraryControl=find("standardListToggle",main) as! ModernButton
+check(homeControl.title=="Главная" && homeControl.image != nil && homeControl.compactTitlebar && homeControl.bounds.width==homeControl.intrinsicContentSize.width,"Home icon and label are one compact button")
+check(libraryControl.title=="Библиотека" && libraryControl.image != nil && libraryControl.compactTitlebar && libraryControl.bounds.width==libraryControl.intrinsicContentSize.width,"Actual right titlebar button is explicitly labelled")
+let rightFrame=libraryControl.convert(libraryControl.bounds,to:nil)
+print("Titlebar Home=\(homeControl.convert(homeControl.bounds,to:nil)); library=\(rightFrame); window=\(main.frame.width)")
+check(main.frame.width-rightFrame.maxX < 16,"Library toggle is near right edge")
+click("standardListToggle",main);check(ws.sidebar.isHidden,"Actual titlebar library button hides library")
+click("standardListToggle",main);check(!ws.sidebar.isHidden,"Actual titlebar library button restores library")
+if let top=main.contentView?.superview, let output=ProcessInfo.processInfo.environment["NAVIGATION_SNAPSHOTS"] {
+  for theme in ["light", "dark"] {
+    defaults.set(theme,forKey:"appearance");app.applyTheme();spin()
+    top.layoutSubtreeIfNeeded();top.displayIfNeeded()
+    if let rep=top.bitmapImageRepForCachingDisplay(in:top.bounds) {
+      top.cacheDisplay(in:top.bounds,to:rep)
+      try rep.representation(using:.png,properties:[:])?.write(to:URL(fileURLWithPath:output).appendingPathComponent("titlebar-labelled-controls-\(theme).png"))
+    }
+  }
+}
 let editor=app.editor
 editor.setSelectedRange(NSRange(location:(editor.string as NSString).length,length:0))
 editor.insertText("\nНезавершённый черновик",replacementRange:editor.selectedRange())
@@ -223,13 +239,23 @@ app.openNote(renamed);spin()
 check(app.currentDocumentKind == .board && ws.canvasBoard?.documentSnapshot==drawing && ws.canvasBoard?.allowsReturnToNote==false,
   "Pure board reopen after rename restores actual drawing and never text")
 check(try FreeCanvasStore.id(for:renamed)==boardCanvasID,"Rename preserves canvas association")
+// Create a legacy source only after the truly empty Boards scenario.
+try hybridText.write(to:hybrid,atomically:true,encoding:.utf8)
+let hybridCanvasID=try store.ensureID(for:hybrid)
+try store.save(legacyDrawing,id:hybridCanvasID)
+app.refreshTree();wait("Legacy source indexed"){app.findNode(hybrid,in:app.allNotes)?.sketchID==hybridCanvasID}
 app.openNote(hybrid);spin()
-check(app.currentDocumentKind == .note && app.editor.string==hybridText,"Legacy hybrid remains editable Markdown")
-ws.showFreeCanvas();spin()
-check(ws.canvasBoard?.documentSnapshot==legacyDrawing && ws.canvasBoard?.allowsReturnToNote==true,"Legacy hybrid drawing still shares same note and text return")
-try capture(main,"legacy-hybrid-drawing.png")
-click("canvasReturnToNote",main)
-check(app.currentURL==hybrid && app.editor.string==hybridText && ws.canvasBoard==nil,"Actual legacy board return restores same text note")
+check(app.currentDocumentKind == .note && app.editor.string==hybridText && ws.canvasBoard==nil,"Legacy source now opens as text only")
+check(find("nativeNoteBoardModes",main)==nil,"No text/sketch mode selector")
+ws.showFreeCanvas();spin();check(ws.canvasBoard==nil,"Direct legacy mode cannot open a hybrid canvas")
+app.showHome();spin();click("nativeHomeBoards",main)
+wait("Explicit Boards entrance indexed a separate legacy drawing"){app.tree.contains{$0.documentKind == .board && $0.url != renamed}}
+let migratedURL=app.tree.first{$0.documentKind == .board && $0.url != renamed}!.url
+app.openNote(migratedURL);spin()
+check(app.currentDocumentKind == .board && ws.canvasBoard?.documentSnapshot==legacyDrawing && ws.canvasBoard?.allowsReturnToNote==false,"Separated drawing opens as independent pure board")
+check(try String(contentsOf:hybrid,encoding:.utf8)==hybridText && FreeCanvasStore.id(for:hybrid)==hybridCanvasID && store.load(hybridCanvasID,requirePersisted:true)==legacyDrawing,"Original legacy text, association and drawing remain byte-safe for recovery")
+try capture(main,"legacy-separated-board.png")
+app.openNote(hybrid);spin();check(app.currentURL==hybrid && app.editor.string==hybridText && ws.canvasBoard==nil,"Source remains ordinary text only")
 
 // A portable imported board with no xattr or JSON is not silently synthesized.
 let missing=root.appendingPathComponent("Импорт без холста.md")
@@ -243,9 +269,9 @@ check(try FreeCanvasStore.id(for:missing)==nil && String(contentsOf:missing,enco
 try capture(main,"pure-board-missing.png")
 app.openNote(note);spin()
 app.showHome();spin();click("nativeHomeNotes",main)
-check(app.tree.map(\.url).contains(note) && app.tree.map(\.url).contains(hybrid) && !app.tree.map(\.url).contains(renamed),"All Notes excludes standalone boards, preserves legacy hybrid")
+check(app.tree.map(\.url).contains(note) && app.tree.map(\.url).contains(hybrid) && !app.tree.map(\.url).contains(renamed),"All Notes excludes standalone boards, preserves original text")
 app.showHome();spin();click("nativeHomeBoards",main)
-check(Set(app.tree.map(\.url))==Set([renamed,missing]) && app.currentDocumentKind == .board,"Boards scope lists only standalone board documents")
+check(Set(app.tree.map(\.url))==Set([renamed,missing,migratedURL]) && app.currentDocumentKind == .board,"Boards scope lists only standalone board documents")
 app.openNote(note);spin()
 
 // Preserve note state through full-area planning, detach and return.
@@ -294,23 +320,65 @@ dayController.window?.close();spin()
 check(ws.isFullPlanningVisible && ws.fullPlanningSection == .today && app.dateBoardController?.sharedDayPlanController()===dayController,"Closing borrowed plan returns live page")
 app.showHome();spin()
 
-// Graph is direct independent route, not a text-link list or task board.
-click("nativeHomeConnections",main);wait("Graph opens independent actual map"){maps().count==1}
-let graphWindow=maps()[0],map=graphWindow.windowController as! ConnectionsMapController
-check(app.isHomeVisible && !ws.isFullPlanningVisible,"Graph does not replace Home with planning or text links")
-makeMap(graphWindow)
-click("connectionsMapAdd",graphWindow);selectPicker(owner:graphWindow,title:"Обычная заметка")
-click("connectionsMapAdd",graphWindow);selectPicker(owner:graphWindow,title:"Переименованная доска")
+// Graph replaces notes/board/planning with its full workspace; detaching
+// moves its live session rather than creating a duplicate map or window.
+click("nativeHomeConnections",main)
+wait("Graph opens full workspace in the main window"){ws.isFullGraphVisible && find("connectionsMapCanvas",main) != nil}
+guard let map=ws.fullGraphController else{fatalError("Missing live graph controller")}
+check(!app.isHomeVisible && ws.fullPlanningSection==nil && ws.main.isHidden && ws.sidebar.isHidden && maps().isEmpty,
+  "Graph hides notes/library and never opens a floating graph window by default")
+check(ws.fullPlanningFrame.width >= main.contentView!.bounds.width-40 && map.canvas.window===main,
+  "Graph canvas occupies the full main content area")
+makeMap(main)
+click("connectionsMapAdd",main);selectPicker(owner:main,title:"Обычная заметка")
+click("connectionsMapAdd",main);selectPicker(owner:main,title:"Переименованная доска")
 let cards=map.canvas.document.cards
 check(cards.count==2 && cards.contains{$0.noteID==boardID},"Actual picker adds both Note and standalone Board to same map")
-guard let boardCard=cards.first(where:{$0.noteID==boardID}) else{fatalError("Missing board map card")}
+guard let boardCard=cards.first(where:{$0.noteID==boardID}),
+      let textCard=cards.first(where:{$0.noteID != boardID}) else{fatalError("Missing board or note map card")}
+let boardRect=map.canvas.cardRect(id:boardCard.id)!,textRect=map.canvas.cardRect(id:textCard.id)!
+check(!boardRect.intersects(textRect) && map.canvas.bounds.contains(boardRect) && map.canvas.bounds.contains(textRect),
+  "Default graph insertion keeps both cards unobstructed and visible")
+drawGesture(map.canvas,main,from:map.canvas.outHandle(id:textCard.id)!,to:map.canvas.inHandle(id:boardCard.id)!)
+check(map.canvas.document.edges.first?.source==textCard.id && map.canvas.document.edges.first?.target==boardCard.id,
+  "Actual mouse connection between two separately placed documents")
 map.canvas.selectCard(boardCard.id)
 check((map.canvas.accessibilityValue() as? String)?.contains("Доска")==true,"Actual map presentation distinguishes board document kind")
-try capture(graphWindow,"graph-note-and-board.png")
-click("connectionsMapOpen",graphWindow)
-wait("Actual map card opens pure board") {app.currentURL==renamed && ws.canvasBoard?.allowsReturnToNote==false && maps().isEmpty}
+click("connectionsMapZoomIn",main)
+let graphDocument=map.canvas.document, graphViewport=map.canvas.viewport, graphSession=map.session
+check(graphSession?.canUndo==true,"Live graph session has undo history")
+try capture(main,"graph-note-and-board.png")
+main.setContentSize(NSSize(width:640,height:650));spin()
+let graphTools=find("connectionsMapToolsBar",main)!
+check(graphTools.subviews.compactMap{$0 as? NSButton}.allSatisfy{graphTools.bounds.contains($0.frame)},
+  "Narrow main graph keeps its controls within the toolbar")
+try capture(main,"graph-narrow.png")
+main.setContentSize(NSSize(width:1200,height:800));spin()
+click("fullPlanningMenu",main);menu("Вынести в отдельное окно")
+wait("Graph detaches to an independent window and restores Home"){app.isHomeVisible && maps().count==1}
+let graphWindow=maps()[0]
+check(graphWindow.windowController===map && map.canvas.window===graphWindow && !map.isHostedInWorkspace,
+  "Detach moves exact same graph controller and canvas to separate window")
+check(map.session===graphSession && map.canvas.document==graphDocument && map.canvas.viewport==graphViewport,
+  "Map composition, zoom and live undo session survive detach")
+try capture(graphWindow,"graph-detached.png")
+click("redockWorkspacePanel",graphWindow)
+wait("Titlebar return remounts live graph in main"){ws.isFullGraphVisible && maps().isEmpty}
+check(ws.fullGraphController===map && map.canvas.window===main && map.session===graphSession,
+  "Reattach preserves live graph session and hides the detached window")
+click("connectionsMapUndo",main)
+check(map.canvas.document != graphDocument,"Actual undo remains available after detach/reattach")
+click("connectionsMapRedo",main)
+check(map.canvas.document==graphDocument,"Actual redo restores original graph")
+map.canvas.selectCard(boardCard.id)
+click("connectionsMapOpen",main)
+wait("Actual map card opens pure board") {app.currentURL==renamed && ws.canvasBoard?.allowsReturnToNote==false && !ws.isFullGraphVisible && maps().isEmpty}
 check(ws.canvasBoard?.documentSnapshot==drawing,"Graph open retains pure drawing, not text editor")
+app.showHome();spin();click("nativeHomeConnections",main)
+check(ws.fullGraphController===map && map.canvas.document==graphDocument && map.canvas.viewport==graphViewport,
+  "Reopening graph from Home restores exact same composition and viewport")
 app.openNote(note);spin()
+check(!ws.isFullGraphVisible && maps().isEmpty,"Direct note navigation cleanly leaves full graph")
 
 for route in ["date-board","day-plan"] {
   defaults.synchronize()

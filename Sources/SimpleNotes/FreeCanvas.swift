@@ -22,6 +22,8 @@ struct FreeCanvasObject: Codable, Equatable {
   var imageID: UUID? = nil
   var locked: Bool? = nil
   var cutContour: [CanvasPathCommand]? = nil
+  /// Absent on old files: system font, theme-adaptive text color.
+  var textStyle: FreeCanvasTextStyle? = nil
   var isLocked: Bool { locked == true }
 
   func inkArea() -> CGPath? {
@@ -49,6 +51,53 @@ struct FreeCanvasObject: Codable, Equatable {
     self.cutContour = cutContour.map { command in
       CanvasPathCommand(verb: command.verb, points: command.points.map(transform))
     }
+  }
+}
+
+/// Optional style fields keep older canvas JSON and clipboard documents readable.
+struct FreeCanvasTextStyle: Codable, Equatable {
+  enum Alignment: String, Codable, CaseIterable {
+    case leading, center, trailing
+    var title: String {
+      switch self {
+      case .leading: return "По левому краю"
+      case .center: return "По центру"
+      case .trailing: return "По правому краю"
+      }
+    }
+  }
+  var family: String? = nil
+  var bold: Bool? = nil
+  var italic: Bool? = nil
+  var alignment: Alignment? = nil
+  var usesObjectInk: Bool? = nil
+}
+
+/// Resolve semantic/system colors to portable RGBA once, when a user chooses one.
+/// Never put a dynamic AppKit color or a document-local selection into preferences.
+enum FreeCanvasInk {
+  static let lastKey = "freeCanvas.lastInkRGBA"
+  static let themeTextKey = "freeCanvas.textUsesTheme"
+  static let initial = [0.55, 0.43, 0.87, 1.0]
+
+  static func rgba(_ color: NSColor) -> [Double]? {
+    guard let rgb = color.usingColorSpace(.sRGB) else { return nil }
+    return [Double(rgb.redComponent), Double(rgb.greenComponent),
+            Double(rgb.blueComponent), Double(rgb.alphaComponent)].map { min(1, max(0, $0)) }
+  }
+
+  static func color(_ rgba: [Double]) -> NSColor? {
+    guard rgba.count == 4, rgba.allSatisfy({ $0.isFinite && (0...1).contains($0) }) else { return nil }
+    return NSColor(srgbRed: rgba[0], green: rgba[1], blue: rgba[2], alpha: rgba[3])
+  }
+
+  static func remembered(_ defaults: UserDefaults) -> [Double]? {
+    guard let values = defaults.array(forKey: lastKey) as? [Double], color(values) != nil else { return nil }
+    return values
+  }
+
+  static func textUsesTheme(_ defaults: UserDefaults) -> Bool {
+    defaults.object(forKey: themeTextKey) as? Bool ?? (remembered(defaults) == nil)
   }
 }
 
@@ -315,7 +364,7 @@ struct FreeCanvasStore {
     }
     let document = try JSONDecoder().decode(FreeCanvasDocument.self, from: bytes)
     guard (1...2).contains(document.version) else {
-      throw NSError(domain: "SimpleNotes.Canvas", code: 1, userInfo: [NSLocalizedDescriptionKey: "Этот набросок сохранён в другой версии SimpleNotes. Исходный файл не изменён."])
+      throw NSError(domain: "SimpleNotes.Canvas", code: 1, userInfo: [NSLocalizedDescriptionKey: "Эта доска сохранена в другой версии SimpleNotes. Исходный файл не изменён."])
     }
     return document
   }
@@ -394,6 +443,16 @@ struct FreeCanvasStore {
 
   func cloneIDIfPresent(from source: URL, to copy: URL) throws {
     guard let id = try Self.id(for: source) else { return }
+    if try LegacyCanvasSeparation.isCompleted(source: source, root: root) {
+      // FileManager copies xattrs along with the note. Remove only the staged
+      // duplicate's recovery reference; the original note and its backup are
+      // immutable here and the independent Board remains available.
+      if try Self.id(for: copy) != nil,
+        removexattr(copy.path, Self.attribute, XATTR_NOFOLLOW) != 0, errno != ENOATTR {
+        throw Self.fileError(copy, errno)
+      }
+      return
+    }
     let new = UUID()
     let destination = file(new)
     if FileManager.default.fileExists(atPath: file(id).path) { try save(load(id), id: new) }
@@ -439,23 +498,12 @@ extension FloatingWorkspace {
       }
       return
     }
-    let id: UUID? = note.flatMap { try? FreeCanvasStore.id(for: $0) }
-    guard !app.quickMode, let id,
-      app.defaults.bool(forKey: canvasPreference(id, "visible")) else {
-      let wasCanvas = canvasBoard != nil
-      // A save/rename may refresh the current URL while the user is still on
-      // its text. Keep undo only for this exact canvas identity and library.
-      if !app.quickMode, canvasBoard == nil,
-         let saved = suspendedCanvas, saved.root == app.root, saved.id == id {
-        updateEditorChrome()
-      } else {
-        closeCanvas()
-      }
-      if wasCanvas, app.mode.selectedSegment == 0 { app.window.makeFirstResponder(app.editor) }
-      return
-    }
-    if canvasBoard != nil, canvasBoardID == id { return }
-    openCanvas(id)
+    // Ordinary notes are text-only. Legacy sketch data is kept as recovery
+    // by the separation migration, but its saved visibility flag must never
+    // open that old canvas over the Markdown editor.
+    let wasCanvas = canvasBoard != nil
+    closeCanvas()
+    if wasCanvas, app.mode.selectedSegment == 0 { app.window.makeFirstResponder(app.editor) }
   }
 
   @objc func showFreeCanvas() { showFreeCanvas(allowCreatingBoard: false) }
@@ -468,22 +516,12 @@ extension FloatingWorkspace {
   }
 
   private func showFreeCanvas(allowCreatingBoard: Bool) {
-    if app.quickMode { app.expandQuickNote() }
-    guard !app.quickMode, !isEmptyBoardScopeVisible || allowCreatingBoard else { return }
-    // A quick-note write can still be publishing/renaming the same file
-    // after explicit expansion. Do not bind a board xattr to its old URL.
+    guard app.currentDocumentKind == .board, !app.quickMode,
+          !isEmptyBoardScopeVisible || allowCreatingBoard else { return }
     guard !app.saveInProgress else { app.status.stringValue = "Дождись завершения сохранения…"; return }
     app.leaveReadingFocus()
-    if app.currentURL == nil {
-      if app.titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-        app.editor.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        app.titleField.stringValue = "Набросок"
-      }
-      guard app.saveCurrent() else { return }
-    }
     guard let note = app.currentURL else { return }
-    let boardOnly = app.currentDocumentKind == .board
-    if boardOnly && !allowCreatingBoard {
+    if !allowCreatingBoard {
       showSavedCanvasMode(for: note)
       setVisible("editor", true)
       return
@@ -492,29 +530,19 @@ extension FloatingWorkspace {
       let store = FreeCanvasStore(root: app.root)
       let existing = try FreeCanvasStore.id(for: note)
       let id = try store.ensureID(for: note)
-      if boardOnly {
-        // The root may already have published a new note with its fresh
-        // canvas UUID. Initialize only a genuinely missing JSON during this
-        // explicit creation action; never replace a corrupt or existing one.
-        if existing == nil { try store.save(FreeCanvasDocument(), id: id) }
-        else {
-          do { _ = try store.load(id, requirePersisted: true) }
-          catch let error as NSError where error.domain == "SimpleNotes.Canvas" && error.code == 3 {
-            try store.save(FreeCanvasDocument(), id: id)
-          }
+      // Only a genuinely new board may initialize its JSON. Never replace
+      // a corrupt board or silently manufacture a missing existing drawing.
+      if existing == nil { try store.save(FreeCanvasDocument(), id: id) }
+      else {
+        do { _ = try store.load(id, requirePersisted: true) }
+        catch let error as NSError where error.domain == "SimpleNotes.Canvas" && error.code == 3 {
+          try store.save(FreeCanvasDocument(), id: id)
         }
       }
-      // A freshly created sketch appears in the current Notes filter at once;
-      // subsequent index refreshes also read the persisted xattr.
       if let node = app.findNode(note, in: app.allNotes) { node.sketchID = id }
-      if app.nativeLibraryNavigation?.scope == .sketches { app.applySearch() }
-      app.defaults.set(true, forKey: canvasPreference(id, "visible"))
       setVisible("editor", true)
       openCanvas(id)
-    } catch {
-      if boardOnly { showBoardUnavailable(error.localizedDescription) }
-      else { app.showError("Не удалось открыть набросок: " + error.localizedDescription) }
-    }
+    } catch { showBoardUnavailable(error.localizedDescription) }
   }
 
   var isEmptyBoardScopeVisible: Bool {
@@ -601,8 +629,8 @@ extension FloatingWorkspace {
 
   @objc func exportFreeCanvasNote() {
     guard !app.saveInProgress else { app.status.stringValue = "Дождись завершения сохранения…"; return }
-    guard !app.quickMode, let note = app.currentURL, let id = try? FreeCanvasStore.id(for: note) else {
-      app.showError("Сначала открой заметку с наброском.")
+    guard !app.quickMode, app.currentDocumentKind == .board, let note = app.currentURL, let id = try? FreeCanvasStore.id(for: note) else {
+      app.showError("Сначала открой доску.")
       return
     }
     canvasBoard?.finishEditing()
@@ -611,7 +639,7 @@ extension FloatingWorkspace {
       guard app.saveCurrent(preservingExistingFile: true) else { return }
     }
     let panel = NSOpenPanel()
-    panel.title = app.currentDocumentKind == .board ? "Куда сохранить доску?" : "Куда сохранить заметку и набросок?"
+    panel.title = "Куда сохранить доску?"
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
     panel.canCreateDirectories = true
@@ -621,7 +649,7 @@ extension FloatingWorkspace {
     do {
       let result = try FreeCanvasStore(root: app.root).exportNote(note, id: id, to: directory)
       NSWorkspace.shared.activateFileViewerSelecting([result])
-    } catch { app.showError("Не удалось экспортировать заметку и набросок: " + error.localizedDescription) }
+    } catch { app.showError("Не удалось экспортировать доску: " + error.localizedDescription) }
   }
 
   @objc func showRegularNote() {
@@ -637,7 +665,7 @@ extension FloatingWorkspace {
     // retained by the existing root/ID queue; the text view must not imply it
     // is already safe on disk just because the canvas is no longer visible.
     if let id, unsavedCanvasDocuments[app.root]?[id] != nil {
-      app.status.stringValue = "Набросок не сохранён"
+      app.status.stringValue = "Доска не сохранена"
     }
     if app.mode.selectedSegment == 0 { app.window.makeFirstResponder(app.editor) }
   }
@@ -672,7 +700,7 @@ extension FloatingWorkspace {
           } catch {
             self.unsavedCanvasDocuments[store.root, default: [:]][id] = value
             self.canvasBoard?.showSaveStatus("Изменено · не сохранено")
-            self.app.showError("Набросок не записался на диск. Не закрывай приложение, пока не устранишь ошибку: " + error.localizedDescription)
+            self.app.showError("Доска не записалась на диск. Не закрывай приложение, пока не устранишь ошибку: " + error.localizedDescription)
           }
         }, onViewport: { [weak self] state in
           guard let self else { return }
@@ -686,19 +714,16 @@ extension FloatingWorkspace {
         }
       }
       board.onSaveNote = { [weak self] in self?.app.saveNote() }
-      board.onReturnToNote = { [weak self] in self?.showRegularNote() }
+      board.allowsReturnToNote = false
       board.onBlankDoubleClick = { [weak self] in self?.maximize("editor") }
       installCanvas(board, id: id)
     } catch {
-      if app.currentDocumentKind == .board { showBoardUnavailable(error.localizedDescription) }
-      else {
-        app.defaults.set(false, forKey: canvasPreference(id, "visible"))
-        app.showError("Не удалось прочитать набросок: " + error.localizedDescription)
-      }
+      showBoardUnavailable(error.localizedDescription)
     }
   }
 
   private func installCanvas(_ board: FreeCanvasView, id: UUID) {
+    board.allowsReturnToNote = false
     board.translatesAutoresizingMaskIntoConstraints = false
     let body = main.body
     // The note editor must be a hidden sibling, not a live view behind the canvas.
@@ -727,7 +752,7 @@ extension FloatingWorkspace {
           pending[id] = nil
         } catch {
           unsavedCanvasDocuments[root] = pending
-          app.showError("Не удалось сохранить набросок. Приложение пока не закрыто: " + error.localizedDescription)
+          app.showError("Не удалось сохранить доску. Приложение пока не закрыто: " + error.localizedDescription)
           return false
         }
       }

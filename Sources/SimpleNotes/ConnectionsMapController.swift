@@ -58,12 +58,27 @@ enum ConnectionsMapExport {
       let originalCanvasID: UUID?
       do { originalCanvasID = try FreeCanvasStore.id(for: source) }
       catch { originalCanvasID = nil; warnings.append("Не удалось прочитать идентификатор наброска «" + source.lastPathComponent + "».") }
+      // Separated source notes retain a local recovery xattr and drawing,
+      // not a hybrid user-facing document. Export the text alone; only a
+      // separately selected Board exports that drawing. Pending migration
+      // keeps the legacy backup so the recipient can recover it safely.
+      let recoveryOnly: Bool
+      if !boardOnly, originalCanvasID != nil {
+        recoveryOnly = try LegacyCanvasSeparation.isCompleted(source: source, root: root)
+      } else { recoveryOnly = false }
       let relative = String(source.path.dropFirst(root.path.count + 1))
       let target = stage.appendingPathComponent(relative)
       try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
       try fm.copyItem(at: source, to: target)
       guard try String(contentsOf: target, encoding: .utf8) == raw else { throw ConnectionsMapError.conflict }
       copied += 1
+      if recoveryOnly {
+        guard try FreeCanvasStore.id(for: source) == originalCanvasID else { throw ConnectionsMapError.conflict }
+        if removexattr(target.path, FreeCanvasStore.attribute, XATTR_NOFOLLOW) != 0, errno != ENOATTR {
+          throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: target.path])
+        }
+        continue
+      }
       do {
         guard try FreeCanvasStore.id(for: source) == originalCanvasID else { throw ConnectionsMapError.conflict }
         if let canvasID = originalCanvasID {
@@ -71,7 +86,7 @@ enum ConnectionsMapExport {
           guard copiedID == nil || copiedID == canvasID else { throw ConnectionsMapError.conflict }
           if copiedID == nil { try FreeCanvasStore.setID(canvasID, on: target) }
           let original = FreeCanvasStore(root: root), exported = FreeCanvasStore(root: stage)
-          let canvas = try original.load(canvasID, requirePersisted: boardOnly)
+          let canvas = try original.load(canvasID, requirePersisted: true)
           try exported.save(canvas, id: canvasID)
           let folder = stage.appendingPathComponent(".simplenotes-canvases/images", isDirectory: true)
           var imageIDs = Set<UUID>()
@@ -197,6 +212,36 @@ final class ConnectionsMapCanvas: NSView {
   func worldPoint(_ point: CGPoint) -> CGPoint {
     CGPoint(x: (point.x - viewport.offset.x) / viewport.zoom,
       y: (point.y - viewport.offset.y) / viewport.zoom)
+  }
+  /// Keep newly added documents nearby and readable, without moving any
+  /// existing cards. Prefer a completely visible free slot at the current
+  /// zoom, then a nearby free slot if this viewport is already full.
+  func suggestedPosition() -> CGPoint {
+    let center = worldPoint(CGPoint(x: bounds.midX, y: bounds.midY))
+    let origin = CGPoint(x: center.x-cardSize.width/2, y: center.y-cardSize.height/2)
+    let visible = CGRect(origin: worldPoint(bounds.origin),
+      size: CGSize(width: bounds.width/viewport.zoom, height: bounds.height/viewport.zoom))
+    let occupied = document.cards.map { CGRect(origin: $0.position, size: cardSize).insetBy(dx: -16, dy: -16) }
+    let step = CGSize(width: cardSize.width + 32, height: cardSize.height + 32)
+    func slot(_ dx: Int, _ dy: Int) -> CGRect {
+      CGRect(origin: CGPoint(x: origin.x+CGFloat(dx)*step.width, y: origin.y+CGFloat(dy)*step.height), size: cardSize)
+    }
+    var candidates = [slot(0,0)]
+    for ring in 1...8 {
+      candidates += [slot(ring,0),slot(-ring,0),slot(0,ring),slot(0,-ring)]
+      for dy in -ring...ring {
+        for dx in -ring...ring where dx != 0 && dy != 0 && max(abs(dx),abs(dy)) == ring {
+          candidates.append(slot(dx,dy))
+        }
+      }
+    }
+    func free(_ candidate: CGRect) -> Bool { !occupied.contains { $0.intersects(candidate) } }
+    if let candidate = candidates.first(where: { visible.contains($0) && free($0) }) { return candidate.origin }
+    if let candidate = candidates.first(where: free) { return candidate.origin }
+    // Bounded search: a point beyond the rightmost card's padded extent is
+    // guaranteed empty, even on an unusually densely populated map.
+    let right = occupied.map(\.maxX).max() ?? origin.x
+    return CGPoint(x: right+16, y: origin.y)
   }
   private func viewPoint(_ point: CGPoint) -> CGPoint {
     CGPoint(x: point.x * viewport.zoom + viewport.offset.x,
@@ -416,6 +461,9 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
   private(set) var session: ConnectionsMapSession?
   private(set) var maps: [ConnectionsMapRecord] = []
   let canvas = ConnectionsMapCanvas()
+  let content = NSView()
+  private(set) var isHostedInWorkspace = false
+  var canMountInWorkspace: Bool { window?.attachedSheet == nil && picker == nil }
   private var picker: NativeNoteLinkPicker?
   private var children: [ConnectionsMapController] = []
   private var onClosed: (() -> Void)?
@@ -425,6 +473,7 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
   private var controls: [String: ModernButton] = [:]
   private var compactToolbar: Bool?
   private var stale = false
+  private var messageIsError = false
   private var loadFailed = false
   private var selectedMapID: UUID?
   private var presentationCache: [UUID: ConnectionsMapCardPresentation] = [:]
@@ -442,7 +491,7 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
       styleMask: [.titled,.closable,.miniaturizable,.resizable], backing: .buffered, defer: false)
     super.init(window: window)
     window.identifier = NSUserInterfaceItemIdentifier("connectionsMapWindow")
-    window.title = "Карта заметок · SimpleNotes"
+    window.title = "Граф связей · SimpleNotes"
     window.minSize = CGSize(width: 720,height: 430)
     window.isReleasedWhenClosed = false; window.delegate = self
     window.center()
@@ -465,7 +514,8 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
     return button
   }
   private func setup(_ window: NSWindow) {
-    let host = NSView()
+    let host = content
+    host.identifier = NSUserInterfaceItemIdentifier("connectionsMapContent")
     host.wantsLayer = true; host.layer?.backgroundColor = ModernPalette.surface.cgColor
     window.contentView = host
     mapPicker.identifier = NSUserInterfaceItemIdentifier("connectionsMapPicker")
@@ -560,24 +610,73 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
   }
 
   func windowDidResize(_ notification: Notification) {
-    if let host = window?.contentView { adaptToolbar(width: host.bounds.width) }
-
+    if !isHostedInWorkspace { refreshHostedLayout() }
   }
-  func present(owner: NSWindow?, mapID: UUID? = nil) {
+  func refreshHostedLayout() {
+    content.effectiveAppearance.performAsCurrentDrawingAppearance {
+      content.layer?.backgroundColor = ModernPalette.surface.cgColor
+      status.textColor = messageIsError ? .systemRed : ModernPalette.muted
+    }
+    adaptToolbar(width: content.bounds.width)
+    canvas.needsDisplay = true
+  }
+  func applyTheme(owner: NSWindow) {
+    window?.appearance = owner.effectiveAppearance
+    refreshHostedLayout()
+    children.forEach { $0.applyTheme(owner: owner) }
+  }
+  private func preparePresentation(owner: NSWindow?, mapID: UUID? = nil) {
     if let owner { window?.appearance = owner.effectiveAppearance }
     refreshCatalog()
+    // Selecting the already-active map again would replace its session and
+    // erase undo/redo history. Moving between surfaces retains this session.
     if let id = mapID ?? selectedMapID ?? maps.first?.id, session?.record.id != id { _ = selectMap(id) }
     else { refreshResolvedNotes() }
     if session == nil && maps.isEmpty && !loadFailed { message("Создай именованную карту, чтобы добавить заметки.") }
-    showWindow(nil)
-    if let host = window?.contentView {
-      host.layer?.backgroundColor = ModernPalette.surface.cgColor
-      adaptToolbar(width: host.bounds.width)
-      host.layoutSubtreeIfNeeded()
+  }
+  /// One live map content tree is reparented between the main workspace and
+  /// its own window. Never steal the owner of an in-progress picker sheet.
+  @discardableResult func mountInWorkspace(owner: NSWindow, target: NSView) -> Bool {
+    guard let window, window.attachedSheet == nil, owner.attachedSheet == nil, picker == nil else { return false }
+    if !isHostedInWorkspace {
+      _ = canvas.flushViewport()
+      preparePresentation(owner: owner)
+      window.orderOut(nil)
+      if window.contentView === content { window.contentView = NSView() }
+      isHostedInWorkspace = true
     }
+    if content.superview !== target { content.removeFromSuperview(); target.addSubview(content) }
+    content.translatesAutoresizingMaskIntoConstraints = true
+    content.autoresizingMask = [.width, .height]; content.frame = target.bounds
+    refreshHostedLayout()
+    return true
+  }
+  /// Return the same content to its window without opening either window.
+  /// Caller decides whether an explicit detach should show it.
+  func restoreStandalone(cancelPicker: Bool = false) -> Bool {
+    guard let window else { return false }
+    if !isHostedInWorkspace { return true }
+    if cancelPicker { picker?.cancel(); picker = nil }
+    guard picker == nil else { return false }
+    _ = canvas.flushViewport()
+    content.removeFromSuperview()
+    content.translatesAutoresizingMaskIntoConstraints = true
+    content.autoresizingMask = [.width, .height]
+    window.contentView = content
+    isHostedInWorkspace = false
+    refreshHostedLayout()
+    return true
+  }
+  func present(owner: NSWindow?, mapID: UUID? = nil) {
+    guard restoreStandalone() else { return }
+    preparePresentation(owner: owner, mapID: mapID)
+    showWindow(nil)
+    refreshHostedLayout()
+    content.layoutSubtreeIfNeeded()
     window?.makeKeyAndOrderFront(nil); window?.makeFirstResponder(canvas)
   }
   private func message(_ text: String, error: Bool = false) {
+    messageIsError = error
     status.stringValue = text; status.textColor = error ? .systemRed : ModernPalette.muted
     status.toolTip = text
   }
@@ -653,7 +752,7 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
     let other=ConnectionsMapController(root:root,candidates:candidates,ensureID:ensureID,resolve:resolve,openNote:openNote,exportResolver:exportResolver,prepareExport:prepareExport)
     children.append(other)
     other.onClosed={ [weak self,weak other] in self?.children.removeAll { $0 === other } }
-    other.present(owner:window,mapID:id)
+    other.present(owner:content.window ?? window,mapID:id)
   }
   @objc func reloadMap() {
     do {
@@ -678,6 +777,7 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
     descendants.forEach { $0.closeAll() }
     children.removeAll()
     _ = canvas.flushViewport()
+    _ = restoreStandalone(cancelPicker: true)
     window?.close()
   }
   private func refreshResolvedNotes(resetViewport:Bool, reResolve:Bool = true) {
@@ -729,7 +829,7 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
     catch { mutationFailed(error); return false }
   }
   @objc private func pickNote() {
-    guard session != nil,!stale, let window,picker==nil else { return }
+    guard session != nil,!stale, let window=content.window,picker==nil else { return }
     let picker=NativeNoteLinkPicker(owner:window,candidates:candidates(),current:nil,root:root,title:"Добавить документ на карту",confirmTitle:"Добавить",emptyTitle:"В библиотеке пока нет документов") { [weak self] url in
       guard let self else{return}; self.picker=nil
       if let url { _=self.addNote(url) }
@@ -737,11 +837,10 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
     self.picker=picker; picker.present()
   }
   @discardableResult func addNote(_ url: URL, at position: CGPoint? = nil) -> Bool {
-    guard let session,!stale,!loadFailed,NoteLinkIdentity.containedRegularNote(url,root:root),canvas.flushViewport() else { return false }
+    guard session != nil,!stale,!loadFailed,NoteLinkIdentity.containedRegularNote(url,root:root),canvas.flushViewport() else { return false }
     do {
       let id=try ensureID(url)
-      let p=position ?? canvas.worldPoint(CGPoint(x:canvas.bounds.midX-94+CGFloat(session.document.cards.count%5)*24,
-        y:canvas.bounds.midY-32+CGFloat(session.document.cards.count%5)*24))
+      let p=position ?? canvas.suggestedPosition()
       var added:UUID?
       let success=change{ added=try $0.add(noteID:id,at:p) }
       if success { canvas.selectCard(added) }
@@ -751,7 +850,8 @@ final class ConnectionsMapController: NSWindowController, NSWindowDelegate {
   private func openCard(_ card:UUID) {
     guard let note=session?.document.cards.first(where:{$0.id==card})?.noteID else{return}
     guard canvas.flushViewport() else{return}
-    if openNote(note) { window?.close() }
+    let wasHosted = isHostedInWorkspace
+    if openNote(note) { if !wasHosted { window?.close() } }
     else { message("Заметка недоступна или её открытие отменено.",error:true) }
   }
   @objc private func openSelected(){if let id=canvas.selectedCard {openCard(id)}}

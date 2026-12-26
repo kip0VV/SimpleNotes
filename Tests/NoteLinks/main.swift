@@ -113,6 +113,85 @@ try check(NoteLinkIdentity.documentKind(from: exportedBoardRaw) == .board && (tr
   "Portable copy/export retains board type and UUID")
 for url in [boardRenamed, boardCopy, boardSource, legacyEmpty] { try fm.removeItem(at: url) }
 
+// Explicit separation of old hybrids: source text/identity and drawing bytes
+// stay untouched, a standalone board receives independent durable identities.
+let migrationRoot = fixture.appendingPathComponent("MigrationLibrary", isDirectory: true)
+let legacyNoteID = UUID(), legacyDrawingID = UUID(), missingDrawingID = UUID()
+let legacyRaw = try NoteLinkIdentity.attach(legacyNoteID, to: "Старый текст, связи и рисунок\n")
+let legacyNote = try write(legacyRaw, "Тема/Старая заметка.md", in: migrationRoot)
+let occupied = try write("Не перезаписывать", "Тема/Старая заметка — доска.md", in: migrationRoot)
+let missingLegacy = try write("Текст с отсутствующим рисунком", "Отсутствует.md", in: migrationRoot)
+try FreeCanvasStore.setID(legacyDrawingID, on: legacyNote)
+try FreeCanvasStore.setID(missingDrawingID, on: missingLegacy)
+let legacyStore = FreeCanvasStore(root: migrationRoot)
+let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
+  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+  bytesPerRow: 0, bitsPerPixel: 0)!
+bitmap.setColor(NSColor(deviceRed: 0.55, green: 0.43, blue: 0.87, alpha: 1), atX: 0, y: 0)
+let image = try legacyStore.importImage(bitmap.representation(using: .png, properties: [:])!)
+let oldDocument = FreeCanvasDocument(objects: [
+  FreeCanvasObject(kind: .stroke, points: [CGPoint(x: 0, y: 2), CGPoint(x: 53, y: 28)]),
+  FreeCanvasObject(kind: .image, frame: CGRect(x: 20, y: 30, width: 40, height: 50), imageID: image.id)
+])
+try legacyStore.save(oldDocument, id: legacyDrawingID)
+let canvasFolder = migrationRoot.appendingPathComponent(".simplenotes-canvases", isDirectory: true)
+let originalDrawing = canvasFolder.appendingPathComponent(legacyDrawingID.uuidString + ".json")
+let originalDrawingBytes = try Data(contentsOf: originalDrawing)
+var migrationScanner = NoteIndexScanner(root: migrationRoot, order: [:], cache: [:])
+let preMigration = try migrationScanner.scan()
+check(try orderedNoteEntries(in: legacyNote.deletingLastPathComponent(), root: migrationRoot, order: [:]).count == 2,
+  "Index read is not migration and publishes no board")
+let migration = LegacyCanvasSeparation.migrate(nodes: preMigration, root: migrationRoot)
+check(migration.created == 1 && migration.errors.count == 1, "Batch migrates valid drawing and reports missing drawing without aborting")
+let separated = migration.createdURLs[0]
+let separatedRaw = try raw(separated)
+let separatedID = try NoteLinkIdentity.read(from: separatedRaw)!
+let separatedCanvas = try FreeCanvasStore.id(for: separated)!
+check(separatedID != legacyNoteID && separatedCanvas != legacyDrawingID, "Standalone board has independent identities")
+check(NoteLinkIdentity.documentKind(from: separatedRaw) == .board && separated.deletingLastPathComponent() == legacyNote.deletingLastPathComponent(),
+  "Board-only marker and same folder")
+try check(separated.lastPathComponent == "Старая заметка — доска (2).md" && raw(occupied) == "Не перезаписывать",
+  "Existing filename is never overwritten")
+check(try raw(legacyNote) == legacyRaw && (try FreeCanvasStore.id(for: legacyNote)) == legacyDrawingID,
+  "Original Markdown, note UUID and recovery xattr remain unchanged")
+check(try Data(contentsOf: originalDrawing) == originalDrawingBytes,
+  "Original drawing bytes untouched")
+check(try Data(contentsOf: canvasFolder.appendingPathComponent(separatedCanvas.uuidString + ".json")) == originalDrawingBytes,
+  "Copy preserves exact persisted drawing bytes")
+check(try legacyStore.load(separatedCanvas, requirePersisted: true) == oldDocument && legacyStore.loadImageData(image.id) != nil,
+  "Independent board retains shapes and actual image asset")
+let receipt = canvasFolder.appendingPathComponent(".legacy-split-" + legacyDrawingID.uuidString + ".json")
+check(fm.fileExists(atPath: receipt.path), "Durable receipt recorded")
+check(try LegacyCanvasSeparation.migrate(source: legacyNote, root: migrationRoot) == nil,
+  "Repeat explicit entry creates no duplicate")
+let duplicateLegacy = legacyNote.deletingLastPathComponent().appendingPathComponent("Копия текста.md")
+try fm.copyItem(at: legacyNote, to: duplicateLegacy)
+try legacyStore.cloneIDIfPresent(from: legacyNote, to: duplicateLegacy)
+check(try FreeCanvasStore.id(for: duplicateLegacy) == nil && (try raw(duplicateLegacy)) == legacyRaw,
+  "Ordinary note duplicate does not inherit separated drawing recovery xattr")
+try fm.removeItem(at: duplicateLegacy)
+
+let migrationGraph = try graph(in: migrationRoot)
+check(migrationGraph.resolve(id: legacyNoteID) == legacyNote && migrationGraph.resolve(id: separatedID) == separated,
+  "Legacy note links and fresh board UUID both resolve")
+let renamedSeparate = separated.deletingLastPathComponent().appendingPathComponent("Перемещенная доска.md")
+try fm.moveItem(at: separated, to: renamedSeparate)
+// Simulate interruption after publishing the board but before its receipt.
+try fm.removeItem(at: receipt)
+check(try LegacyCanvasSeparation.migrate(source: legacyNote, root: migrationRoot) == renamedSeparate,
+  "Interrupted publication recovers exact UUID even after rename")
+check(fm.fileExists(atPath: receipt.path), "Recovered board completion recorded")
+try fm.removeItem(at: renamedSeparate)
+check(try LegacyCanvasSeparation.migrate(source: legacyNote, root: migrationRoot) == nil,
+  "A deliberately removed board is never resurrected")
+let movedMigrationRoot = fixture.appendingPathComponent("MovedMigrationLibrary", isDirectory: true)
+try fm.moveItem(at: migrationRoot, to: movedMigrationRoot)
+let movedLegacyNote = movedMigrationRoot.appendingPathComponent("Тема/Старая заметка.md")
+check(try LegacyCanvasSeparation.migrate(source: movedLegacyNote, root: movedMigrationRoot) == nil,
+  "Receipt moves with the library and prevents duplicates after relocation")
+check(try raw(movedLegacyNote) == legacyRaw, "Moved note remains untouched text")
+
+
 let original = "Целевая заметка\n21.12.2026 10:00\nТема — Учёба\n\nСодержимое\n"
 let target = try write(original, "Target.md")
 let canvas = UUID()

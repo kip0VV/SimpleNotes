@@ -63,6 +63,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   private weak var homeReturnResponder: NSResponder?
   private var homeTitlebarAccessory: NSTitlebarAccessoryViewController?
   private var homeIndexLoading = true
+  private var requestedLegacyBoardSeparationRoot: URL?
   private var homeIndexError: String?
   private var homePlan: [NativeHomePlanPreview] = []
   private var homePlanRoot: URL?
@@ -642,6 +643,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       return
     }
     guard root != oldRoot else { return }
+    if floatingWorkspace?.isFullGraphVisible == true { floatingWorkspace?.leaveFullPlanning() }
     connectionsMapController?.closeAll(); connectionsMapController = nil
     materialAttachmentsController?.close(); materialAttachmentsController = nil
     recentMaterialIDs.removeAll()
@@ -871,6 +873,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     dateBoardController?.applyStyle()
     remindersController?.applyStyle()
     floatingWorkspace?.applyStyle()
+    connectionsMapController?.applyTheme(owner: window)
     homeView?.refreshAppearance()
     refreshHomeIfVisible(forceSketchRefresh: true)
     // Row attributed colors are resolved on creation; never leave old-theme
@@ -1426,7 +1429,6 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     ])
   }
   @objc func refreshLibrary() {
-    floatingWorkspace?.refreshNoteBoardAvailability()
     clearManualRefreshFeedback()
     refreshOpenNoteFromDisk(force: true)
     manualRefreshStarted = Date()
@@ -1543,6 +1545,16 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
           self.refreshLinkAvailability()
           self.applySearch()
           self.refreshHomeIfVisible(forceSketchRefresh: true)
+          if self.requestedLegacyBoardSeparationRoot == directory {
+            self.requestedLegacyBoardSeparationRoot = nil
+            // The user explicitly entered Boards while the index was loading.
+            // Never run the migration on a routine watcher refresh or if they left.
+            if !self.isHomeVisible, self.nativeLibraryNavigation?.scope == .boards {
+              let created = self.separateLegacyBoards()
+              if self.floatingWorkspace?.isEmptyBoardScopeVisible == true, !self.dirty,
+                 let first = created.first { self.openNote(first) }
+            }
+          }
           if let pending = self.pendingInternalNoteLink, pending.root == self.root {
             self.pendingInternalNoteLink = nil
             self.openInternalNoteLink(pending.url)
@@ -2117,9 +2129,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     if menu === notesActionsMenu { updateNoteActionMenu(menu); return }
     if menu === insertionActionsMenu {
       if let item = menu.items.first(where: { $0.action == #selector(showNoteBoardFromMenu) }) {
-        var existing = false
-        if let url = currentURL { do { existing = try FreeCanvasStore.id(for: url) != nil } catch { existing = true } }
-        item.title = currentDocumentKind == .board ? "Открыть доску" : (existing ? "Открыть набросок" : "Создать доску…")
+        item.title = currentDocumentKind == .board ? "Открыть доску" : "Создать доску…"
       }
       return
     }
@@ -2786,10 +2796,14 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     home.enableConnectionMap()
     let accessory = NSTitlebarAccessoryViewController()
     accessory.layoutAttribute = .left
-    let button = NSButton(title: "Главная", image: NSImage(systemSymbolName: "house", accessibilityDescription: nil) ?? NSImage(),
-      target: self, action: #selector(showHomeFromMenu))
+    let button = ModernButton(title: "Главная", target: self, action: #selector(showHomeFromMenu))
+    button.image = NSImage(systemSymbolName: "house", accessibilityDescription: nil)
     button.imagePosition = .imageLeading
-    button.frame = NSRect(x: 0, y: 0, width: 104, height: 26)
+    button.role = .muted
+    button.controlSize = .small
+    button.font = .systemFont(ofSize: 13, weight: .medium)
+    button.compactTitlebar = true
+    button.frame = NSRect(origin: .zero, size: NSSize(width: button.intrinsicContentSize.width, height: 26))
     button.isBordered = false
     button.setAccessibilityLabel("Главная")
     button.setAccessibilityIdentifier("workspaceHome")
@@ -2903,7 +2917,23 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
   @objc func showBoardsFromLibrary() { _ = openDocumentScope(.boards, kind: .board) }
   @objc func showNotesFromLibrary() { _ = showNotesFromLibrary(scope: .all) }
   @discardableResult func showNotesFromLibrary(scope: NativeLibraryScope) -> Bool { openDocumentScope(scope, kind: .note) }
+  // Only an explicit entrance into Boards separates previously authored
+  // drawings. The migrator never edits original Markdown or its artwork.
+  private func separateLegacyBoards() -> [URL] {
+    let report = LegacyCanvasSeparation.migrate(nodes: allNotes, root: root)
+    if !report.createdURLs.isEmpty { refreshTree() }
+    if !report.errors.isEmpty {
+      let summary = report.errors.prefix(4).joined(separator: "\n")
+      showError("Не удалось перенести некоторые старые рисунки. Оригиналы сохранены.\n" + summary)
+    }
+    return report.createdURLs
+  }
   private func openDocumentScope(_ scope: NativeLibraryScope, kind: NoteDocumentKind) -> Bool {
+    var created: [URL] = []
+    if kind == .board {
+      if homeIndexLoading { requestedLegacyBoardSeparationRoot = root }
+      else { created = separateLegacyBoards() }
+    }
     func documents(_ nodes: [NoteNode]) -> [NoteNode] {
       nodes.flatMap { $0.isFolder ? documents($0.children) : [$0] }
     }
@@ -2915,11 +2945,12 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       default: return true
       }
     })
+    let nextURL = next?.url ?? created.first
     let wasEmptyBoardScope = floatingWorkspace?.isEmptyBoardScopeVisible == true
     let matchesCurrent = currentDocumentKind == kind && (currentURL != nil || kind == .note)
     // An empty board section overlays the existing note; simply entering it
     // is not a request to discard a draft or to manufacture a board file.
-    let emptyBoards = kind == .board && !matchesCurrent && next == nil
+    let emptyBoards = kind == .board && !matchesCurrent && nextURL == nil
     if !matchesCurrent && !emptyBoards && !canLeaveNote() { return false }
     showWorkArea()
     if readingFocus.isActive { leaveReadingFocus() }
@@ -2936,12 +2967,12 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       if wasEmptyBoardScope { floatingWorkspace?.showSavedCanvasMode(for: currentURL); if floatingWorkspace?.canvasBoard == nil { changeMode() } }
       return true
     }
-    if let next {
+    if let nextURL {
       // Earlier canLeaveNote() saved or explicitly discarded the draft; avoid
       // a second confirmation on the same abandoned document.
       dirty = false
-      openNote(next.url)
-      return currentURL == next.url
+      openNote(nextURL)
+      return currentURL == nextURL
     }
     resetNoteForWriting()
     synchronizeLibrarySelection()
@@ -2965,11 +2996,7 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
     case .openMap:
       showNoteMap(); return true
     case .sketchFilter:
-      showWorkArea()
-      if readingFocus.isActive { leaveReadingFocus() }
-      floatingWorkspace?.recordActiveNote()
-      floatingWorkspace?.setVisible("sidebar", true)
-      nativeLibraryNavigation?.selectScope(.sketches); return true
+      return openDocumentScope(.boards, kind: .board)
     case .plan:
       showWorkArea()
       if readingFocus.isActive { leaveReadingFocus() }
@@ -3000,13 +3027,10 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
       scheduleMarkdownRender()
       return true
     case .openSketch(let url):
-      // Opening a preview must not manufacture a sketch if its backing
-      // note or xattr disappeared after the cached home scan.
-      guard (try? FreeCanvasStore.id(for: url)) != nil else { refreshHomeIfVisible(forceSketchRefresh: true); return false }
+      guard let raw = try? String(contentsOf: url, encoding: .utf8),
+            NoteLinkIdentity.documentKind(from: raw) == .board else { return false }
       if url != currentURL { openNote(url) } else { showWorkArea() }
-      guard currentURL == url, !isHomeVisible else { return false }
-      floatingWorkspace?.showFreeCanvas()
-      return floatingWorkspace?.canvasBoard != nil
+      return currentURL == url && currentDocumentKind == .board && !isHomeVisible
     case .createSketch:
       return createBoardNote()
     }
@@ -3127,7 +3151,9 @@ final class NotesApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextV
           }
         })
     }
-    connectionsMapController?.present(owner: window)
+    if let controller = connectionsMapController {
+      _ = floatingWorkspace?.showFullGraph(controller)
+    }
   }
 
   private func attachmentResolution(_ id: UUID, library: URL) -> AttachmentTargetResolution {

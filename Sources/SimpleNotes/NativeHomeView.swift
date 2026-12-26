@@ -559,8 +559,8 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
   private let planCard = HomeDirectionButton(heading: "План на день", symbol: "calendar", identifier: "nativeHomePlan")
   private let connectionsCard = HomeDirectionButton(heading: "Граф связей", symbol: "point.3.connected.trianglepath.dotted", identifier: "nativeHomeConnections")
   private let back = ModernButton(title: "Главная", target: nil, action: nil)
-  private let sketchTitle = NSTextField(labelWithString: "Наброски")
-  private let sketchCreate = ModernButton(title: "Новый набросок", target: nil, action: nil)
+  private let sketchTitle = NSTextField(labelWithString: "Доски")
+  private let sketchCreate = ModernButton(title: "Новая доска", target: nil, action: nil)
   private let sketchState = NSTextField(labelWithString: "")
   private let sketchScroll = OverlayThumbScrollView()
   private let sketchTable = HomeSketchTable()
@@ -683,7 +683,7 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     sketchTable.selectionHighlightStyle = .regular
     sketchTable.dataSource = self; sketchTable.delegate = self
     sketchTable.identifier = NSUserInterfaceItemIdentifier("nativeHomeSketchList")
-    sketchTable.setAccessibilityLabel("Наброски заметок")
+    sketchTable.setAccessibilityLabel("Доски")
     sketchTable.target = self; sketchTable.doubleAction = #selector(openSelectedSketch)
     sketchTable.onReturn = { [weak self] in self?.openSelectedSketch() }
     sketchScroll.drawsBackground = false
@@ -865,7 +865,7 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
           } ?? ""
           let entry = HomeNotePreview(url: node.url, snippet: snippet, modified: node.modifiedAt ?? .distantPast)
           if node.documentKind == .board { boardFiles.append(entry) } else { files.append(entry) }
-          if let id = node.sketchID { sketchEntries.append(HomeSketchEntry(url: node.url, id: id)) }
+          if node.documentKind == .board, let id = node.sketchID { sketchEntries.append(HomeSketchEntry(url: node.url, id: id)) }
         }
       }
     }
@@ -917,7 +917,7 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     needsLayout = true
   }
   private func updateSketchCard() {
-    sketchState.stringValue = sketchResult.entries.isEmpty ? "Здесь появятся наброски заметок." : "\(sketchResult.entries.count) набросков"
+    sketchState.stringValue = sketchResult.entries.isEmpty ? "Здесь появятся доски." : "\(sketchResult.entries.count) досок"
   }
 
   @objc private func submitCapture() {
@@ -1044,7 +1044,7 @@ final class NativeHomeView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     button.title = entry.name
     button.image = NSImage(systemSymbolName: "pencil.and.outline", accessibilityDescription: nil)
     button.imagePosition = .imageLeading
-    button.setAccessibilityLabel("Открыть набросок «\(entry.name)»")
+    button.setAccessibilityLabel("Открыть доску «\(entry.name)»")
     button.alignment = .left; button.tag = row
     return button
   }

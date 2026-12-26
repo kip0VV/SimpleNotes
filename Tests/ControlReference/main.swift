@@ -66,6 +66,7 @@ func checkScopeInput(_ scope:NSButton,theme:String) throws {
   scope.performClick(nil);spin()
   guard let body=menuBody(),let hover=dropdownRows(body).first(where:{$0.accessibilityLabel()=="Избранное"}) else{fatalError("Scope hover choice missing")}
   let checked=dropdownRows(body).first(where:{$0.accessibilityLabel()=="Все заметки"})!
+  precondition(dropdownRows(body).contains{$0.accessibilityLabel()=="Доски"} && !dropdownRows(body).contains{ ($0.accessibilityLabel() ?? "").localizedCaseInsensitiveContains("наброск") }, "Library dropdown has separate Notes and Boards but no legacy sketch filter")
   precondition((checked.accessibilityValue() as? String)=="Выбрано","Current scope has actual selected accessibility state")
   let before=pixels(hover);pointer(.mouseEntered,row:hover);let over=pixels(hover)
   precondition(before != over,"Actual pointer entering row changes hover rendering")
@@ -162,16 +163,16 @@ for theme in ["dark","light"] {
   app.showHome(); spin(0.7); try capture(app.window.contentView!,"\(prefix)-\(theme)-home-1200.png")
   app.showWorkArea(); spin()
 }
-// Verify the newly named editor action is not just cosmetic: legacy hybrid
-// still opens its existing sketch, and a normal note creates a separate board.
+// The old hybrid source is an ordinary note. Menus must not expose a
+// text/sketch toggle; separate board creation is the same command everywhere.
 app.openNote(canvasNote);spin()
 let hybridMore=ws.main.controls.arrangedSubviews.compactMap{$0 as? NSButton}.first{$0.accessibilityLabel()=="Действия с заметкой"}!
 hybridMore.performClick(nil);spin()
-guard let legacyMenu=menuBody(),let legacyChoice=dropdownRows(legacyMenu).first(where:{$0.accessibilityLabel()=="Открыть набросок"}) else{fatalError("Missing actual legacy sketch menu action")}
-legacyChoice.performClick(nil);spin()
-precondition(app.currentURL==canvasNote && app.currentDocumentKind == .note && ws.canvasBoard?.allowsReturnToNote==true,
-  "Actual Note ellipsis still opens the legacy hybrid sketch")
-(find("canvasReturnToNote") as! NSButton).performClick(nil);spin()
+guard let legacyMenu=menuBody() else{fatalError("Missing actual note menu")}
+precondition(dropdownRows(legacyMenu).contains(where:{$0.accessibilityLabel()=="Создать доску…"}) &&
+  !dropdownRows(legacyMenu).contains(where:{$0.accessibilityLabel()=="Открыть набросок"}) && ws.canvasBoard==nil,
+  "Legacy source is text-only; no dual-mode action")
+sendKey(53,body:legacyMenu)
 app.openNote(first);spin()
 let original=try String(contentsOf:first,encoding:.utf8)
 let newMore=ws.main.controls.arrangedSubviews.compactMap{$0 as? NSButton}.first{$0.accessibilityLabel()=="Действия с заметкой"}!

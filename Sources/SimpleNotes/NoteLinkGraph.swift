@@ -1,8 +1,8 @@
 import Foundation
 import JavaScriptCore
 
-/// Only explicitly created board documents use this type; older notes with
-/// attached sketch xattrs remain text notes and retain their original content.
+/// Board documents carry an explicit type. Old hybrid documents remain text
+/// notes while their drawings can be separated into independent boards.
 enum NoteDocumentKind: String, Codable, Equatable { case note, board }
 
 /// Identity is portable Markdown metadata, not a path or a filesystem xattr.

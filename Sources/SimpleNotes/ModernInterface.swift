@@ -41,6 +41,7 @@ final class ModernButton: NSButton {
   enum Role { case plain, muted, secondary, primary, danger, menu }
   var role = Role.plain { didSet { needsDisplay = true } }
   var showsSelection = false { didSet { needsDisplay = true } }
+  var compactTitlebar = false { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
   private var hovering = false
   private var pointerPressing = false
 
@@ -115,11 +116,11 @@ final class ModernButton: NSButton {
   private var displayTitle: String { imagePosition == .imageOnly || (image != nil && title == "Button") ? "" : title }
   private var hasTrailingImage: Bool { image != nil && !displayTitle.isEmpty && imagePosition == .imageTrailing }
   private var iconWidth: CGFloat { image == nil ? 0 : hasTrailingImage ? 11 : 16 }
-  private var iconGap: CGFloat { iconWidth == 0 || displayTitle.isEmpty ? 0 : hasTrailingImage ? 6 : 8 }
+  private var iconGap: CGFloat { iconWidth == 0 || displayTitle.isEmpty ? 0 : hasTrailingImage ? 6 : compactTitlebar ? 5 : 8 }
   override var intrinsicContentSize: NSSize {
     let height: CGFloat = controlSize == .small ? 28 : 32
     let textWidth = (displayTitle as NSString).size(withAttributes: [.font: font ?? NSFont.systemFont(ofSize: 12, weight: .medium)]).width
-    return NSSize(width: displayTitle.isEmpty ? height : ceil(textWidth) + 24 + iconWidth + iconGap, height: height)
+    return NSSize(width: displayTitle.isEmpty ? height : ceil(textWidth) + (compactTitlebar ? 12 : 24) + iconWidth + iconGap, height: height)
   }
   override func updateTrackingAreas() {
     super.updateTrackingAreas()

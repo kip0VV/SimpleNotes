@@ -451,7 +451,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       controls.widthAnchor.constraint(equalTo: panels.widthAnchor).isActive = true
     }
     let canvas = editorPage
-    section("Набросок", in: canvas)
+    section("Доска", in: canvas)
     canvasBackground.addItems(withTitles: ["Как в приложении", "Светлый", "Тёмный", "Свой цвет"])
     for option in canvasGridOptions {
       if option.value == "sparse" || option.value == "squareSparse" {
@@ -460,9 +460,9 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       canvasGrid.addItem(withTitle: option.title)
       canvasGrid.lastItem?.representedObject = option.value
     }
-    canvasBackground.setAccessibilityLabel("Фон наброска")
-    canvasBackgroundColor.setAccessibilityLabel("Свой цвет фона наброска")
-    canvasGrid.setAccessibilityLabel("Узор наброска")
+    canvasBackground.setAccessibilityLabel("Фон доски")
+    canvasBackgroundColor.setAccessibilityLabel("Свой цвет фона доски")
+    canvasGrid.setAccessibilityLabel("Узор доски")
     for control in [canvasBackground as NSControl, canvasBackgroundColor, canvasGrid] {
       control.target = self
       control.action = #selector(changeCanvasAppearance(_:))
@@ -478,7 +478,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       row.widthAnchor.constraint(equalTo: canvas.widthAnchor).isActive = true
     }
     refreshCanvasAppearance()
-    section("Инструменты наброска", in: keyboard)
+    section("Инструменты доски", in: keyboard)
     canvasShortcutMode.addItems(withTitles: ["Переключать нажатием", "Выбирать удержанием"])
     canvasShortcutMode.item(at: 0)?.representedObject = FreeCanvasShortcutMode.toggle.rawValue
     canvasShortcutMode.item(at: 1)?.representedObject = FreeCanvasShortcutMode.hold.rawValue
@@ -508,7 +508,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
       keyboard.addArrangedSubview(row)
       row.widthAnchor.constraint(equalTo: keyboard.widthAnchor).isActive = true
     }
-    keyboard.addArrangedSubview(button("Вернуть стандартные клавиши наброска", #selector(resetCanvasShortcuts)))
+    keyboard.addArrangedSubview(button("Вернуть стандартные клавиши доски", #selector(resetCanvasShortcuts)))
     canvasShortcutStatus.textColor = .secondaryLabelColor
     keyboard.addArrangedSubview(canvasShortcutStatus)
     canvasShortcutStatus.widthAnchor.constraint(equalTo: keyboard.widthAnchor).isActive = true
@@ -694,7 +694,7 @@ final class NotesSettingsController: NSWindowController, NSWindowDelegate, NSTab
   @objc private func resetCanvasShortcuts() {
     for action in FreeCanvasShortcut.allCases { app.defaults.removeObject(forKey: action.key) }
     refreshCanvasShortcuts()
-    canvasShortcutStatus.stringValue = "Стандартные клавиши наброска восстановлены."
+    canvasShortcutStatus.stringValue = "Стандартные клавиши доски восстановлены."
   }
 
   func windowDidBecomeKey(_ notification: Notification) { app.refreshCalendarControls() }

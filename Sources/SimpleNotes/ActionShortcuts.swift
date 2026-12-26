@@ -120,7 +120,7 @@ extension NotesApp {
     addMenuCommand("Материалы заметки…", #selector(showNoteAttachments), to: actions)
     addMenuCommand("История версий…", #selector(showNoteHistory), to: actions)
     addMenuCommand("Экспорт PDF…", #selector(openPDFExportSettings), to: actions)
-    addMenuCommand("Экспорт заметки и наброска…", #selector(exportNoteBoardFromMenu), to: actions)
+    addMenuCommand("Экспорт доски…", #selector(exportNoteBoardFromMenu), to: actions)
     addMenuCommand("В календарь…", #selector(showCalendarFromMenu), to: actions)
     actions.addItem(.separator())
     addShortcutItems(["reminder", "cancelReminder", "trash", "actions"], to: actions)
@@ -167,7 +167,7 @@ extension NotesApp {
 
   func appendViewActionShortcuts(to menu: NSMenu) {
     addMenuCommand("Главная", #selector(showHomeFromMenu), to: menu)
-    addMenuCommand("Карта заметок…", #selector(showNoteMap), to: menu)
+    addMenuCommand("Граф связей…", #selector(showNoteMap), to: menu)
     if let sidebar = menu.items.first(where: { ($0.representedObject as? String) == "sidebar" }) {
       shortcutMenuItems["sidebar"] = sidebar
     } else { addShortcutItems(["sidebar"], to: menu) }
@@ -189,6 +189,9 @@ extension NotesApp {
   }
 
   func updateNoteActionMenu(_ menu: NSMenu) {
+    if let export = menu.items.first(where: { $0.action == #selector(exportNoteBoardFromMenu) }) {
+      export.isHidden = currentDocumentKind != .board
+    }
     if let calendar = menu.items.first(where: { $0.action == #selector(showCalendarFromMenu) }) {
       calendar.title = calendarIntegrationAvailable ? "В календарь…" : "Настроить интеграцию с Календарём…"
     }
@@ -240,14 +243,6 @@ extension NotesApp {
       _ = createBoardNote(); return
     }
     if currentDocumentKind == .board { showWorkArea(); floatingWorkspace?.showFreeCanvas(); return }
-    if let url = currentURL {
-      do {
-        if try FreeCanvasStore.id(for: url) != nil { showWorkArea(); floatingWorkspace?.showFreeCanvas(); return }
-      } catch {
-        // A damaged legacy sketch must be opened/reported, never replaced.
-        showWorkArea(); floatingWorkspace?.showFreeCanvas(); return
-      }
-    }
     _ = createBoardNote()
   }
   @objc func exportNoteBoardFromMenu() { floatingWorkspace?.exportFreeCanvasNote() }
@@ -271,6 +266,11 @@ extension NotesApp {
       }
       guard !flags.intersection([.command, .option, .control]).isEmpty else { return event }
       let character = Self.shortcutCharacter(keyCode: UInt32(event.keyCode))
+      if let graph = self.floatingWorkspace?.fullGraphController,
+        character == "z", flags == [.command] || flags == [.command, .shift] {
+        if flags.contains(.shift) { graph.redoMap() } else { graph.undoMap() }
+        return nil
+      }
       if let board = self.floatingWorkspace?.canvasBoard, board.hasFocus {
         if board.handleClipboardShortcut(event) { return nil }
         if character == "z", flags == [.command] || flags == [.command, .shift] { return event }

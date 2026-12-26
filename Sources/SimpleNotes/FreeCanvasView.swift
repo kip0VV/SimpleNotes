@@ -100,15 +100,15 @@ final class FreeCanvasView: NSView {
     ink.identifier = NSUserInterfaceItemIdentifier("canvasPenOptions")
     ink.isBordered = false
     ink.imagePosition = .imageOnly
-    ink.setAccessibilityLabel("Цвет и толщина пера")
+    ink.setAccessibilityLabel("Цвет и толщина")
     ink.widthAnchor.constraint(equalToConstant: 38).isActive = true
     ink.heightAnchor.constraint(equalToConstant: 24).isActive = true
     tools.addArrangedSubview(ink)
     paletteControl = ink
 
     let historyTools = NSStackView(views: [
-      iconButton("arrow.uturn.backward", "Отменить действие в наброске", #selector(undoOnCanvas), width: 38, height: 32, glyphSize: 16),
-      iconButton("arrow.uturn.forward", "Повторить действие в наброске", #selector(redoOnCanvas), width: 38, height: 32, glyphSize: 16),
+      iconButton("arrow.uturn.backward", "Отменить действие на доске", #selector(undoOnCanvas), width: 38, height: 32, glyphSize: 16),
+      iconButton("arrow.uturn.forward", "Повторить действие на доске", #selector(redoOnCanvas), width: 38, height: 32, glyphSize: 16),
     ])
     historyTools.orientation = .vertical
     historyTools.spacing = 2
@@ -125,7 +125,7 @@ final class FreeCanvasView: NSView {
     dockScroll = dock
 
     let fit = iconButton("arrow.up.left.and.arrow.down.right",
-      "Показать весь набросок", #selector(zoomToContents), width: 33, height: 33)
+      "Показать всю доску", #selector(zoomToContents), width: 33, height: 33)
     fit.identifier = NSUserInterfaceItemIdentifier("canvasZoomFit")
     let zoomDivider = CanvasToolDivider(frame: .zero)
     zoomDivider.widthAnchor.constraint(equalToConstant: 1).isActive = true
@@ -208,7 +208,10 @@ final class FreeCanvasView: NSView {
     surface.onTextDraftChange = { [weak self] in self?.showSaveStatus("Изменено · не сохранено") }
     surface.onTool = { [weak self] tool in self?.showTool(tool) }
     surface.onZoom = { [weak self] factor in self?.showZoom(factor) }
-    surface.onLockSelection = { [weak self] state in self?.showLockAction(state) }
+    surface.onLockSelection = { [weak self] state in
+      self?.showLockAction(state)
+      self?.syncInkUI()
+    }
     NotificationCenter.default.addObserver(self, selector: #selector(refreshDockAppearance),
       name: FreeCanvasAppearance.notification, object: nil)
     refreshDockAppearance()
@@ -443,6 +446,14 @@ final class FreeCanvasView: NSView {
       showShapes(sender)
       return
     }
+    if tool == .text {
+      // In selection mode, Aa formats the selected text without moving it into
+      // editing mode. With no text selected it activates the insertion tool.
+      if surface.hasEditableTextSelection { surface.finishEditing() }
+      else { surface.pick(.text) }
+      showTextOptions(sender)
+      return
+    }
     palette?.performClose(sender)
     shapePopover?.performClose(sender)
     closeMoreTools()
@@ -451,6 +462,7 @@ final class FreeCanvasView: NSView {
 
   private func closeMoreTools() {
     if let moreButton { ModernDropdown.dismiss(anchoredAt: moreButton) }
+    if let textButton = buttons[.text] { ModernDropdown.dismiss(anchoredAt: textButton) }
   }
 
   @objc private func showMoreTools(_ sender: NSButton) {
@@ -477,6 +489,106 @@ final class FreeCanvasView: NSView {
     guard let raw = sender.representedObject as? String, let tool = FreeCanvasShortcut(rawValue: raw) else { return }
     surface.pick(tool)
   }
+
+  private func showTextOptions(_ sender: NSButton) {
+    palette?.performClose(sender)
+    shapePopover?.performClose(sender)
+    if let moreButton { ModernDropdown.dismiss(anchoredAt: moreButton) }
+    let style = surface.currentTextStyle
+    let size = surface.currentTextSize
+    let menu = NSMenu(title: "Текст")
+    menu.autoenablesItems = false
+    func command(_ title: String, _ action: Selector, value: Any? = nil, checked: Bool = false,
+                 symbol: String? = nil) -> NSMenuItem {
+      let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+      item.target = self
+      item.representedObject = value
+      item.state = checked ? .on : .off
+      if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+      return item
+    }
+    func submenu(_ title: String, symbol: String, choices: [NSMenuItem]) {
+      let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+      parent.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      let child = NSMenu(title: title)
+      child.autoenablesItems = false
+      choices.forEach(child.addItem)
+      parent.submenu = child
+      menu.addItem(parent)
+    }
+    let systemFontTitle = "Системный"
+    let families = NSFontManager.shared.availableFontFamilies.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    let selectedFamily = style.family ?? ""
+    var fonts = [command(systemFontTitle, #selector(chooseTextFamily(_:)), value: "", checked: selectedFamily.isEmpty)]
+    if !selectedFamily.isEmpty, !families.contains(selectedFamily) {
+      fonts.append(command(selectedFamily + " (недоступен)", #selector(chooseTextFamily(_:)),
+                           value: selectedFamily, checked: true))
+    }
+    fonts.append(.separator())
+    fonts += families.map { command($0, #selector(chooseTextFamily(_:)), value: $0, checked: selectedFamily == $0) }
+    submenu("Шрифт · \(selectedFamily.isEmpty ? systemFontTitle : selectedFamily)", symbol: "textformat", choices: fonts)
+    let displayedSize = Int(size.rounded())
+    let sizes = Set([6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 80, 96, 128, 150, 192, 256, 300, displayedSize]).sorted()
+    submenu("Размер · \(displayedSize)", symbol: "textformat.size", choices: sizes.map {
+      command("\($0) pt", #selector(chooseTextSize(_:)), value: Double($0), checked: displayedSize == $0)
+    })
+    menu.addItem(command("Полужирный", #selector(toggleTextBold(_:)), checked: style.bold == true, symbol: "bold"))
+    menu.addItem(command("Курсив", #selector(toggleTextItalic(_:)), checked: style.italic == true, symbol: "italic"))
+    submenu("Выравнивание", symbol: "text.alignleft", choices: FreeCanvasTextStyle.Alignment.allCases.map {
+      command($0.title, #selector(chooseTextAlignment(_:)), value: $0.rawValue,
+              checked: (style.alignment ?? .leading) == $0)
+    })
+    menu.addItem(.separator())
+    var colors = [command("По теме", #selector(useThemeTextColor(_:)), checked: style.usesObjectInk != true)]
+    for (index, preset) in CanvasPopoverStyle.suggestedInks.enumerated() {
+      let item = command(preset.title, #selector(chooseTextPreset(_:)), value: index,
+        checked: style.usesObjectInk == true && FreeCanvasInk.rgba(surface.currentTextInk) == FreeCanvasInk.rgba(preset.color))
+      item.image = swatchImage(preset.color, chevron: false)
+      colors.append(item)
+    }
+    colors.append(command("Свой цвет…", #selector(showCustomTextColor(_:))))
+    submenu("Цвет текста", symbol: "paintpalette", choices: colors)
+    ModernDropdown.present(menu: menu, anchor: sender,
+      appearance: NSAppearance(named: darkTools ? .darkAqua : .aqua), preferredEdge: .maxX)
+  }
+
+  @objc private func chooseTextFamily(_ sender: NSMenuItem) {
+    guard let name = sender.representedObject as? String else { return }
+    surface.formatText { $0.family = name.isEmpty ? nil : name }
+  }
+
+  @objc private func chooseTextSize(_ sender: NSMenuItem) {
+    guard let size = sender.representedObject as? Double else { return }
+    surface.formatText(size: size) { _ in }
+  }
+
+  @objc private func toggleTextBold(_ sender: NSMenuItem) {
+    surface.formatText { $0.bold = sender.state != .on }
+  }
+
+  @objc private func toggleTextItalic(_ sender: NSMenuItem) {
+    surface.formatText { $0.italic = sender.state != .on }
+  }
+
+  @objc private func chooseTextAlignment(_ sender: NSMenuItem) {
+    guard let raw = sender.representedObject as? String,
+          let alignment = FreeCanvasTextStyle.Alignment(rawValue: raw) else { return }
+    surface.formatText { $0.alignment = alignment }
+  }
+
+  @objc private func useThemeTextColor(_ sender: NSMenuItem) {
+    surface.useThemeTextColor()
+    syncInkUI()
+  }
+
+  @objc private func chooseTextPreset(_ sender: NSMenuItem) {
+    guard let index = sender.representedObject as? Int,
+          CanvasPopoverStyle.suggestedInks.indices.contains(index) else { return }
+    surface.chooseInk(CanvasPopoverStyle.suggestedInks[index].color, textOnly: true)
+    syncInkUI()
+  }
+
+  @objc private func showCustomTextColor(_ sender: NSMenuItem) { openCustomColor(textOnly: true) }
 
   private func showShapes(_ sender: NSButton) {
     if let current = shapePopover, current.isShown { current.performClose(sender); return }
@@ -592,23 +704,28 @@ final class FreeCanvasView: NSView {
   @objc private func choosePreset(_ sender: NSButton) {
     let presets = CanvasPopoverStyle.suggestedInks
     guard presets.indices.contains(sender.tag) else { return }
-    surface.ink = presets[sender.tag].color
+    surface.chooseInk(presets[sender.tag].color)
     syncInkUI()
   }
 
-  @objc private func showCustomColor() {
+  @objc private func showCustomColor() { openCustomColor(textOnly: false) }
+
+  private var customColorEditsTextOnly = false
+  private func openCustomColor(textOnly: Bool) {
     palette?.performClose(nil)
     palette = nil
+    customColorEditsTextOnly = textOnly
     let panel = NSColorPanel.shared
-    panel.color = surface.ink
+    panel.color = textOnly ? surface.currentTextInk : surface.displayedInk
     panel.setTarget(self)
     panel.setAction(#selector(readCustomColor(_:)))
-    panel.isContinuous = true
+    // One undo event per chosen color instead of every intermediate RGB value.
+    panel.isContinuous = false
     panel.orderFront(nil)
   }
 
   @objc private func readCustomColor(_ panel: NSColorPanel) {
-    surface.ink = panel.color
+    surface.chooseInk(panel.color, textOnly: customColorEditsTextOnly)
     syncInkUI()
   }
 
@@ -634,8 +751,9 @@ final class FreeCanvasView: NSView {
   }
 
   private func syncInkUI() {
-    paletteControl?.image = swatchImage(surface.ink, chevron: false)
-    widthPreview?.ink = surface.ink
+    paletteControl?.image = swatchImage(surface.displayedInk, chevron: false)
+    paletteControl?.setAccessibilityLabel(surface.hasEditableInkSelection ? "Цвет выделения" : "Цвет и толщина")
+    widthPreview?.ink = surface.displayedInk
     widthPreview?.thickness = surface.penWidth
     widthPreview?.needsDisplay = true
   }
@@ -780,6 +898,78 @@ private final class FreeCanvasTextEditor: NSTextView {
   override var undoManager: UndoManager? { textHistory }
 }
 
+/// A text object's world geometry is derived from its real content, not a
+/// fixed editor rectangle. Font, paragraph style and padding are shared by the
+/// live NSTextView, selection/hit-testing and the persisted drawing.
+enum FreeCanvasTextLayout {
+  static let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+  static let minSize = 6.0
+  static let maxSize = 300.0
+
+  static func pointSize(_ row: FreeCanvasObject) -> Double {
+    row.width.isFinite ? min(maxSize, max(minSize, row.width)) : 16
+  }
+
+  static func font(_ row: FreeCanvasObject, factor: Double = 1) -> NSFont {
+    let style = row.textStyle ?? FreeCanvasTextStyle()
+    let size = max(0.1, pointSize(row) * factor)
+    let manager = NSFontManager.shared
+    var traits: NSFontTraitMask = []
+    if style.bold == true { traits.insert(.boldFontMask) }
+    if style.italic == true { traits.insert(.italicFontMask) }
+    if let family = style.family, let font = manager.font(withFamily: family, traits: traits,
+                                                          weight: style.bold == true ? 9 : 5, size: size) {
+      return font
+    }
+    let system = NSFont.systemFont(ofSize: size, weight: style.bold == true ? .bold : .regular)
+    return style.italic == true ? manager.convert(system, toHaveTrait: .italicFontMask) : system
+  }
+
+  static func alignment(_ row: FreeCanvasObject) -> NSTextAlignment {
+    switch row.textStyle?.alignment ?? .leading {
+    case .leading: return .left
+    case .center: return .center
+    case .trailing: return .right
+    }
+  }
+
+  static func padding(_ row: FreeCanvasObject, factor: Double = 1) -> CGSize {
+    let scale = pointSize(row) / 16 * factor
+    return CGSize(width: 4 * scale, height: 3 * scale)
+  }
+
+  static func color(_ row: FreeCanvasObject, defaults: UserDefaults) -> NSColor {
+    if row.textStyle?.usesObjectInk == true, let color = FreeCanvasInk.color(row.rgba) { return color }
+    return FreeCanvasAppearance.foreground(defaults)
+  }
+
+  static func attributes(_ row: FreeCanvasObject, defaults: UserDefaults, factor: Double = 1) -> [NSAttributedString.Key: Any] {
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.alignment = alignment(row)
+    return [.font: font(row, factor: factor), .foregroundColor: color(row, defaults: defaults), .paragraphStyle: paragraph]
+  }
+
+  static func bounds(_ row: FreeCanvasObject, editing: Bool = false) -> CGRect {
+    let rowFont = font(row)
+    let padding = padding(row)
+    let scale = pointSize(row) / 16
+    // Preserve explicit line breaks; cap excessively long unbroken lines at
+    // a generous world-width that scales with the font. No minimum 240pt box.
+    let widest = row.text.components(separatedBy: .newlines).reduce(CGFloat.zero) {
+      max($0, ($1 as NSString).size(withAttributes: [.font: rowFont]).width)
+    }
+    let width = min(1200 * scale, max((editing ? 36 : 1) * scale,
+                                      ceil(widest + (editing ? 3 : 1) * scale)))
+    let content = row.text.isEmpty ? " " : row.text + (row.text.hasSuffix("\n") ? " " : "")
+    let measured = (content as NSString).boundingRect(with: CGSize(width: width, height: 1_000_000),
+      options: options, attributes: [.font: rowFont]).height
+    let lineHeight = rowFont.ascender - rowFont.descender + rowFont.leading
+    return CGRect(origin: row.frame.origin,
+      size: CGSize(width: width + 2 * padding.width,
+                   height: ceil(max(lineHeight, measured)) + 2 * padding.height))
+  }
+}
+
 private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
   private enum Gesture {
     case ink
@@ -810,7 +1000,90 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
   var onLockSelection: ((CanvasLockSelection) -> Void)?
   var onTextDraftChange: (() -> Void)?
   var onUnchangedDraftFinished: (() -> Void)?
-  var ink = NSColor(srgbRed: 0.55, green: 0.43, blue: 0.87, alpha: 1)
+  var ink: NSColor { FreeCanvasInk.color(FreeCanvasInk.remembered(defaults) ?? FreeCanvasInk.initial) ?? .systemPurple }
+  private var defaultTextStyle = FreeCanvasTextStyle()
+  private var defaultTextSize = 16.0
+  private var editableTextSelection: [FreeCanvasObject] {
+    document.objects.filter { selected.contains($0.id) && !$0.isLocked && $0.kind == .text }
+  }
+  private var editableInkSelection: [FreeCanvasObject] {
+    document.objects.filter { selected.contains($0.id) && !$0.isLocked && $0.kind != .image }
+  }
+  var hasEditableTextSelection: Bool { !editableTextSelection.isEmpty || editing != nil }
+  var hasEditableInkSelection: Bool { !editableInkSelection.isEmpty || editing != nil }
+  var currentTextSize: Double { (editableTextSelection.first ?? editing).map(FreeCanvasTextLayout.pointSize) ?? defaultTextSize }
+  var currentTextStyle: FreeCanvasTextStyle {
+    if let row = editableTextSelection.first ?? editing { return row.textStyle ?? FreeCanvasTextStyle() }
+    var style = defaultTextStyle
+    style.usesObjectInk = !FreeCanvasInk.textUsesTheme(defaults)
+    return style
+  }
+  var currentTextInk: NSColor {
+    if let row = editableTextSelection.first ?? editing { return FreeCanvasTextLayout.color(row, defaults: defaults) }
+    return FreeCanvasInk.textUsesTheme(defaults) ? FreeCanvasAppearance.foreground(defaults) : ink
+  }
+  var displayedInk: NSColor {
+    guard let first = editableInkSelection.first ?? editing else { return ink }
+    if first.kind == .text { return FreeCanvasTextLayout.color(first, defaults: defaults) }
+    return FreeCanvasInk.color(first.rgba) ?? ink
+  }
+
+  func chooseInk(_ color: NSColor, textOnly: Bool = false) {
+    guard let values = FreeCanvasInk.rgba(color) else { return }
+    finishEditing()
+    defaults.set(values, forKey: FreeCanvasInk.lastKey)
+    defaults.set(false, forKey: FreeCanvasInk.themeTextKey)
+    let previous = document
+    for i in document.objects.indices where selected.contains(document.objects[i].id) && !document.objects[i].isLocked {
+      let kind = document.objects[i].kind
+      guard kind != .image, !textOnly || kind == .text else { continue }
+      document.objects[i].rgba = values
+      if kind == .text {
+        var style = document.objects[i].textStyle ?? FreeCanvasTextStyle()
+        style.usesObjectInk = true
+        document.objects[i].textStyle = style
+      }
+    }
+    commit(previous)
+  }
+
+  func useThemeTextColor() {
+    defaults.set(true, forKey: FreeCanvasInk.themeTextKey)
+    formatText { $0.usesObjectInk = false }
+  }
+
+  func formatText(size: Double? = nil, _ mutate: (inout FreeCanvasTextStyle) -> Void) {
+    finishEditing()
+    mutate(&defaultTextStyle)
+    let validSize = size.flatMap { $0.isFinite ? min(FreeCanvasTextLayout.maxSize, max(FreeCanvasTextLayout.minSize, $0)) : nil }
+    if let validSize { defaultTextSize = validSize }
+    let previous = document
+    for i in document.objects.indices where selected.contains(document.objects[i].id)
+      && document.objects[i].kind == .text && !document.objects[i].isLocked {
+      var row = document.objects[i]
+      var style = row.textStyle ?? FreeCanvasTextStyle()
+      mutate(&style)
+      row.textStyle = style
+      if let validSize { row.width = validSize }
+      row.frame.size = FreeCanvasTextLayout.bounds(row).size
+      document.objects[i] = row
+    }
+    commit(previous)
+  }
+
+  private func newText(at origin: CGPoint, text: String = "") -> FreeCanvasObject {
+    var row = FreeCanvasObject(kind: .text)
+    row.frame.origin = origin
+    row.width = defaultTextSize
+    row.text = text
+    var style = defaultTextStyle
+    style.usesObjectInk = !FreeCanvasInk.textUsesTheme(defaults)
+    row.textStyle = style
+    row.rgba = FreeCanvasInk.remembered(defaults) ?? FreeCanvasInk.initial
+    row.frame.size = FreeCanvasTextLayout.bounds(row).size
+    return row
+  }
+
   var penWidth = 3.0
   var activeShape: FreeCanvasShape = .rectangle
   var shapeFilled = false
@@ -887,7 +1160,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     history.groupsByEvent = false
     history.levelsOfUndo = 40
     setAccessibilityElement(true)
-    setAccessibilityLabel("Набросок заметки")
+    setAccessibilityLabel("Доска")
     NotificationCenter.default.addObserver(self, selector: #selector(canvasAppearanceChanged),
       name: FreeCanvasAppearance.notification, object: nil)
   }
@@ -896,7 +1169,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
 
   @objc private func canvasAppearanceChanged() {
     editor?.backgroundColor = FreeCanvasAppearance.background(defaults)
-    editor?.textColor = FreeCanvasAppearance.foreground(defaults)
+    if let editing { editor?.textColor = FreeCanvasTextLayout.color(editing, defaults: defaults) }
     needsDisplay = true
   }
 
@@ -1281,11 +1554,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     if let text = pasteboard.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
        text.utf8.count <= 1024 * 1024 {
       let origin = world(point)
-      var row = FreeCanvasObject(kind: .text)
-      row.frame = CGRect(x: origin.x, y: origin.y, width: 240, height: 34)
-      row.width = 16
-      row.text = text
-      insertPastedObjects([row])
+      insertPastedObjects([newText(at: origin, text: text)])
       return true
     }
     return acceptImages(from: pasteboard, at: point)
@@ -1560,26 +1829,19 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     case .hand: break // Hand and Space use the same path above.
     case .pen, .shape:
       if outsideSelection && !additive { selected = [] }
-      let color = ink.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0.55, green: 0.43, blue: 0.87, alpha: 1)
       var stroke = FreeCanvasObject(kind: tool == .shape ? .shape : .stroke)
       stroke.points = tool == .shape ? [p, p] : [p]
       if tool == .shape {
         stroke.shape = activeShape
         stroke.filled = activeShape.supportsFill && shapeFilled
       }
-      stroke.rgba = [Double(color.redComponent), Double(color.greenComponent),
-                     Double(color.blueComponent), Double(color.alphaComponent)]
+      stroke.rgba = FreeCanvasInk.remembered(defaults) ?? FreeCanvasInk.initial
       stroke.width = penWidth
       draftStroke = stroke
       gesture = .ink
     case .text:
       if let row = hit(p, textOnly: true) { edit(row) }
-      else {
-        var row = FreeCanvasObject(kind: .text)
-        row.frame = CGRect(x: p.x, y: p.y, width: 240, height: 34)
-        row.width = 16
-        edit(row)
-      }
+      else { edit(newText(at: p)) }
     case .eraser:
       if outsideSelection && !additive { selected = [] }
       gesture = .erase(document)
@@ -1668,11 +1930,9 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
       let w = max(rect.width, 3), h = max(rect.height, 3)
       var sx = min(20, max(0.08, 1 + delta.x / w))
       var sy = min(20, max(0.08, 1 + delta.y / h))
-      let proportional = event.modifierFlags.contains(.shift) && !singleTextSelected
-      if proportional {
-        let scale = min(20, max(0.08, 1 + (delta.x * w + delta.y * h) / (w * w + h * h)))
-        sx = scale; sy = scale
-      }
+      let textScale = min(20, max(0.08, 1 + (delta.x * w + delta.y * h) / (w * w + h * h)))
+      let proportional = event.modifierFlags.contains(.shift) || onlyTextSelected
+      if proportional { sx = textScale; sy = textScale }
       func scaled(_ point: CGPoint) -> CGPoint {
         CGPoint(x: rect.minX + (point.x - rect.minX) * sx,
                 y: rect.minY + (point.y - rect.minY) * sy)
@@ -1691,9 +1951,13 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
                              size: CGSize(width: max(1, row.frame.width * sx),
                                           height: max(1, row.frame.height * sy)))
         } else {
-          row.frame = CGRect(origin: scaled(row.frame.origin),
-                             size: CGSize(width: max(45, row.frame.width * sx), height: row.frame.height))
-          if proportional { row.width = min(150, max(6, row.width * sx)) }
+          row.frame.origin = scaled(row.frame.origin)
+          // Text always scales its font proportionally; do not stretch glyphs
+          // or leave a mostly-empty rectangle. A mixed selection can still
+          // resize shapes/images independently along both axes.
+          row.width = min(FreeCanvasTextLayout.maxSize,
+                          max(FreeCanvasTextLayout.minSize, FreeCanvasTextLayout.pointSize(row) * textScale))
+          row.frame.size = FreeCanvasTextLayout.bounds(row).size
         }
       }
     case .pan(let start, let origin, _):
@@ -1840,8 +2104,8 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     return rect.isNull ? nil : rect
   }
 
-  private var singleTextSelected: Bool {
-    selected.count == 1 && document.objects.contains { selected.contains($0.id) && $0.kind == .text }
+  private var onlyTextSelected: Bool {
+    !selected.isEmpty && document.objects.filter { selected.contains($0.id) }.allSatisfy { $0.kind == .text }
   }
 
   private func resizeHandlePoint(_ rect: CGRect) -> CGPoint {
@@ -1854,10 +2118,6 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     return hypot(handle.x - p.x, handle.y - p.y) <= 10
   }
 
-  private func font(_ row: FreeCanvasObject, factor: Double = 1) -> NSFont {
-    .systemFont(ofSize: min(750, max(1, row.width * factor)))
-  }
-
   private func shapePath(_ row: FreeCanvasObject) -> CGPath? {
     guard row.kind == .shape, let shape = row.shape, row.points.count == 2 else { return nil }
     return shape.path(from: row.points[0], to: row.points[1])
@@ -1866,14 +2126,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
   private func objectBounds(_ row: FreeCanvasObject) -> CGRect {
     if let contour = row.cutContour { return CanvasPathCommand.path(contour).boundingBoxOfPath }
     if row.kind == .image { return row.frame }
-    if row.kind == .text {
-      let width = max(row.frame.width, 45)
-      let content = row.text.isEmpty ? " " : row.text + (row.text.hasSuffix("\n") ? " " : "")
-      let height = (content as NSString).boundingRect(
-        with: CGSize(width: width - 12, height: 1_000_000), options: drawingOptions,
-        attributes: [.font: font(row)]).height
-      return CGRect(origin: row.frame.origin, size: CGSize(width: width, height: max(26, ceil(height) + 10)))
-    }
+    if row.kind == .text { return FreeCanvasTextLayout.bounds(row) }
     if let path = shapePath(row) {
       return path.boundingBoxOfPath.insetBy(dx: -max(0.5, row.width / 2), dy: -max(0.5, row.width / 2))
     }
@@ -1894,17 +2147,19 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     view.isSelectable = true
     view.drawsBackground = true
     view.backgroundColor = FreeCanvasAppearance.background(defaults)
-    view.textColor = FreeCanvasAppearance.foreground(defaults)
-    view.textContainerInset = CGSize(width: 6 * viewport.zoom, height: 5 * viewport.zoom)
+    view.textColor = FreeCanvasTextLayout.color(row, defaults: defaults)
+    view.alignment = FreeCanvasTextLayout.alignment(row)
+    view.textContainerInset = FreeCanvasTextLayout.padding(row, factor: viewport.zoom)
     view.textContainer?.lineFragmentPadding = 0
     view.textContainer?.widthTracksTextView = true
     view.textContainer?.heightTracksTextView = false
     view.isVerticallyResizable = false
     view.isHorizontallyResizable = false
     view.allowsUndo = true
-    view.font = font(row, factor: viewport.zoom)
+    view.font = FreeCanvasTextLayout.font(row, factor: viewport.zoom)
     view.string = row.text
-    view.setAccessibilityLabel("Текст в наброске")
+    view.setAccessibilityLabel("Текст на доске")
+    view.setAccessibilityIdentifier("canvasInlineText")
     editor = view
     addSubview(view)
     positionEditor()
@@ -1923,11 +2178,11 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
   private func positionEditor() {
     guard var row = editing, let editor = editor else { return }
     row.text = editor.string
-    let wantedFont = font(row, factor: viewport.zoom)
+    let wantedFont = FreeCanvasTextLayout.font(row, factor: viewport.zoom)
     if editor.font != wantedFont { editor.font = wantedFont }
-    editor.textContainerInset = CGSize(width: 6 * viewport.zoom, height: 5 * viewport.zoom)
-    let rect = screen(objectBounds(row))
-    editor.frame = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: max(22, rect.height + 4))
+    editor.textContainerInset = FreeCanvasTextLayout.padding(row, factor: viewport.zoom)
+    let rect = screen(FreeCanvasTextLayout.bounds(row, editing: true))
+    editor.frame = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: max(4, rect.height + 2))
   }
 
   func finishEditing() {
@@ -1936,6 +2191,7 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
     editing = nil
     editor.delegate = nil
     row.text = editor.string
+    row.frame.size = FreeCanvasTextLayout.bounds(row).size
     let previous = document
     if let index = document.objects.firstIndex(where: { $0.id == row.id }) {
       if row.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -2056,11 +2312,12 @@ private final class FreeCanvasSurface: NSView, NSTextViewDelegate {
                    attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
       }
     } else if row.kind == .text {
-      (row.text as NSString).draw(with: rect.insetBy(dx: 6 * viewport.zoom, dy: 5 * viewport.zoom),
-        options: drawingOptions, attributes: [.font: font(row, factor: viewport.zoom), .foregroundColor: FreeCanvasAppearance.foreground(defaults)])
+      let padding = FreeCanvasTextLayout.padding(row, factor: viewport.zoom)
+      (row.text as NSString).draw(with: rect.insetBy(dx: padding.width, dy: padding.height),
+        options: FreeCanvasTextLayout.options,
+        attributes: FreeCanvasTextLayout.attributes(row, defaults: defaults, factor: viewport.zoom))
     } else if let first = row.points.first {
-      let c = row.rgba
-      let color = c.count == 4 ? NSColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: c[3]) : ink
+      let color = FreeCanvasInk.color(row.rgba) ?? ink
       let lineWidth = max(0.35, row.width * viewport.zoom)
       if let contour = row.cutContour, let context = NSGraphicsContext.current?.cgContext {
         var transform = CGAffineTransform(a: viewport.zoom, b: 0, c: 0, d: viewport.zoom,
